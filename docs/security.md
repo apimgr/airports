@@ -117,12 +117,27 @@ Cross-Origin-Embedder-Policy: unsafe-none (default)
 Cross-Origin-Resource-Policy: cross-origin (default)
 Content-Security-Policy: generated from the project's policy
 Permissions-Policy: generated from declared browser features
-Reporting-Endpoints: default="https://{fqdn}/api/{api_version}/server/reports/default"
-Report-To: generated reporting endpoint configuration
-NEL: generated network error logging configuration
+Reporting-Endpoints: default="https://{fqdn}/api/{api_version}/server/reports/default", nel="https://{fqdn}/api/{api_version}/server/reports/nel"
+Report-To: generated default and nel reporting groups
+NEL: generated network error logging configuration for the nel group
 X-Request-ID: per-request UUID
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload (HTTPS only)
 ```
+
+Browser reports are received at `/api/{api_version}/server/reports/{name}`;
+the supported names are `csp`, `nel`, and `default`. The `csp` route accepts
+`application/csp-report`; `nel` and `default` accept
+`application/reports+json`. These endpoints require no authentication. They
+enforce simultaneous per-IP ceilings of 60 attempts per 60 seconds and 10 per
+10 seconds by default, plus the global request ceiling. Every accepted or
+rejected report attempt counts against all applicable counters across report
+types. A limited request returns `429 Too Many Requests` with `Retry-After` and
+an empty body; unsupported media types return `415`. For a recognized route
+with a supported media type, other requests return `204 No Content` without
+echoing report data; malformed JSON and shapes are silently discarded. CSP
+violation summaries are written to `security.log` with sensitive URL query
+parameters removed; other report logs contain only the route, media type,
+report count, and client IP.
 
 Public API responses additionally include:
 

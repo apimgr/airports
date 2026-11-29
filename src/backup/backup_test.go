@@ -238,7 +238,8 @@ func TestCreate_ComplianceRequiresPassword(t *testing.T) {
 }
 
 func TestVerify_FileNotExist(t *testing.T) {
-	if err := Verify("/tmp/apimgr/does-not-exist-airports-backup.tar.gz", ""); err == nil {
+	missing := filepath.Join(testTempDir(t), "does-not-exist-airports-backup.tar.gz")
+	if err := Verify(missing, ""); err == nil {
 		t.Fatalf("expected error for missing file")
 	}
 }

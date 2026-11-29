@@ -1990,6 +1990,60 @@
         ]
       }
     },
+    "/server/reports/{name}": {
+      "post": {
+        "description": "Operation generated from the routes active on this server.",
+        "operationId": "postServerReportsName",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/csp-report": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            },
+            "application/reports+json": {
+              "schema": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Report accepted"
+          },
+          "404": {
+            "description": "Unsupported report name"
+          },
+          "413": {
+            "description": "Report body exceeds the configured size limit"
+          },
+          "415": {
+            "description": "Unsupported report content type"
+          }
+        },
+        "summary": "POST /server/reports/{name}",
+        "tags": [
+          "server"
+        ]
+      }
+    },
     "/server/security": {
       "get": {
         "description": "Operation generated from the routes active on this server.",

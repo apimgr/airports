@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -43,11 +44,7 @@ var (
 // and expires quickly so it never lingers.
 const healthCacheProbeKey = "healthz:probe"
 
-// healthDiskUsageThreshold is the maximum fraction of a filesystem that
-// may be in use before checks.disk reports "error". 95% mirrors the
-// common operational rule of thumb that a disk is functionally full
-// (and at real risk of write failures) before it hits 100%.
-const healthDiskUsageThreshold = 0.95
+const minimumHealthDiskFreeBytes uint64 = 64 * 1024 * 1024
 
 // HealthResponse is the canonical /server/healthz response shape per
 // AI.md PART 13 "Field Order & Structure". Field order here IS the JSON
@@ -244,9 +241,15 @@ type BuildInfo struct {
 // FeaturesInfo lists PUBLIC, non-negotiable features only. /metrics
 // (PART 20, internal-only) is never surfaced here.
 type FeaturesInfo struct {
-	Tor   TorInfo `json:"tor"`
-	I2P   I2PInfo `json:"i2p"`
-	GeoIP bool    `json:"geoip"`
+	Tor   TorInfo   `json:"tor"`
+	I2P   I2PInfo   `json:"i2p"`
+	GeoIP bool      `json:"geoip"`
+	Cache CacheInfo `json:"cache"`
+}
+
+// CacheInfo reports whether rate-limit counters are using their persistent fallback.
+type CacheInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // TorInfo reflects the dedicated Tor manager's live state (AI.md PART 31).
@@ -352,7 +355,7 @@ func (s *Server) checkCache() string {
 		return "error"
 	}
 	if s.rateLimiter != nil && s.rateLimiter.ExternalCacheDegraded() {
-		return "degraded"
+		return "ok"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), healthCheckTimeout)
 	defer cancel()
@@ -367,19 +370,29 @@ func (s *Server) checkCache() string {
 	return "ok"
 }
 
-// checkDisk reports "error" when dataDir's filesystem cannot be statted,
-// or is at/above healthDiskUsageThreshold full. Only ok/error ever
-// leaves this function — never the path, total size, or free space.
+// checkDisk reports "error" when the data directory is not writable or its
+// filesystem has less than 64 MiB free. Only ok/error leaves this function.
 func checkDisk(dataDir string) string {
-	if dataDir == "" {
+	return checkDiskWithUsage(dataDir, backup.DiskUsage)
+}
+
+func checkDiskWithUsage(dataDir string, diskUsage func(string) (uint64, uint64, error)) string {
+	if dataDir == "" || diskUsage == nil {
 		return "error"
 	}
-	total, free, err := backup.DiskUsage(dataDir)
-	if err != nil || total == 0 {
+	probe, err := os.CreateTemp(dataDir, ".airports-healthz-probe-")
+	if err != nil {
 		return "error"
 	}
-	used := 1 - (float64(free) / float64(total))
-	if used >= healthDiskUsageThreshold {
+	probeName := probe.Name()
+	_, writeErr := probe.Write([]byte{0})
+	closeErr := probe.Close()
+	removeErr := os.Remove(probeName)
+	if errors.Join(writeErr, closeErr, removeErr) != nil {
+		return "error"
+	}
+	total, free, err := diskUsage(dataDir)
+	if err != nil || total == 0 || free < minimumHealthDiskFreeBytes {
 		return "error"
 	}
 	return "ok"
@@ -674,6 +687,7 @@ func buildHealthResponse(s *Server) HealthResponse {
 			Tor:   torFeatureInfo(s.tor, checks.Tor, s.config.Server.Tor.Expose),
 			I2P:   i2pFeatureInfo(s.i2p, s.config.Server.I2P.Expose),
 			GeoIP: s.config.Server.GeoIP.Enabled,
+			Cache: CacheInfo{Fallback: s.rateLimiter != nil && s.rateLimiter.ExternalCacheDegraded()},
 		},
 		Checks: checks,
 		Stats: StatsInfo{
@@ -960,6 +974,7 @@ func (s *Server) handleServerHealthz(w http.ResponseWriter, r *http.Request) {
 		s.renderTemplate(w, r, "server_healthz", map[string]interface{}{
 			"Title":                  fmt.Sprintf("%s - %s", resp.Project.Name, i18n.TranslateText(lang, "health.title")),
 			"Health":                 resp,
+			"GoVersionDisplay":       "Go " + strings.TrimPrefix(resp.GoVersion, "go"),
 			"Requests":               commonformat.Count(lang, resp.Stats.RequestsTotal),
 			"Req24h":                 commonformat.Count(lang, resp.Stats.Requests24h),
 			"ActiveConnections":      commonformat.Count(lang, int64(resp.Stats.ActiveConns)),

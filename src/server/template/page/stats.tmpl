@@ -1,4 +1,5 @@
 {{define "content"}}
+<div class="container container-lg">
 <div class="page-header">
     <h1 class="page-title">📊 {{t "stats.title"}}</h1>
     <p>{{t "stats.subtitle"}}</p>
@@ -27,15 +28,16 @@
 </div>
 
 <div class="countries-section">
-    <h2>{{t "stats.by_country_heading"}}</h2>
+    <h2 class="countries-section-title">{{t "stats.by_country_heading"}}</h2>
     <div class="countries-grid">
         {{range $country, $count := .Countries}}
-        <div class="country-item" data-action="search-country" data-country="{{$country}}">
+        <a class="country-item" href="{{$.BaseURL}}/airports/search?q={{$country}}">
             <span class="country-code">{{$country}}</span>
             <span class="country-count">{{tf "stats.airports_count" "count" $count}}</span>
-        </div>
+        </a>
         {{end}}
     </div>
 </div>
 
+</div>
 {{end}}

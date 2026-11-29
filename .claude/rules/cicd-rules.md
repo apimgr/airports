@@ -30,12 +30,15 @@
 - Run every CI/CD job (build/lint/test/vuln-scan) inside `container: image: casjaysdev/go:latest`
   (or GitLab `image:`) — never install Go tooling inline
 - Set `VERSION`, `COMMIT_ID`, and the single-source `BUILD_EPOCH` explicitly in a "Set build info" step (`BUILD_DATE` is derived from the epoch), then inject via
-  `-ldflags "-s -w -X 'github.com/apimgr/airports/src/app.Version=...' -X 'github.com/apimgr/airports/src/app.CommitID=...' -X 'github.com/apimgr/airports/src/app.BuildEpoch=...' -X 'github.com/apimgr/airports/src/app.OfficialSite=...' -X 'main.Version=...' -X 'main.CommitID=...' -X 'main.BuildEpoch=...' -X 'main.OfficialSite=...'"`;
-  the `src/app` symbols configure the server and the `main` symbols configure the separately built CLI.
+  `-ldflags "-s -w -X 'main.Version=...' -X 'main.CommitID=...' -X 'main.BuildEpoch=...' -X 'main.OfficialSite=...'"`;
+  the server and separately built CLI each use their own `main` package variables.
 - Build the full 8-target matrix: linux/darwin/windows/freebsd × amd64/arm64 (windows adds `.exe`)
 - Add workflow concurrency (`cancel-in-progress: true`) to every push-triggered workflow targeting
   `main`, `master`, `devel`, `dev`, or `beta`; tag-release workflows use a per-exact-tag group
-- Validate every staged workflow file with `act --list -W {file}` before it's considered done
+- Validate GitHub Actions workflows with `act --list -W {file}`; `act` does not recognize
+  Gitea/Forgejo-specific contexts, so parse those provider-native files as YAML and verify them
+  through the corresponding provider CI after push. Use each provider's native validator where
+  one is available.
 - Check the triggered CI run's status after every push; a red or still-running build is a bug to
   fix immediately, never left for later
 - Read `OFFICIAL_SITE` from `site.txt` first, falling back to the CI secret/variable — never guess
@@ -47,19 +50,18 @@
 
 | Area | Rule |
 |------|------|
-| GitHub workflow files | `ci.yml` (push/PR + weekly security cron), `release.yml` (tag `v*`/semver, required), `beta.yml` (push to `beta`, optional), `daily.yml` (3am UTC + push main/master, optional), `docker.yml` (any push + version tags, optional) |
-| Gitea/Forgejo workflow files | Same file set as GitHub, in `.gitea/workflows/` or `.forgejo/workflows/`; use `gitea.*`/`forgejo.*` context and `GITEA_ENV`/`FORGEJO_ENV` in place of `github.*`/`GITHUB_ENV` |
+| GitHub workflow files | `ci.yml` (main code pushes/PRs + weekly security cron), `release.yml` (tag `v*`, required), `beta.yml` (`*-beta` tags), `devel.yml` (3am UTC + non-documentation pushes to main; rolling binaries only), `docker.yml` (non-documentation main pushes, version/beta tags, daily schedule; includes the sole `:devel` image job) |
+| Gitea/Forgejo workflow files | Same five-workflow trigger and purpose set as GitHub, in `.gitea/workflows/` or `.forgejo/workflows/`; use `gitea.*`/`forgejo.*` context and `GITEA_ENV`/`FORGEJO_ENV` in place of `github.*`/`GITHUB_ENV` |
 | GitLab | Single `.gitlab-ci.yml`; stages `build → test → package → release → docker`; `rules:` (not `only/except`) for triggers |
 | Jenkins | Single `Jenkinsfile`; `agent none` at pipeline level, per-stage `agent { label 'amd64'/'arm64' }`; branch/tag `when{}` mirrors GitHub triggers |
 | Action pinning | Every third-party `uses:` pinned to full commit SHA + `# vX.Y.Z` comment, never a tag |
 | `ci.yml` required jobs | `lint` (go vet, staticcheck), `test` (coverage ≥60% threshold enforced), `build` (needs lint+test), `vuln-scan` (govulncheck); security jobs (`secret-scan`, `workflow-policy`, `vuln-scan`, `image-scan`) also run weekly (`cron: '0 6 * * 1'`) |
 | Release triggers | Tag push matching `v*` or `[0-9]*.[0-9]*.[0-9]*`; concurrency group per exact tag ref |
-| Docker image tags | any push → `devel`, `{commit_id}`; push to `beta` → adds `beta`; version tag → `{version}`, `latest`, `YYMM` |
+| Docker image tags | Main push → `{commit_id}`, `devel`; beta tag → `beta`; version tag → `{version}`, `latest`, `YYMM`; daily schedule refreshes `devel` |
 | Docker registry | GitHub → `ghcr.io`; Gitea/Forgejo → auto-detected from server URL; GitLab → `$CI_REGISTRY_IMAGE` |
 | Docker platforms | `linux/amd64,linux/arm64` via `docker buildx`, `provenance: false` |
 | Build matrix targets | linux/darwin/windows/freebsd × amd64/arm64 (8 total); windows adds `.exe` |
 | CLI binary | Only built `if src/client/` exists, output named `{project}-cli-{goos}-{goarch}` |
 | Coverage threshold | 60% minimum, enforced via `go tool cover -func` in CI, build fails below it |
-| Daily release cleanup | Delete prior `daily` tag/release before creating the new one (`gh release delete daily` / Gitea API DELETE) |
 
 For complete details, see AI.md PART 27.

@@ -54,6 +54,7 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	apiBase := s.APIBasePath()
 	apiVersion := s.config.Server.APIVersion
 	registerVersioned := func(method, path, auth string, handler http.HandlerFunc, aliases ...string) {
+		handler = s.withAPITokenScope(handler)
 		fullPath := apiBase + path
 		operationID, summary, requestModel, responseModel := swaggerpkg.CanonicalRouteModels(Version, apiVersion, "en", method, path)
 		if operationID == "" {
@@ -86,7 +87,7 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 
 	// Static files — serve with long-lived cache (1 year) per AI.md PART 9 caching rules.
 	// Files are embedded at build time; content is immutable per build.
-	r.Get("/static/css/accent.css", s.handleAccentCSS)
+	r.Get("/static/css/runtime.css", s.handleRuntimeCSS)
 	staticFiles, _ := fs.Sub(staticFS, "static")
 	r.Handle("/static/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// AI.md PART 6: static file caching is aggressive in production and
@@ -229,6 +230,7 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	registerVersioned(http.MethodGet, "/server/graphql", "none", graphqlQuery, "/api/graphql")
 	registerVersioned(http.MethodPost, "/server/graphql", "none", graphqlQuery, "/api/graphql")
 	registerVersioned(http.MethodPost, "/server/mcp", "token", s.handleMCP, "/api/mcp", "/mcp")
+	registerVersioned(http.MethodPost, "/server/reports/{name}", "none", s.handleServerReport)
 	registerVersioned(http.MethodGet, "/", "none", s.handleAPIInfo)
 	registerVersioned(http.MethodGet, "/server/auth/check", "token", s.handleAPITokenCheck)
 	registerVersioned(http.MethodGet, "/server/about", "none", s.handleServerAboutAPI)
@@ -262,14 +264,16 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	registerVersioned(http.MethodGet, "/airports.json", "none", s.handleGetAirportsJSON)
 	registerVersioned(http.MethodGet, "/airports.csv", "none", s.handleGetAirportsCSV)
 	registerVersioned(http.MethodGet, "/airports.geojson", "none", s.handleGetAirportsGeoJSON)
-	registerVersioned(http.MethodGet, "/airports/{ident}", "none", s.handleGetAirportByIdent)
-	registerVersioned(http.MethodGet, "/airports/{ident}.txt", "none", s.handleGetAirportByIdent)
+	// Static airport paths must precede the ident parameter so "search" and
+	// "nearby" resolve to their feature handlers instead of airport lookup.
 	registerVersioned(http.MethodGet, "/airports/search", "none", s.handleSearchAirports)
 	registerVersioned(http.MethodGet, "/airports/search.txt", "none", s.handleSearchAirports)
 	registerVersioned(http.MethodGet, "/airports/nearby", "none", s.handleNearbyAirports)
 	registerVersioned(http.MethodGet, "/airports/nearby.txt", "none", s.handleNearbyAirports)
 	registerVersioned(http.MethodGet, "/airports/within", "none", s.handleBBoxAirports)
 	registerVersioned(http.MethodGet, "/airports/autocomplete", "none", s.handleAutocomplete)
+	registerVersioned(http.MethodGet, "/airports/{ident}", "none", s.handleGetAirportByIdent)
+	registerVersioned(http.MethodGet, "/airports/{ident}.txt", "none", s.handleGetAirportByIdent)
 	registerVersioned(http.MethodGet, "/countries", "none", s.handleGetCountries)
 	registerVersioned(http.MethodGet, "/countries.txt", "none", s.handleGetCountries)
 	registerVersioned(http.MethodGet, "/states/{country}", "none", s.handleGetStates)

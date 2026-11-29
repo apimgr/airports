@@ -112,3 +112,41 @@ func TestMaintenanceRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupCacheReadPaths(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/":                              true,
+		"/airports/KJFK":                 true,
+		"/api/v1/airports/KJFK":          true,
+		"/api/v1/server/healthz":         true,
+		"/server/docs/swagger/theme.css": true,
+		"/server/preferences":            false,
+		"/server/security/report":        false,
+		"/api/v1/server/auth/check":      false,
+		"/api/v1/server/graphql":         true,
+		"/api/v1/server/admin/users":     false,
+		"/api/v1/unknown/resource":       false,
+	} {
+		if got := isStartupCacheReadPath(path); got != want {
+			t.Errorf("isStartupCacheReadPath(%q) = %t, want %t", path, got, want)
+		}
+	}
+}
+
+type remoteAvailabilityTestState bool
+
+func (state remoteAvailabilityTestState) RemoteAvailable() bool {
+	return bool(state)
+}
+
+func TestRemoteDatabaseAvailability(t *testing.T) {
+	if !remoteDatabaseUnavailable(remoteAvailabilityTestState(false)) {
+		t.Fatal("unavailable remote database was reported available")
+	}
+	if remoteDatabaseUnavailable(remoteAvailabilityTestState(true)) {
+		t.Fatal("available remote database was reported unavailable")
+	}
+	if remoteDatabaseUnavailable(nil) {
+		t.Fatal("database without remote availability state was reported unavailable")
+	}
+}

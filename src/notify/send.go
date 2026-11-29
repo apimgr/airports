@@ -68,6 +68,17 @@ func Send(cfg *config.ApplicationConfig, configDir, templateName, to string, var
 	return sendTemplate(cfg, configDir, templateName, to, vars, nil)
 }
 
+// SendSecurityReportSummary emails only the operator-safe report summary. It
+// uses the security alert template while respecting the report-received event
+// switch shared with encrypted report delivery.
+func SendSecurityReportSummary(cfg *config.ApplicationConfig, configDir, to, details string) error {
+	return sendTemplateForEvent(cfg, configDir, "security_alert", to, map[string]string{
+		"event":   "A security report was received.",
+		"details": details,
+		"ip":      "",
+	}, nil, "security_report_received")
+}
+
 // SendWithReplyTo renders and sends a notification with a per-message Reply-To
 // address, overriding the global notification address.
 func SendWithReplyTo(cfg *config.ApplicationConfig, configDir, templateName, to, replyTo string, vars map[string]string) error {
@@ -75,10 +86,14 @@ func SendWithReplyTo(cfg *config.ApplicationConfig, configDir, templateName, to,
 }
 
 func sendTemplate(cfg *config.ApplicationConfig, configDir, templateName, to string, vars map[string]string, replyToOverride *string) error {
+	return sendTemplateForEvent(cfg, configDir, templateName, to, vars, replyToOverride, templateName)
+}
+
+func sendTemplateForEvent(cfg *config.ApplicationConfig, configDir, templateName, to string, vars map[string]string, replyToOverride *string, eventName string) error {
 	if !CanSend(cfg) {
 		return nil
 	}
-	if !eventEnabled(cfg, templateName) {
+	if !eventEnabled(cfg, eventName) {
 		return nil
 	}
 	if to == "" {

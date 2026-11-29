@@ -4,7 +4,7 @@
 ##@Version           :  202611222254-git
 # @@Author           :  Jason Hempstead
 # @@Contact          :  git-admin@casjaysdev.pro
-# @@License          :  WTFPL
+# @@License          :  MIT
 # @@ReadME           :  tests/incus.sh
 # @@Copyright        :  Copyright: (c) 2026 Jason Hempstead, Casjays Developments
 # @@Created          :  Sunday, November 22, 2026 22:54 EST
@@ -32,8 +32,8 @@ INTERNAL_ORG="${INTERNAL_ORG:-$PROJECT_ORG}"
 MODE="${1:-all}"
 INCUS_IMAGE_SYSTEMD="${INCUS_IMAGE_SYSTEMD:-images:debian/trixie}"
 INCUS_IMAGE_OPENRC="${INCUS_IMAGE_OPENRC:-images:alpine/3.24}"
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/$PROJECT_NAME}"
+GO_CACHE="${GO_CACHE:-${GOMODCACHE:-$HOME/go/pkg/mod}}"
+GO_BUILD="${GO_BUILD:-${GOCACHE:-$HOME/.cache/go-build/$PROJECT_NAME}}"
 DOCKER_MEM="${DOCKER_MEM:-4g}"
 DOCKER_CPUS="${DOCKER_CPUS:-2}"
 DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
@@ -50,9 +50,12 @@ random_suffix() {
 }
 
 case "$MODE" in
-  systemd|openrc) MODES=("$MODE") ;;
+  systemd | openrc) MODES=("$MODE") ;;
   all) MODES=(systemd openrc) ;;
-  *) printf 'Usage: %s [systemd|openrc|all]\n' "$APPNAME" >&2; exit 2 ;;
+  *)
+    printf 'Usage: %s [systemd|openrc|all]\n' "$APPNAME" >&2
+    exit 2
+    ;;
 esac
 
 __cleanup() {
@@ -67,10 +70,13 @@ __cleanup() {
     rm -rf -- "$TEMP_DIR"
   fi
 }
-trap __cleanup EXIT
+trap __cleanup EXIT INT TERM
 
 __require() {
-  command -v "$1" >/dev/null 2>&1 || { printf 'ERROR: %s not found in PATH\n' "$1" >&2; exit 69; }
+  command -v "$1" >/dev/null 2>&1 || {
+    printf 'ERROR: %s not found in PATH\n' "$1" >&2
+    exit 69
+  }
 }
 
 __wait_boot() {
@@ -135,6 +141,9 @@ api() { printf 'http://127.0.0.1:%s/api/%s/server/healthz' "$(port)" "$(api_vers
 healthz() { curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$(api)"; }
 healthz_up() { healthz | jq -e '.status' >/dev/null; }
 overlay() { healthz | jq -r ".features.$1.$2"; }
+OWNER_TOKEN=''
+LINKED_TOKEN=''
+status_code() { curl -q -LSs --max-time 20 -o /dev/null -w '%{http_code}' "$@" || true; }
 
 test_live_api_contract() {
   local API_BASE="/api/$(api_version)" BASE_URL="http://127.0.0.1:$(port)"
@@ -164,15 +173,19 @@ test_live_api_contract() {
       status="$("${request[@]}" "$BASE_URL$request_path" || true)"
       if [[ "$auth_required" == true ]]; then
         [[ "$status" == 401 || "$status" == 403 ]] || { fail "$method $request_path missing bearer token returned HTTP $status"; return 1; }
-        local response owner_token linked_token
-        response="$(curl -q -LSs --max-time 20 -H 'Accept: application/json' -H 'Content-Type: application/json' --data '{}' "$BASE_URL$API_BASE/server/preferences/tokens/primary")" || return 1
-        owner_token="$(jq -er '.data.owner_token | strings | select(length > 0)' <<<"$response")" || return 1
+        local response
+        if [[ -z "$OWNER_TOKEN" ]]; then
+          response="$(curl -q -LSs --max-time 20 -H 'Accept: application/json' -H 'Content-Type: application/json' --data '{}' "$BASE_URL$API_BASE/server/preferences/tokens/primary")" || return 1
+          OWNER_TOKEN="$(jq -er '.data.owner_token | strings | select(length > 0)' <<<"$response")" || return 1
+        fi
         if [[ "$path" == */server/mcp || "$path" == /mcp || "$path" == /api/mcp ]]; then
-          response="$(curl -q -LSs --max-time 20 -H 'Accept: application/json' -H 'Content-Type: application/json' -H "Authorization: Bearer $owner_token" --data '{"name":"route-coverage"}' "$BASE_URL$API_BASE/server/preferences/tokens")" || return 1
-          linked_token="$(jq -er '.data.owner_token | strings | select(length > 0)' <<<"$response")" || return 1
-          request+=(-H "Authorization: Bearer $linked_token" --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"getAirport","arguments":{"ident":"KJFK"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: getAirport')
+          if [[ -z "$LINKED_TOKEN" ]]; then
+            response="$(curl -q -LSs --max-time 20 -H 'Accept: application/json' -H 'Content-Type: application/json' -H "Authorization: Bearer $OWNER_TOKEN" --data '{"name":"route-coverage"}' "$BASE_URL$API_BASE/server/preferences/tokens")" || return 1
+            LINKED_TOKEN="$(jq -er '.data.linked_token | strings | select(length > 0)' <<<"$response")" || return 1
+          fi
+          request+=(-H "Authorization: Bearer $LINKED_TOKEN" --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"getAirport","arguments":{"ident":"KJFK"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: getAirport')
         else
-          request+=(-H "Authorization: Bearer $owner_token")
+          request+=(-H "Authorization: Bearer $OWNER_TOKEN")
           if [[ "$method" != GET && "$method" != HEAD ]]; then request+=(-H 'Content-Type: application/json' --data '{}'); fi
         fi
         status="$("${request[@]}" "$BASE_URL$request_path" || true)"
@@ -197,6 +210,51 @@ test_live_api_contract() {
     | select(.key == "get" or .key == "post" or .key == "put" or .key == "patch" or .key == "delete")
     | [(.key | ascii_upcase), $path.key, ((.value.security // $doc.security // []) | length > 0)] | @tsv
   ' "$contract")
+}
+
+test_operator_routes() {
+  local BASE_URL="http://127.0.0.1:$(port)" operator_token routes route route_url query_url expected_status
+  operator_token="$(awk '/^server:/ {inserver=1; next} /^[^[:space:]#]/ {inserver=0} inserver && /^  token:[[:space:]]*/ {sub(/^  token:[[:space:]]*/, ""); gsub(/["\\047]/, ""); print; exit}' "$CONF_ROOT/secrets.yml")"
+  [[ "$operator_token" == adm_* ]] || { fail "server.token was not read from secrets.yml"; return 1; }
+  routes="$(curl -q -LSsf --max-time 20 -H "Authorization: Bearer $operator_token" "$BASE_URL/debug/routes" | jq -er '.data.routes[] | select(.route | startswith("/debug")) | .route' | sort -u)" || return 1
+  [[ -n "$routes" ]] || { fail "debug route inventory returned no operator routes"; return 1; }
+  while IFS= read -r route; do
+    route_url="$BASE_URL$route"
+    expected_status=200
+    case "$route" in
+      /debug/error500) expected_status=500 ;;
+      /debug/pprof/profile | /debug/pprof/trace) route_url="$route_url?seconds=1" ;;
+    esac
+    [[ "$(status_code "$route_url")" == 401 ]] || { fail "$route did not reject missing operator auth"; return 1; }
+    [[ "$(status_code -H 'Authorization: Bearer adm_wrong-test-token' "$route_url")" == 401 ]] || { fail "$route accepted an invalid operator token"; return 1; }
+    [[ "$(status_code -H "Authorization: Bearer $OWNER_TOKEN" "$route_url")" == 403 ]] || { fail "$route did not reject an owner token"; return 1; }
+    [[ "$(status_code -H "Authorization: Bearer $operator_token" "$route_url")" == "$expected_status" ]] || { fail "$route returned the wrong authenticated status"; return 1; }
+    if [[ "$route_url" == *\?* ]]; then query_url="$route_url&token=$operator_token"; else query_url="$route_url?token=$operator_token"; fi
+    [[ "$(status_code "$query_url")" == 401 ]] || { fail "$route accepted a query-string token"; return 1; }
+  done <<<"$routes"
+  pass "operator-token five-case checks for all debug routes"
+}
+
+test_cli_full_functionality() {
+  local BASE_URL="http://127.0.0.1:$(port)" cli="/usr/local/bin/$PROJECT_NAME-cli" cli_home output
+  [[ -x "$cli" && -n "$OWNER_TOKEN" ]] || { fail "CLI or owner token is unavailable"; return 1; }
+  if [[ -z "$LINKED_TOKEN" ]]; then
+    local linked_response
+    linked_response="$(curl -q -LSs --max-time 20 -H 'Accept: application/json' -H 'Content-Type: application/json' -H "Authorization: Bearer $OWNER_TOKEN" --data '{"name":"cli-read-only","scope":"read","expires":"never"}' "$BASE_URL/api/$(api_version)/server/preferences/tokens")" || return 1
+    LINKED_TOKEN="$(jq -er '.data.linked_token | strings | select(length > 0)' <<<"$linked_response")" || return 1
+  fi
+  cli_home="$REMOTE_TEMP_DIR/cli-home"
+  mkdir -m 0700 -p "$cli_home"
+  HOME="$cli_home" XDG_CONFIG_HOME="$cli_home/.config" "$cli" --version >/dev/null || return 1
+  HOME="$cli_home" XDG_CONFIG_HOME="$cli_home/.config" "$cli" --token "$LINKED_TOKEN" --server "$BASE_URL" health >/dev/null || return 1
+  HOME="$cli_home" XDG_CONFIG_HOME="$cli_home/.config" "$cli" --token "$LINKED_TOKEN" --format plain --server "$BASE_URL" search Tokyo | grep -qi Tokyo || return 1
+  HOME="$cli_home" XDG_CONFIG_HOME="$cli_home/.config" "$cli" --token "$LINKED_TOKEN" --server "$BASE_URL" get KJFK | grep -Fq KJFK || return 1
+  if output="$(HOME="$cli_home" XDG_CONFIG_HOME="$cli_home/.config" "$cli" --token "$LINKED_TOKEN" --server "$BASE_URL" get NOT-A-REAL-AIRPORT 2>&1)"; then
+    fail "CLI accepted an unknown airport identifier"
+    return 1
+  fi
+  grep -Eqi '(not found|404|unknown)' <<<"$output" || { fail "CLI unknown-airport failure was not clear"; return 1; }
+  pass "CLI linked-token health/search/detail reads, version, and unknown-airport failure"
 }
 
 test_frontend_routes() {
@@ -386,6 +444,8 @@ chmod 0600 "$CONF_ROOT/yaml.d/branding.yml"
 "${PROJECT_NAME}" --service restart
 check "server restarts with endpoint-test rate limits" wait_for 60 healthz_up
 check "all live OpenAPI endpoints and methods answer without route/middleware errors" test_live_api_contract
+check "every debug operator route enforces the five-case token contract" test_operator_routes
+check "CLI full read-only functionality" test_cli_full_functionality
 check "all public frontend routes negotiate HTML and text" test_frontend_routes
 check "fixed, discovery and .txt resources respond with expected types" test_fixed_resources
 for path in "/api/${API_VERSION}/server/healthz" "/api/${API_VERSION}/server/healthz.txt" "/server/healthz" "/server/about" "/api/${API_VERSION}/server/about" "/api/${API_VERSION}/airports/search?q=Tokyo&limit=1"; do
@@ -512,11 +572,11 @@ __run_mode() {
   local suffix
   suffix="$(random_suffix)"
   instance="${PROJECT_NAME}-${suffix}"
-  INSTANCES+=("$instance")
   if [[ "$init" == systemd ]]; then image="$INCUS_IMAGE_SYSTEMD"; else image="$INCUS_IMAGE_OPENRC"; fi
   printf '=== [%s] Launching %s from %s ===\n' "$init" "$instance" "$image"
   incus launch "$image" "$instance" --network "$TEST_NETWORK" \
     -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
+  INSTANCES+=("$instance")
   __wait_boot "$instance" "$init"
   if [[ "$init" == systemd ]]; then
     incus exec "$instance" -- bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file tor i2pd' >/dev/null
@@ -550,19 +610,13 @@ mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")"
 chmod 0700 "$TEMP_DIR"
 mkdir -p "$GO_CACHE" "$GO_BUILD"
-docker_suffix="$(random_suffix)"
 printf '=== Building Linux binaries ===\n'
-timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck --name "${PROJECT_NAME}-${docker_suffix}" \
-  --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
-  -v "$REPO_ROOT:/build:ro" -v "$TEMP_DIR:/out" \
-  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
-  -w /build -e CGO_ENABLED=0 -e GOOS=linux -e GOARCH=amd64 -e GOFLAGS=-buildvcs=false \
-  casjaysdev/go:latest sh -c \
-  "go build -buildvcs=false -trimpath -ldflags '-s -w' -o /out/${PROJECT_NAME} ./src && go build -buildvcs=false -trimpath -ldflags '-s -w' -o /out/${PROJECT_NAME}-cli ./src/client"
+bash "$SCRIPT_SRC_DIR/build-binaries.sh" "$TEMP_DIR" linux "$(uname -m)"
 
 network_suffix="$(random_suffix)"
-TEST_NETWORK="${PROJECT_NAME:0:8}-${network_suffix:0:6}"
-incus network create "$TEST_NETWORK"
+network_candidate="${PROJECT_NAME:0:8}-${network_suffix:0:6}"
+incus network create "$network_candidate"
+TEST_NETWORK="$network_candidate"
 for init in "${MODES[@]}"; do
   __run_mode "$init"
 done

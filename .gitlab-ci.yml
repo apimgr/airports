@@ -1,5 +1,5 @@
 # GitLab CI/CD Pipeline for airports
-# Equivalent to GitHub Actions: release.yml, beta.yml, devel.yml, docker.yml and the jobs of ci.yml (lint, coverage, secret-scan, workflow-policy, vuln-scan, image-scan)
+# Equivalent to GitHub Actions: release.yml, beta.yml, docker.yml and ci.yml jobs (lint, coverage, secret-scan, workflow-policy, vuln-scan, image-scan)
 
 variables:
   PROJECT_NAME: "airports"
@@ -18,6 +18,53 @@ stages:
   - package
   - release
   - docker
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web" || $CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == "main" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - '**/*.go'
+        - '**/*.mod'
+        - '**/*.sum'
+        - 'src/**/*.json'
+        - 'src/**/*.yaml'
+        - 'src/**/*.yml'
+        - 'src/**/*.sh'
+        - 'src/**/*.css'
+        - 'src/**/*.js'
+        - 'src/**/*.tmpl'
+        - 'src/**/*.html'
+        - 'src/**/*.sql'
+        - 'src/**/*.svg'
+        - 'src/**/*.toml'
+        - 'tests/**/*.json'
+        - 'tests/**/*.yaml'
+        - 'tests/**/*.yml'
+        - 'tests/**/*.sh'
+        - 'tests/**/*.html'
+        - 'tests/**/*.toml'
+        - '**/Dockerfile*'
+        - 'Makefile'
+        - 'Jenkinsfile'
+        - '.gitignore'
+        - '.editorconfig'
+        - '.dockerignore'
+        - '.shellcheckrc'
+        - 'go.work'
+        - 'go.work.sum'
+        - 'renovate.json'
+        - 'docker/Dockerfile*'
+        - 'docker/**/*.yml'
+        - 'docker/**/*.sh'
+        - '.github/workflows/**'
+        - '.github/trufflehog-exclude.txt'
+        - '.gitea/workflows/**'
+        - '.forgejo/workflows/**'
+        - '.gitlab-ci.yml'
+        - 'site.txt'
+        - 'release.txt'
+    - when: never
 
 # =============================================================================
 # BUILD TEMPLATES
@@ -97,10 +144,11 @@ image-build:
   services:
     - docker.io/library/docker@sha256:fbbc96e0af32cdc190aff92ba97a1281a115351a723afe21af78879cc55126b0
   before_script:
-    - apk add --no-cache bash curl docker-cli-compose
+    - apk add --no-cache bash curl jq docker-cli-compose
   script:
     - docker build -t local/scan-target:ci -f docker/Dockerfile .
-    - DOCKER_TEST_IMAGE=local/scan-target:ci bash tests/docker.sh
+    - bash tests/run_tests.sh
+    - DOCKER_TEST_IMAGE=local/scan-target:ci bash tests/image.sh
     - docker save local/scan-target:ci -o image.tar
   artifacts:
     paths:
@@ -351,17 +399,11 @@ release:
       tar --exclude='.git' --exclude='${PROJECT_NAME}-*' --exclude='version.txt'
       --exclude='sha256.txt' --exclude='sha512.txt'
       -czf ${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
-    # Consolidated sha256.txt/sha512.txt over every release asset (version.txt +
-    # binaries + the SBOM pulled in via `needs: sbom:release` + the source
-    # archive above, all matching the ${PROJECT_NAME}-* glob) - the job runs in
-    # the full repo checkout, not an isolated directory, so the file list is
-    # explicitly scoped rather than a bare `ls`; pre-capturing it once (GitLab
-    # concatenates script items into one shell, so the var carries) ensures
-    # both checksum files cover the identical asset set and never hash each
-    # other or themselves
-    - FILES="version.txt ${PROJECT_NAME}-*"
-    - sha256sum $FILES > sha256.txt
-    - sha512sum $FILES > sha512.txt
+    # Capture all staged release assets, including the source archive and SBOM,
+    # once before creating either checksum manifest.
+    - FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+    - printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+    - printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
   artifacts:
     paths:
       - version.txt
@@ -619,9 +661,9 @@ release:beta:
       tar --exclude='.git' --exclude='${PROJECT_NAME}-*' --exclude='version.txt'
       --exclude='sha256.txt' --exclude='sha512.txt'
       -czf ${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz .
-    - FILES="version.txt ${PROJECT_NAME}-*"
-    - sha256sum $FILES > sha256.txt
-    - sha512sum $FILES > sha512.txt
+    - FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+    - printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+    - printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
   artifacts:
     paths:
       - version.txt
@@ -714,9 +756,9 @@ release:devel:
       tar --exclude='.git' --exclude='${PROJECT_NAME}-*' --exclude='version.txt'
       --exclude='sha256.txt' --exclude='sha512.txt'
       -czf ${PROJECT_NAME}-${CI_COMMIT_SHA:0:7}-source.tar.gz .
-    - FILES="version.txt ${PROJECT_NAME}-*"
-    - sha256sum $FILES > sha256.txt
-    - sha512sum $FILES > sha512.txt
+    - FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+    - printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+    - printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
   artifacts:
     paths:
       - version.txt
@@ -801,7 +843,7 @@ docker:build:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
-    - apk add --no-cache bash curl docker-cli-compose
+    - apk add --no-cache bash curl jq docker-cli-compose
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
@@ -859,7 +901,7 @@ docker:build:
         --push \
         .
     - docker pull "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
-    - DOCKER_TEST_IMAGE="$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}" bash tests/docker.sh
+    - DOCKER_TEST_IMAGE="$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}" bash tests/image.sh
   rules:
     - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH == "main"
@@ -882,7 +924,7 @@ docker:devel:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
-    - apk add --no-cache bash curl docker-cli-compose
+    - apk add --no-cache bash curl jq docker-cli-compose
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
@@ -924,7 +966,7 @@ docker:devel:
         --push \
         .
     - docker pull "$CI_REGISTRY_IMAGE:devel"
-    - DOCKER_TEST_IMAGE="$CI_REGISTRY_IMAGE:devel" bash tests/docker.sh
+    - DOCKER_TEST_IMAGE="$CI_REGISTRY_IMAGE:devel" bash tests/image.sh
   rules:
     - if: $CI_COMMIT_TAG
       when: never

@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,17 +11,14 @@ import (
 	"time"
 
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/paths"
 	"gopkg.in/yaml.v3"
 )
 
-// newTestDir creates an isolated temp dir under /tmp/apimgr/airports-XXXXXX
-// and returns its path along with a cleanup function.
+// newTestDir creates a private directory in the project-scoped OS temp tree.
 func newTestDir(t *testing.T) string {
 	t.Helper()
-	if err := os.MkdirAll("/tmp/apimgr", 0o755); err != nil {
-		t.Fatalf("MkdirAll /tmp/apimgr: %v", err)
-	}
-	dir, err := os.MkdirTemp("/tmp/apimgr", "airports-*")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
@@ -65,6 +64,9 @@ func TestValidateConfigPreservesRequiredLanguages(t *testing.T) {
 
 func TestDefaultApplicationConfig(t *testing.T) {
 	cfg := DefaultApplicationConfig()
+	if cfg.Web.Reports.RateLimitPerMinute != 60 || cfg.Web.Reports.RateLimitPerIPBurst != 10 {
+		t.Errorf("Web.Reports = %+v, want AI.md report intake defaults", cfg.Web.Reports)
+	}
 	if cfg.Server.Privacy.Consent.Policy.Version != "1" {
 		t.Errorf("Consent.Policy.Version = %q, want default version 1", cfg.Server.Privacy.Consent.Policy.Version)
 	}
@@ -435,6 +437,160 @@ func TestApplyConfigYAMLDefaultsOnlyInvalidKeys(t *testing.T) {
 	}
 }
 
+func TestApplyConfigYAMLRejectsUnknownRootAndNestedKeys(t *testing.T) {
+	for _, content := range []string{
+		"server_typo:\n  port: 8080\n",
+		"server:\n  porrt: 8080\n",
+		"server:\n  database:\n    pool:\n      max_opne: 8\n",
+	} {
+		cfg := DefaultApplicationConfig()
+		err := applyConfigYAML(cfg, []byte(content), "server.yml")
+		if err == nil {
+			t.Errorf("applyConfigYAML(%q) succeeded, want unknown-key error", content)
+			continue
+		}
+		if !strings.Contains(err.Error(), "unknown config key") || !strings.Contains(err.Error(), "server.yml") {
+			t.Errorf("unknown-key error = %q, want key and source details", err)
+		}
+	}
+}
+
+func TestApplyConfigYAMLAllowsDynamicMapKeys(t *testing.T) {
+	cfg := DefaultApplicationConfig()
+	content := "server:\n  notifications:\n    email:\n      events:\n        project_specific_event: false\n"
+	if err := applyConfigYAML(cfg, []byte(content), "server.yml"); err != nil {
+		t.Fatalf("applyConfigYAML(dynamic map key): %v", err)
+	}
+	if enabled, exists := cfg.Server.Notifications.Email.Events["project_specific_event"]; !exists || enabled {
+		t.Fatalf("dynamic event key = %v, exists=%t, want false and present", enabled, exists)
+	}
+}
+
+func TestLoadSecretsIgnoresUnknownKeysWithoutLoggingValues(t *testing.T) {
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "secrets.yml")
+	content := "server:\n  token: replacement-test-value\n  unknown_secret: must-not-appear-in-log\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Token = "existing-test-value"
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	loaded, err := loadSecrets(path, cfg)
+	if err != nil {
+		t.Fatalf("loadSecrets returned an error for invalid configuration: %v", err)
+	}
+	if loaded {
+		t.Fatal("loadSecrets accepted the file containing an unknown key")
+	}
+	if cfg.Server.Token != "existing-test-value" {
+		t.Errorf("invalid secrets file changed the token to %q", cfg.Server.Token)
+	}
+	if !strings.Contains(output.String(), "unknown config key") {
+		t.Errorf("warning %q does not explain that the key is unknown", output.String())
+	}
+	if strings.Contains(output.String(), "replacement-test-value") || strings.Contains(output.String(), "must-not-appear-in-log") {
+		t.Errorf("warning exposed a value: %q", output.String())
+	}
+}
+
+func TestLoadSecretsRejectsRecognizedNonSecretKeys(t *testing.T) {
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "secrets.yml")
+	content := "server:\n  token: replacement-test-value\n  port: 64580\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Token = "existing-test-value"
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	loaded, err := loadSecrets(path, cfg)
+	if err != nil {
+		t.Fatalf("loadSecrets returned an error for invalid configuration: %v", err)
+	}
+	if loaded {
+		t.Fatal("loadSecrets accepted a recognized non-secret key")
+	}
+	if cfg.Server.Token != "existing-test-value" {
+		t.Errorf("invalid secrets file changed the token to %q", cfg.Server.Token)
+	}
+	if !strings.Contains(output.String(), "non-secret key server.port") {
+		t.Errorf("warning %q does not identify the non-secret key", output.String())
+	}
+	if strings.Contains(output.String(), "replacement-test-value") || strings.Contains(output.String(), "64580") {
+		t.Errorf("warning exposed a value: %q", output.String())
+	}
+}
+
+func TestLoadApplicationConfigContinuesWithMalformedSecretsFile(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	secretsPath := filepath.Join(dir, "secrets.yml")
+	invalid := "server:\n  token: [unterminated\n"
+	if err := os.WriteFile(secretsPath, []byte(invalid), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadApplicationConfig(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatalf("invalid secrets file prevented startup configuration: %v", err)
+	}
+	if cfg.Server.Token == "" {
+		t.Fatal("server token was not generated after the invalid secrets file was ignored")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server.yml")); err != nil {
+		t.Errorf("default server configuration was not written: %v", err)
+	}
+	contents, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != invalid {
+		t.Errorf("invalid secrets file was overwritten: %q", contents)
+	}
+}
+
+func TestDatabaseCacheConfigurationAndValidation(t *testing.T) {
+	cfg := DefaultApplicationConfig()
+	if cfg.Server.Database.Cache.Enabled || cfg.Server.Database.Cache.SyncInterval != "30s" || cfg.Server.Database.Cache.MaxAge != "1h" {
+		t.Fatalf("database cache defaults = %#v", cfg.Server.Database.Cache)
+	}
+	cachePath := filepath.Join(newTestDir(t), "db-cache.db")
+	content := "server:\n  database:\n    driver: libsql\n    cache:\n      enabled: true\n      path: " + cachePath + "\n      sync_interval: 45s\n      offline_mode: false\n      max_age: 2h\n"
+	if err := applyConfigYAML(cfg, []byte(content), "server.yml"); err != nil {
+		t.Fatalf("apply cache config: %v", err)
+	}
+	if !cfg.Server.Database.Cache.Enabled || cfg.Server.Database.Cache.Path != cachePath || cfg.Server.Database.Cache.OfflineMode == nil || *cfg.Server.Database.Cache.OfflineMode {
+		t.Fatalf("database cache config = %#v", cfg.Server.Database.Cache)
+	}
+	cfg.Server.Database.Cache.SyncInterval = "invalid"
+	cfg.Server.Database.Cache.MaxAge = "0s"
+	validateConfig(cfg)
+	if cfg.Server.Database.Cache.SyncInterval != "30s" || cfg.Server.Database.Cache.MaxAge != "1h" {
+		t.Fatalf("invalid cache durations were not reset: %#v", cfg.Server.Database.Cache)
+	}
+	cfg = DefaultApplicationConfig()
+	cfg.Server.Database.Driver = "sqlite3"
+	cfg.Server.Database.Cache.Enabled = true
+	validateConfig(cfg)
+	if cfg.Server.Database.Driver != "sqlite" || cfg.Server.Database.Cache.Enabled {
+		t.Fatalf("SQLite alias/cache validation = driver %q, cache %t", cfg.Server.Database.Driver, cfg.Server.Database.Cache.Enabled)
+	}
+	cfg.Server.Database.Driver = "unsupported"
+	validateConfig(cfg)
+	if cfg.Server.Database.Driver != DefaultApplicationConfig().Server.Database.Driver {
+		t.Fatalf("invalid database driver = %q, want default %q", cfg.Server.Database.Driver, DefaultApplicationConfig().Server.Database.Driver)
+	}
+}
+
 func TestMigrateYamlToYml(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
@@ -515,7 +671,8 @@ func TestGetReturnsDefaultWhenUnset(t *testing.T) {
 
 func TestSaveNilConfig(t *testing.T) {
 	resetGlobalState(t)
-	if err := SaveApplicationConfig("/tmp/apimgr/should-not-be-created.yml", nil); err == nil {
+	missing := filepath.Join(newTestDir(t), "should-not-be-created.yml")
+	if err := SaveApplicationConfig(missing, nil); err == nil {
 		t.Error("SaveApplicationConfig(nil) expected error, got nil")
 	}
 }
@@ -954,8 +1111,8 @@ func TestDefaultApplicationConfigNotifications(t *testing.T) {
 	if cfg.Server.Notifications.WebUI.Position != "top-right" {
 		t.Errorf("WebUI.Position = %q, want top-right", cfg.Server.Notifications.WebUI.Position)
 	}
-	if cfg.Server.Notifications.WebUI.Duration != 5 {
-		t.Errorf("WebUI.Duration = %d, want 5", cfg.Server.Notifications.WebUI.Duration)
+	if cfg.Server.Notifications.WebUI.Duration != 3 || cfg.Server.Notifications.WebUI.WarningDuration != 5 {
+		t.Errorf("WebUI durations = (%d, %d), want (3, 5)", cfg.Server.Notifications.WebUI.Duration, cfg.Server.Notifications.WebUI.WarningDuration)
 	}
 	if cfg.Server.Notifications.Email.Enabled {
 		t.Error("Email.Enabled = true, want false by default")
@@ -996,6 +1153,16 @@ func TestDefaultApplicationConfigNotifications(t *testing.T) {
 	}
 	if len(cfg.Server.Notifications.Email.Events) != len(wantEvents) {
 		t.Errorf("Events has %d entries, want %d", len(cfg.Server.Notifications.Email.Events), len(wantEvents))
+	}
+}
+
+func TestValidateConfigRestoresInvalidToastDurations(t *testing.T) {
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Notifications.WebUI.Duration = -1
+	cfg.Server.Notifications.WebUI.WarningDuration = -1
+	validateConfig(cfg)
+	if cfg.Server.Notifications.WebUI.Duration != 3 || cfg.Server.Notifications.WebUI.WarningDuration != 5 {
+		t.Fatalf("validated WebUI durations = (%d, %d), want defaults (3, 5)", cfg.Server.Notifications.WebUI.Duration, cfg.Server.Notifications.WebUI.WarningDuration)
 	}
 }
 
@@ -1392,9 +1559,9 @@ func TestGenerateConfigYAMLContainsOnlyNodeSettings(t *testing.T) {
 	if strings.Contains(yaml, "compliance:\n    enabled:") {
 		t.Error("generated server.yml contains a separate compliance-mode switch")
 	}
-	for _, expected := range []string{"baseurl: \"/\"", "database:", "cache:", "ssl:", "trusted_proxies:"} {
+	for _, expected := range []string{"baseurl: \"/\"", "database:", "cache:", "enabled: false\n      path: \"\"", "sync_interval: \"30s\"", "offline_mode: true", "max_age: \"1h\"", "ssl:", "trusted_proxies:"} {
 		if !strings.Contains(yaml, expected) {
-			t.Errorf("generated server.yml missing node setting %q", expected)
+			t.Errorf("generated server.yml missing node setting %q:\n%s", expected, yaml)
 		}
 	}
 	for _, key := range []string{"metrics:", "scheduler:", "i18n:", "session:", "cli:", "output:", "web:"} {
@@ -1404,6 +1571,22 @@ func TestGenerateConfigYAMLContainsOnlyNodeSettings(t *testing.T) {
 	}
 	if strings.Contains(yaml, "prom-token") || strings.Contains(yaml, "graf-token") || strings.Contains(yaml, "loki-token") {
 		t.Error("generated server.yml contains metrics secrets")
+	}
+}
+
+func TestSaveAreaConfigsWritesWarningToastDuration(t *testing.T) {
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Notifications.WebUI.WarningDuration = 7
+	configDir := newTestDir(t)
+	if err := saveAreaConfigs(configDir, cfg); err != nil {
+		t.Fatalf("saveAreaConfigs: %v", err)
+	}
+	contents, err := os.ReadFile(filepath.Join(configDir, "yaml.d", "notifications.yml"))
+	if err != nil {
+		t.Fatalf("read notifications.yml: %v", err)
+	}
+	if !strings.Contains(string(contents), "warning_duration: 7") {
+		t.Fatalf("notifications.yml omits warning_duration: 7:\n%s", contents)
 	}
 }
 

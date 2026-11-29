@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -64,10 +63,10 @@ import (
 
 var (
 	// Injected at build time via ldflags
-	Version  = "dev"
-	CommitID = "unknown"
-	// BuildDate is derived from BuildEpoch in init(); "unknown" when BuildEpoch is unset
-	BuildDate = "unknown"
+	Version  = "devel"
+	CommitID = "N/A"
+	// BuildDate is derived from BuildEpoch in init(); "N/A" when BuildEpoch is unset
+	BuildDate = "N/A"
 	// BuildEpoch is the Unix build timestamp (seconds, UTC) set via -ldflags; "0" when unset
 	BuildEpoch   = "0"
 	OfficialSite = ""
@@ -131,6 +130,8 @@ type runConfig struct {
 	Version, CommitID, BuildEpoch, OfficialSite                                 string
 	Listener                                                                    net.Listener
 	Ready                                                                       chan<- struct{}
+	// skipPrivilegeDropForTest isolates lifecycle tests from process-wide UID/GID changes.
+	skipPrivilegeDropForTest bool
 }
 
 type acceptReadyListener struct {
@@ -157,615 +158,128 @@ func waitForStartupAddress(readAddress func() string) string {
 	}
 }
 
-// Main parses process commands and dispatches startup and maintenance operations.
-func Main() {
+// ExitError carries the process status for a command that completed without
+// starting the long-running server.
+type ExitError struct{ Code int }
+
+func (err ExitError) Error() string { return fmt.Sprintf("command exited with status %d", err.Code) }
+
+// Run dispatches parsed CLI commands or runs the server with the supplied
+// runtime configuration and cancellation context.
+func Run(ctx context.Context, cfg config.ServerConfig) error {
 	paths.SetStartedElevated(service.IsElevated())
-
-	// Command line flags
-	portFlag := flag.String("port", "", "HTTP port")
-	addressFlag := flag.String("address", "", "Listen address")
-	configDirFlag := flag.String("config", "", "Configuration directory")
-	dataDirFlag := flag.String("data", "", "Data directory")
-	modeFlag := flag.String("mode", "", "Application mode: production, development, debug")
-	showVersion := flag.Bool("version", false, "Show version and exit")
-	flag.BoolVar(showVersion, "v", false, "Show version and exit")
-	showStatus := flag.Bool("status", false, "Show server status and exit")
-	showHelp := flag.Bool("help", false, "Show help message")
-	flag.BoolVar(showHelp, "h", false, "Show help message")
-	debugFlag := flag.Bool("debug", false, "Enable debug mode")
-	colorFlag := flag.String("color", "auto", "Color output: auto, yes, no")
-	langFlag := flag.String("lang", "", "Language code (e.g. en, es, zh, fr, ar, de, ja)")
-	backupDirFlag := flag.String("backup", "", "Backup directory")
-	cacheDirFlag := flag.String("cache", "", "Cache directory")
-	logDirFlag := flag.String("log", "", "Log directory")
-	pidFileFlag := flag.String("pid", "", "PID file path")
-	baseURLFlag := flag.String("baseurl", "", "URL path prefix (default: /)")
-	daemonFlag := flag.Bool("daemon", false, "Daemonize (detach from terminal)")
-	i2pFlag := flag.Bool("i2p", false, "Enable the optional I2P eepsite")
-
-	// --maintenance starts the server in maintenance (read-only) mode per spec.
-	maintenanceMode := flag.Bool("maintenance", false, "Start in maintenance mode (read-only; serves maintenance page)")
-
-	// --update [check|yes|branch {stable|beta|devel}] is a value/subcommand flag,
-	// not a plain boolean (PART 22). The stdlib flag package has no notion of an
-	// optional value, so extract it from argv before flag.Parse() runs.
-	commandArgs := normalizeMaintenanceSubcommands(os.Args[1:])
-	updateFound, updateAction, updateBranchArg, afterUpdateArgs := extractUpdateFlag(commandArgs)
-
-	// --shell {completions|init|help} [SHELL] is likewise a value/subcommand
-	// flag (PART 32 "Shell Completions") extracted before flag.Parse() runs.
-	shellFound, shellSubcmd, shellName, afterShellArgs := shellcompl.Extract(afterUpdateArgs)
-
-	// `scheduler list|show <id>|run <id>|enable <id>|disable <id>|history <id>`
-	// is a positional subcommand (PART 18 "CLI Commands"), not a --flag, so it
-	// is extracted the same way before flag.Parse() runs.
-	schedulerFound, schedulerAction, schedulerTaskID, afterSchedulerArgs := extractSchedulerCommand(afterShellArgs)
-
-	// The canonical `--maintenance email test` spelling is normalized to this
-	// positional parser before flag.Parse.
-	emailFound, emailAction, emailAddress, emailDryRun, afterEmailArgs, emailParseErr := extractEmailFlag(afterSchedulerArgs)
-
-	// The canonical `--maintenance tor ...` spelling is normalized to this
-	// parser before flag.Parse (PART 31 "CLI-to-running-server control channel").
-	// extracted the same way.
-	torFound, torAction, torSubAction, torArg, afterTorArgs := extractTorCommand(afterEmailArgs)
-	serviceFound, serviceAction, afterServiceArgs := extractServiceFlag(afterTorArgs)
-
-	// `--maintenance backup [filename]`, `restore <file>`, `update`, or
-	// `help` are value/subcommand aliases extracted the same
-	// way, before flag.Parse() runs, so bare `--maintenance` keeps working
-	// as the existing maintenance-mode boolean flag.
-	maintenanceSubcommandFound, maintenanceAction, maintenanceTarget, remainingArgs := extractMaintenanceFlag(afterServiceArgs)
-
-	if err := flag.CommandLine.Parse(remainingArgs); err != nil {
-		os.Exit(2)
+	launch := cfg.Launch
+	if launch.BinaryName == "" {
+		launch.BinaryName = ProjectName
 	}
-
-	// Immediate-exit flags take precedence over every operational command
-	// and must not initialize paths, configuration, or services (AI.md PART 8).
-	if *showHelp {
-		printHelp(filepath.Base(os.Args[0]))
-		return
+	Version = firstNonEmpty(cfg.Version, Version)
+	CommitID = firstNonEmpty(cfg.CommitID, CommitID)
+	BuildEpoch = firstNonEmpty(cfg.BuildEpoch, BuildEpoch)
+	BuildDate = commonversion.BuildDateFromEpoch(BuildEpoch, BuildDate)
+	OfficialSite = firstNonEmpty(cfg.OfficialSite, OfficialSite)
+	if launch.ShowHelp {
+		printHelp(launch.BinaryName)
+		return nil
 	}
-
-	// Handle version (can run without privileges)
-	if *showVersion {
-		fmt.Println((commonversion.BuildInfo{Version: Version, CommitID: CommitID, BuildDate: BuildDate}).Format(filepath.Base(os.Args[0])))
-		return
+	if launch.ShowVersion {
+		fmt.Println((commonversion.BuildInfo{Version: Version, CommitID: CommitID, BuildDate: BuildDate}).Format(launch.BinaryName))
+		return nil
 	}
-
-	// Handle status (can run without privileges)
-	if *showStatus {
-		exitCode := checkStatus()
-		os.Exit(exitCode)
+	if launch.ShowStatus {
+		return ExitError{Code: checkStatus()}
 	}
-	if shellFound {
-		binaryName := filepath.Base(os.Args[0])
-		os.Exit(shellcompl.HandleShellCompletion(os.Stdout, os.Stderr, shellSubcmd, shellName, binaryName, serverShellCommands, serverShellFlags))
+	if launch.ShellFound {
+		return ExitError{Code: shellcompl.HandleShellCompletion(os.Stdout, os.Stderr, launch.ShellAction, launch.ShellName, launch.BinaryName, serverShellCommands, serverShellFlags)}
 	}
-	if serviceFound && serviceAction == "help" {
+	if launch.ServiceFound && launch.ServiceAction == "help" {
 		printServiceHelp()
-		return
+		return nil
 	}
-	if maintenanceSubcommandFound && maintenanceAction == "help" {
-		printMaintenanceHelp(filepath.Base(os.Args[0]))
-		return
+	if launch.MaintenanceCommandFound && launch.MaintenanceAction == "help" {
+		printMaintenanceHelp(launch.BinaryName)
+		return nil
 	}
-	if updateFound && updateAction == "help" {
-		printUpdateHelp(filepath.Base(os.Args[0]))
-		return
+	if launch.UpdateFound && launch.UpdateAction == "help" {
+		printUpdateHelp(launch.BinaryName)
+		return nil
 	}
-	for _, override := range []struct {
-		name  string
-		value *string
-	}{
-		{name: "--config", value: configDirFlag},
-		{name: "--data", value: dataDirFlag},
-		{name: "--cache", value: cacheDirFlag},
-		{name: "--log", value: logDirFlag},
-		{name: "--backup", value: backupDirFlag},
-		{name: "--pid", value: pidFileFlag},
-	} {
-		if *override.value == "" {
-			continue
-		}
-		safe, err := paths.SafeDirPath(*override.value)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: invalid %s path: %v\n", override.name, err)
-			os.Exit(2)
-		}
-		*override.value = safe
-	}
-	for _, variable := range []string{"CONFIG_DIR", "DATA_DIR", "CACHE_DIR", "LOG_DIR", "BACKUP_DIR", "PID_FILE"} {
-		value := os.Getenv(variable)
-		if value == "" {
-			continue
-		}
-		safe, err := paths.SafeDirPath(value)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: invalid %s path: %v\n", variable, err)
-			os.Exit(2)
-		}
-		if err := os.Setenv(variable, safe); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: invalid %s path: %v\n", variable, err)
-			os.Exit(2)
-		}
-	}
-	// --backup {backup_dir} sets the backup directory for the whole process.
-	if *backupDirFlag != "" {
-		backupDirOverride = *backupDirFlag
-	}
+	backupDirOverride = launch.BackupDir
 	_, defaultDataDir, _ := paths.GetDefaultDirs(ProjectName)
-	backupDataDir = firstNonEmpty(*dataDirFlag, os.Getenv("DATA_DIR"), defaultDataDir)
-
-	// Execute service commands before maintenance and update commands (PART 8).
-	if serviceFound {
-		if err := handleServiceCommand(serviceAction); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		return
+	backupDataDir = firstNonEmpty(launch.DataDir, os.Getenv("DATA_DIR"), defaultDataDir)
+	if launch.ServiceFound {
+		return handleServiceCommand(launch.ServiceAction)
 	}
-
-	if maintenanceSubcommandFound {
-		switch maintenanceAction {
+	if launch.MaintenanceCommandFound {
+		switch launch.MaintenanceAction {
 		case "backup":
-			var err error
-			if maintenanceTarget == "test" || strings.HasPrefix(maintenanceTarget, "test ") {
-				file := strings.TrimSpace(strings.TrimPrefix(maintenanceTarget, "test"))
-				err = testBackup(file, true)
-			} else {
-				err = createBackup(maintenanceTarget, true)
+			if launch.MaintenanceTarget == "test" || strings.HasPrefix(launch.MaintenanceTarget, "test ") {
+				file := strings.TrimSpace(strings.TrimPrefix(launch.MaintenanceTarget, "test"))
+				return testBackup(file, true)
 			}
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return createBackup(launch.MaintenanceTarget, true)
 		case "restore":
-			if err := restoreBackup(maintenanceTarget, true); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return restoreBackup(launch.MaintenanceTarget, true)
 		case "update":
-			if err := checkAndUpdate(); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return checkAndUpdate()
 		case "setup":
-			if err := runMaintenanceSetup(*configDirFlag); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return runMaintenanceSetup(launch.ConfigDir)
 		case "compliance":
-			if maintenanceTarget != "report" {
-				fmt.Fprintf(os.Stderr, "Error: --maintenance compliance requires the report action\n")
-				os.Exit(1)
+			if launch.MaintenanceTarget != "report" {
+				return config.UsageError{Err: fmt.Errorf("invalid --maintenance compliance target %q (expected report)", launch.MaintenanceTarget)}
 			}
-			if err := runComplianceReport(*configDirFlag, *logDirFlag); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return runComplianceReport(launch.ConfigDir, launch.LogDir)
 		case "mode":
-			if maintenanceTarget == "" {
-				fmt.Fprintln(os.Stderr, "Error: --maintenance mode requires production, development, or debug")
-				os.Exit(2)
+			if launch.MaintenanceTarget == "" {
+				return config.UsageError{Err: errors.New("missing target for --maintenance mode (expected production, development, or debug)")}
 			}
-			if err := runMaintenanceMode(*configDirFlag, maintenanceTarget); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
+			if _, err := mode.ParseAppMode(launch.MaintenanceTarget); err != nil {
+				return config.UsageError{Err: fmt.Errorf("invalid --maintenance mode target %q: %w", launch.MaintenanceTarget, err)}
 			}
+			return runMaintenanceMode(launch.ConfigDir, launch.MaintenanceTarget)
 		case "security":
-			if err := runMaintenanceSecurity(*configDirFlag, maintenanceTarget); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return runMaintenanceSecurity(launch.ConfigDir, launch.MaintenanceTarget)
 		case "pgp":
-			if err := runMaintenancePGP(*configDirFlag, *logDirFlag, maintenanceTarget); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return runMaintenancePGP(launch.ConfigDir, launch.LogDir, launch.MaintenanceTarget)
 		case "secret":
-			if err := runMaintenanceSecret(*configDirFlag, *logDirFlag, maintenanceTarget); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return runMaintenanceSecret(launch.ConfigDir, launch.LogDir, launch.MaintenanceTarget)
 		case "token":
-			if err := runMaintenanceToken(*configDirFlag, *logDirFlag, maintenanceTarget); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return runMaintenanceToken(launch.ConfigDir, launch.LogDir, launch.MaintenanceTarget)
 		case "data":
-			if err := runMaintenanceData(*configDirFlag, *logDirFlag, maintenanceTarget); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return runMaintenanceData(launch.ConfigDir, launch.LogDir, launch.MaintenanceTarget)
 		}
-		return
 	}
-
-	// Handle --update [check|yes|branch {stable|beta|devel}] (PART 22).
-	if updateFound {
-		switch updateAction {
+	if launch.UpdateFound {
+		switch launch.UpdateAction {
 		case "check":
-			if err := checkForUpdate(); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return checkForUpdate()
 		case "branch":
-			if err := setUpdateBranch(updateBranchArg); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return setUpdateBranch(launch.UpdateBranch)
 		case "yes":
-			if err := checkAndUpdate(); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
+			return checkAndUpdate()
 		default:
-			fmt.Fprintf(os.Stderr, "Error: invalid --update value %q (expected check, yes, or branch {stable|beta|devel})\n", updateAction)
-			os.Exit(1)
+			return fmt.Errorf("invalid --update value %q (expected check, yes, or branch {stable|beta|devel})", launch.UpdateAction)
 		}
-		return
 	}
-
-	// Handle other non-startup commands.
-	if schedulerFound {
-		os.Exit(handleSchedulerCLI(schedulerAction, schedulerTaskID))
+	if launch.SchedulerFound {
+		return ExitError{Code: handleSchedulerCLI(launch.SchedulerAction, launch.SchedulerTaskID)}
 	}
-	if emailFound {
-		os.Exit(handleEmailCLI(emailAction, emailAddress, emailDryRun, emailParseErr))
+	if launch.EmailFound {
+		return ExitError{Code: handleEmailCLI(launch.EmailAction, launch.EmailAddress, launch.EmailDryRun, launch.EmailParseError)}
 	}
-	if torFound {
-		os.Exit(handleTorCLI(torAction, torSubAction, torArg))
+	if launch.TorFound {
+		return ExitError{Code: handleTorCLI(launch.TorAction, launch.TorSubAction, launch.TorArgument)}
 	}
-
-	// Start server (possibly in maintenance mode)
-	i2pFlagSet := false
-	flag.Visit(func(current *flag.Flag) {
-		if current.Name == "i2p" {
-			i2pFlagSet = true
-		}
-	})
-	if err := run(context.Background(), runConfig{
-		Port: *portFlag, Address: *addressFlag, ConfigDir: *configDirFlag, DataDir: *dataDirFlag,
-		CacheDir: *cacheDirFlag, LogDir: *logDirFlag, PIDFile: *pidFileFlag, BaseURL: *baseURLFlag,
-		Mode: *modeFlag, Debug: *debugFlag, Color: *colorFlag, Lang: *langFlag,
-		Maintenance: *maintenanceMode, Daemon: *daemonFlag, EnableI2P: *i2pFlag, I2PFlagSet: i2pFlagSet,
+	err := run(ctx, runConfig{
+		Port: launch.Port, Address: launch.Address, ConfigDir: launch.ConfigDir, DataDir: launch.DataDir,
+		CacheDir: launch.CacheDir, LogDir: launch.LogDir, PIDFile: launch.PIDFile, BaseURL: launch.BaseURL,
+		Mode: launch.Mode, Debug: launch.Debug, Color: launch.Color, Lang: launch.Lang,
+		Maintenance: launch.Maintenance, Daemon: launch.Daemon, EnableI2P: launch.EnableI2P, I2PFlagSet: launch.I2PFlagSet,
 		Version: Version, CommitID: CommitID, BuildEpoch: BuildEpoch, OfficialSite: OfficialSite,
-	}); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		if errors.Is(err, errRestartForUpdate) {
-			os.Exit(75)
-		}
-		os.Exit(1)
+	})
+	if errors.Is(err, errRestartForUpdate) {
+		return ExitError{Code: 75}
 	}
-}
-
-// extractUpdateFlag scans argv for --update/-update before flag.Parse() runs,
-// since the stdlib flag package has no concept of an optional value (PART 22:
-// --update [check|yes|branch {stable|beta|devel}]). It returns whether the
-// flag was present, the resolved action ("check", "yes", or "branch"), the
-// branch name when action is "branch", and the remaining args with every
-// consumed token removed so flag.CommandLine.Parse never sees them.
-func extractUpdateFlag(args []string) (found bool, action string, branch string, remaining []string) {
-	action = "yes"
-	remaining = make([]string, 0, len(args))
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-
-		name := arg
-		inlineValue := ""
-		hasInlineValue := false
-		if strings.HasPrefix(arg, "--") || strings.HasPrefix(arg, "-") {
-			trimmed := strings.TrimLeft(arg, "-")
-			if idx := strings.Index(trimmed, "="); idx != -1 {
-				name = trimmed[:idx]
-				inlineValue = trimmed[idx+1:]
-				hasInlineValue = true
-			} else {
-				name = trimmed
-			}
-		}
-
-		if name != "update" {
-			remaining = append(remaining, arg)
-			continue
-		}
-
-		found = true
-
-		value := inlineValue
-		consumedNext := false
-		if !hasInlineValue && i+1 < len(args) {
-			next := args[i+1]
-			switch next {
-			case "check", "yes", "branch", "--help", "-h":
-				value = next
-				consumedNext = true
-			}
-		}
-
-		switch value {
-		case "", "yes":
-			action = "yes"
-		case "check":
-			action = "check"
-		case "branch":
-			action = "branch"
-			if consumedNext && i+2 < len(args) {
-				branch = args[i+2]
-				i++
-			}
-		case "--help", "-h":
-			action = "help"
-		default:
-			action = value
-		}
-
-		if consumedNext {
-			i++
-		}
-	}
-
-	return found, action, branch, remaining
-}
-
-func extractServiceFlag(args []string) (found bool, action string, remaining []string) {
-	remaining = make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		name, value := arg, ""
-		if strings.HasPrefix(arg, "-") {
-			trimmed := strings.TrimLeft(arg, "-")
-			if idx := strings.IndexByte(trimmed, '='); idx >= 0 {
-				name, value = trimmed[:idx], trimmed[idx+1:]
-			} else {
-				name = trimmed
-			}
-		}
-		if name != "service" {
-			remaining = append(remaining, arg)
-			continue
-		}
-		found = true
-		if value == "" && i+1 < len(args) {
-			next := args[i+1]
-			switch next {
-			case "start", "stop", "restart", "reload", "--install", "--uninstall", "--disable", "--help", "help":
-				value = next
-				i++
-			}
-		}
-		if value == "" {
-			value = "help"
-		}
-		if value == "--help" {
-			value = "help"
-		}
-		action = value
-	}
-	return found, action, remaining
-}
-
-// extractSchedulerCommand recognizes the positional `scheduler` subcommand
-// (PART 18 "CLI Commands": `list|show <id>|run <id>|enable <id>|disable <id>|history <id>`)
-// before flag.Parse() runs, since it is not a --flag.
-func extractSchedulerCommand(args []string) (found bool, action string, taskID string, remaining []string) {
-	if len(args) == 0 || args[0] != "scheduler" {
-		return false, "", "", args
-	}
-	found = true
-	if len(args) > 1 {
-		action = args[1]
-	}
-	if len(args) > 2 {
-		taskID = args[2]
-	}
-	return found, action, taskID, args[len(args):]
-}
-
-// extractEmailFlag recognizes the positional `email` subcommand (PART 17
-// "CLI Commands": `email test [address]`) before flag.Parse() runs, since
-// it is not a --flag. Modeled directly on extractSchedulerCommand.
-func extractEmailFlag(args []string) (found bool, action, address string, dryRun bool, remaining []string, parseErr error) {
-	if len(args) == 0 || args[0] != "email" {
-		return false, "", "", false, args, nil
-	}
-	found = true
-	if len(args) > 1 {
-		action = args[1]
-	}
-	for index := 2; index < len(args); index++ {
-		argument := args[index]
-		switch {
-		case argument == "--dry-run":
-			dryRun = true
-		case argument == "--to":
-			if index+1 >= len(args) || strings.HasPrefix(args[index+1], "-") {
-				parseErr = fmt.Errorf("--to requires an address")
-				return found, action, address, dryRun, args[len(args):], parseErr
-			}
-			index++
-			address = args[index]
-		case strings.HasPrefix(argument, "--to="):
-			address = strings.TrimPrefix(argument, "--to=")
-			if address == "" {
-				parseErr = fmt.Errorf("--to requires an address")
-				return found, action, address, dryRun, args[len(args):], parseErr
-			}
-		case strings.HasPrefix(argument, "-"):
-			parseErr = fmt.Errorf("unknown email option %q", argument)
-			return found, action, address, dryRun, args[len(args):], parseErr
-		case address == "":
-			address = argument
-		default:
-			parseErr = fmt.Errorf("unexpected email argument %q", argument)
-			return found, action, address, dryRun, args[len(args):], parseErr
-		}
-	}
-	return found, action, address, dryRun, args[len(args):], nil
-}
-
-// extractTorCommand recognizes the positional `tor` subcommand (PART 31
-// "CLI-to-running-server control channel": `status|validate|restart|
-// regenerate|vanity start <prefix>|vanity apply|import-keys <path>`) before
-// flag.Parse() runs, since it is not a --flag. Modeled directly on
-// extractSchedulerCommand.
-func extractTorCommand(args []string) (found bool, action, subAction, arg string, remaining []string) {
-	if len(args) == 0 || args[0] != "tor" {
-		return false, "", "", "", args
-	}
-	found = true
-	if len(args) > 1 {
-		action = args[1]
-	}
-	switch action {
-	case "vanity":
-		if len(args) > 2 {
-			subAction = args[2]
-		}
-		if subAction == "start" && len(args) > 3 {
-			arg = args[3]
-		}
-	case "import-keys":
-		if len(args) > 2 {
-			arg = args[2]
-		}
-	}
-	return found, action, subAction, arg, args[len(args):]
-}
-
-// extractMaintenanceFlag scans argv for --maintenance before flag.Parse() runs.
-// Bare `--maintenance` (no following value) keeps its existing meaning: start
-// the server in read-only maintenance mode. `--maintenance backup [filename]`
-// and `--maintenance restore <file>` (PART 21 "Backup & Restore" CLI surface)
-// dispatch backup and restore operations. The standalone `--backup` flag only
-// selects a backup directory. Any other value falls
-// through to the bare-flag (maintenance-mode) behavior so `flag.Bool` still
-// parses it normally downstream.
-func extractMaintenanceFlag(args []string) (subcommandFound bool, action string, target string, remaining []string) {
-	remaining = make([]string, 0, len(args))
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-
-		name := arg
-		inlineValue := ""
-		if strings.HasPrefix(arg, "--") || strings.HasPrefix(arg, "-") {
-			trimmed := strings.TrimLeft(arg, "-")
-			if idx := strings.Index(trimmed, "="); idx == -1 {
-				name = trimmed
-			} else {
-				name = trimmed[:idx]
-				inlineValue = trimmed[idx+1:]
-			}
-		}
-
-		if name != "maintenance" {
-			remaining = append(remaining, arg)
-			continue
-		}
-
-		next := inlineValue
-		if next == "" && i+1 < len(args) {
-			next = args[i+1]
-		}
-		if isMaintenanceAction(next) {
-			subcommandFound = true
-			if next == "--help" {
-				next = "help"
-			}
-			action = next
-			if inlineValue == "" {
-				i++
-			}
-			if action == "backup" || action == "restore" || action == "mode" || action == "security" || action == "pgp" || action == "secret" || action == "token" || action == "data" || action == "compliance" {
-				var values []string
-				for i+1 < len(args) {
-					nextArg := args[i+1]
-					if strings.HasPrefix(nextArg, "-") && (action != "security" || !isSecurityMaintenanceOption(nextArg)) && (action != "data" || nextArg != "--owner" && nextArg != "--output" && nextArg != "--yes" && nextArg != "-") {
-						break
-					}
-					i++
-					values = append(values, args[i])
-					if action == "backup" && values[0] == "test" && len(values) == 1 {
-						continue
-					}
-					if action == "backup" || action == "restore" || action == "mode" || action == "compliance" {
-						break
-					}
-					if action == "token" && (len(values) == 1 && values[0] == "list" || len(values) == 2) {
-						break
-					}
-					if action == "secret" && (len(values) == 2 || len(values) == 1 && values[0] != "rotate") {
-						break
-					}
-					if action == "pgp" && (values[0] == "generate" || values[0] == "rotate" || values[0] == "publish" || values[0] == "delete" || len(values) >= 3) {
-						break
-					}
-					if action == "security" && len(values) == 1 && (values[0] == "list" || values[0] == "show") {
-						continue
-					}
-				}
-				separator := " "
-				if action == "security" {
-					separator = "\x00"
-				}
-				target = strings.Join(values, separator)
-			}
-			continue
-		}
-
-		remaining = append(remaining, arg)
-	}
-
-	return subcommandFound, action, target, remaining
-}
-
-func isMaintenanceAction(action string) bool {
-	switch action {
-	case "backup", "restore", "update", "mode", "security", "setup", "pgp", "secret", "token", "data", "compliance", "help", "--help":
-		return true
-	default:
-		return false
-	}
-}
-
-// normalizeMaintenanceSubcommands routes nested email and Tor operations
-// through their existing argument parsers while retaining the canonical
-// --maintenance command spelling.
-func normalizeMaintenanceSubcommands(args []string) []string {
-	result := append([]string(nil), args...)
-	for index := 0; index < len(result); index++ {
-		arg := result[index]
-		if (arg == "--maintenance" || arg == "-maintenance") && index+1 < len(result) && (result[index+1] == "email" || result[index+1] == "tor") {
-			return append(result[:index], result[index+1:]...)
-		}
-		for _, prefix := range []string{"--maintenance=", "-maintenance="} {
-			if strings.HasPrefix(arg, prefix) {
-				value := strings.TrimPrefix(arg, prefix)
-				if value == "email" || value == "tor" {
-					result[index] = value
-					return result
-				}
-			}
-		}
-	}
-	return result
-}
-
-func isSecurityMaintenanceOption(arg string) bool {
-	name := strings.TrimLeft(arg, "-")
-	if index := strings.IndexByte(name, '='); index >= 0 {
-		name = name[:index]
-	}
-	switch name {
-	case "status", "comment", "disclosure-date", "severity":
-		return true
-	default:
-		return false
-	}
+	return err
 }
 
 // handleSchedulerCLI implements `{project_name} scheduler list|show|run|enable|disable|history`
@@ -778,7 +292,7 @@ func handleSchedulerCLI(action, taskID string) int {
 
 	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
 	configDir := firstNonEmpty(os.Getenv("CONFIG_DIR"), defaultConfigDir)
-	dataDir := firstNonEmpty(os.Getenv("DATA_DIR"), defaultDataDir)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
 	logsDir := firstNonEmpty(os.Getenv("LOG_DIR"), defaultLogsDir)
 	configPath := filepath.Join(configDir, "server.yml")
 
@@ -791,7 +305,7 @@ func handleSchedulerCLI(action, taskID string) int {
 	cfg.Server.FQDN = resolveFQDN()
 
 	var dbHandle db.Handle
-	dbHandle, err = db.OpenStore(cfg.Server.Database, ProjectName)
+	dbHandle, err = db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: failed to open database: %v\n", err)
 		return 1
@@ -1546,7 +1060,7 @@ func run(ctx context.Context, options runConfig) error {
 		portBindings[0].Port = port
 		listeners[0] = options.Listener
 	}
-	if runtime.GOOS != "windows" && service.IsElevated() {
+	if runtime.GOOS != "windows" && service.IsElevated() && !options.skipPrivilegeDropForTest {
 		for i, binding := range portBindings {
 			if listeners[i] != nil {
 				continue
@@ -1610,7 +1124,8 @@ func run(ctx context.Context, options runConfig) error {
 	var startupHTTPServers []*http.Server
 	var startupSwitchers []*startupRouteSwitcher
 	var dbHandle db.Handle
-	store, openErr := db.OpenStore(cfg.Server.Database, ProjectName)
+	var startupCacheHandle db.Handle
+	store, openErr := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if openErr != nil {
 		err = openErr
 	} else {
@@ -1618,13 +1133,25 @@ func run(ctx context.Context, options runConfig) error {
 		err = initializeStartupDatabase(dbHandle, cfg, configDir)
 	}
 	if err != nil {
-		if dbHandle != nil {
+		if cached, ok := dbHandle.(*db.Store); ok && cached.CacheEnabled() && cfg.Server.Database.Cache.Enabled && (cfg.Server.Database.Cache.OfflineMode == nil || *cfg.Server.Database.Cache.OfflineMode) {
+			startupCacheHandle = dbHandle
+		} else if dbHandle != nil {
 			_ = dbHandle.Close()
 		}
-		dbHandle, startupHTTPServers, startupSwitchers, err = waitForStartupDatabaseRecovery(ctx, cfg, configDir, dataDir, address, portBindings, listeners, airportSvc, geoipSvc, startupLogManager, err)
+		dbHandle, startupHTTPServers, startupSwitchers, err = waitForStartupDatabaseRecovery(ctx, cfg, configDir, dataDir, address, portBindings, listeners, airportSvc, geoipSvc, startupLogManager, startupCacheHandle, err)
 		if err != nil {
+			if startupCacheHandle != nil {
+				_ = startupCacheHandle.Close()
+			}
 			return fmt.Errorf("failed to recover database startup: %w", err)
 		}
+	}
+	if startupCacheHandle != nil {
+		defer func() {
+			if closeErr := startupCacheHandle.Close(); closeErr != nil {
+				log.Printf("Warning: error closing startup cache database: %v", closeErr)
+			}
+		}()
 	}
 	scheduler.SetQueryObserver(db.ObserveQuery)
 	defer func() {
@@ -1663,7 +1190,7 @@ func run(ctx context.Context, options runConfig) error {
 	portInt, _ := strconv.Atoi(port)
 	torMgr := tor.NewTorManager(ProjectName, portInt, cfg.Server.Tor)
 	i2pMgr := i2p.NewI2PManager(cfg.Server.I2P, i2p.I2PDirs{ConfigDir: configDir, DataDir: dataDir, LogDir: logsDir})
-	if err := server.InitializeOwnerTokenSchema(dbHandle); err != nil {
+	if err := server.InitializeOwnerTokenSchema(dbHandle, cfg.Server.Tokens.CookieMaxAge); err != nil {
 		return fmt.Errorf("initialize owner identity storage: %w", err)
 	}
 
@@ -2465,7 +1992,8 @@ func runComplianceReport(configDir, logsDir string) error {
 			return errors.New("compliance maintenance denied: invalid operator token")
 		}
 	}
-	database, err := db.OpenStore(cfg.Server.Database, ProjectName)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
+	database, err := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if err != nil {
 		return fmt.Errorf("open server database: %w", err)
 	}
@@ -2622,7 +2150,7 @@ func checkStatus() int {
 
 	cfg, err := config.LoadApplicationConfig(configPath)
 	if err != nil {
-		fmt.Println("Status: Not configured")
+		fmt.Fprintln(os.Stderr, "Status: Not configured")
 		return 1
 	}
 	port := firstNonEmpty(cfg.Server.Port, os.Getenv("PORT"))
@@ -2630,20 +2158,20 @@ func checkStatus() int {
 		port = "80"
 	}
 	if port == "" {
-		fmt.Println("Status: Not configured")
+		fmt.Fprintln(os.Stderr, "Status: Not configured")
 		return 1
 	}
 
 	statusClient := &http.Client{Timeout: 5 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%s/server/healthz", port), nil)
 	if err != nil {
-		fmt.Printf("Status: Not running (port %s)\n", port)
+		fmt.Fprintf(os.Stderr, "Status: Not running (port %s)\n", port)
 		return 1
 	}
 	req.Header.Set("User-Agent", "airports-cli/"+Version)
 	resp, err := statusClient.Do(req)
 	if err != nil {
-		fmt.Printf("Status: Not running (port %s)\n", port)
+		fmt.Fprintf(os.Stderr, "Status: Not running (port %s)\n", port)
 		return 1
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -2660,7 +2188,7 @@ func checkStatus() int {
 		} `json:"features"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
-		fmt.Printf("Status: Unhealthy (invalid health response)\n")
+		fmt.Fprintln(os.Stderr, "Status: Unhealthy (invalid health response)")
 		return 1
 	}
 	if resp.StatusCode == http.StatusOK {
@@ -2674,7 +2202,7 @@ func checkStatus() int {
 		return 0
 	}
 
-	fmt.Printf("Status: Unhealthy (HTTP %d)\n", resp.StatusCode)
+	fmt.Fprintf(os.Stderr, "Status: Unhealthy (HTTP %d)\n", resp.StatusCode)
 	return 1
 }
 
@@ -2941,7 +2469,7 @@ func buildSchedulerDeps(cfg *config.ApplicationConfig, configDir, dataDir, logsD
 func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationConfig, deps schedulerDeps) {
 	tasks := cfg.Server.Scheduler.Tasks
 
-	mustRegister := func(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelayStr string, handler func() error) {
+	mustRegister := func(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelayStr string, handler func() error, locations ...*time.Location) {
 		retryDelay := time.Minute * 5
 		if retryDelayStr != "" {
 			if d, err := time.ParseDuration(retryDelayStr); err == nil && d > 0 {
@@ -2970,7 +2498,13 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 			}
 			return err
 		}
-		if err := sched.RegisterTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, wrapped); err != nil {
+		var err error
+		if len(locations) > 0 {
+			err = sched.RegisterTaskWithLocation(id, name, schedule, enabledDefault, retryOnFail, retryDelay, locations[0], wrapped)
+		} else {
+			err = sched.RegisterTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, wrapped)
+		}
+		if err != nil {
 			log.Printf("scheduler: failed to register task %q: %v", id, err)
 		}
 	}
@@ -3057,7 +2591,7 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 				return fmt.Errorf("log manager unavailable")
 			}
 			return deps.logMgr.Rotate()
-		})
+		}, time.UTC)
 
 	mustRegister("backup_daily", "Daily backup", cfg.Server.Scheduler.Tasks.Backup.Schedule,
 		cfg.Server.Scheduler.Tasks.Backup.Enabled, false, "",
@@ -3511,8 +3045,8 @@ func pruneProjectTempFiles(cutoff time.Time, tempRoot string) (int, error) {
 	return removed, cleanupErr
 }
 
-func snapshotDatabaseForBackup(ctx context.Context, cfg config.DatabaseConfig, destination string) error {
-	store, err := db.OpenStore(cfg, ProjectName)
+func snapshotDatabaseForBackup(ctx context.Context, cfg config.DatabaseConfig, dataDir, destination string) error {
+	store, err := db.OpenStoreWithDataDir(cfg, ProjectName, dataDir)
 	if err != nil {
 		return err
 	}
@@ -3584,7 +3118,7 @@ func createBackup(fileLocation string, interactive bool) error {
 		ConfigDir: configDir,
 		DataDir:   dataDir,
 		DatabaseSnapshot: func(ctx context.Context, destination string) error {
-			return snapshotDatabaseForBackup(ctx, cfg.Server.Database, destination)
+			return snapshotDatabaseForBackup(ctx, cfg.Server.Database, dataDir, destination)
 		},
 		IncludeSSL:         true,
 		IncludeData:        true,
@@ -3917,7 +3451,7 @@ func createIncrementalBackupAt(kind string, snapshotAt time.Time) error {
 		ConfigDir: configDir,
 		DataDir:   dataDir,
 		DatabaseSnapshot: func(ctx context.Context, destination string) error {
-			return snapshotDatabaseForBackup(ctx, cfg.Server.Database, destination)
+			return snapshotDatabaseForBackup(ctx, cfg.Server.Database, dataDir, destination)
 		},
 		IncludeSSL:         true,
 		IncludeData:        true,
@@ -4638,11 +4172,7 @@ func checkAndUpdate() error {
 
 	// Download into the project-scoped OS temp namespace so maintenance can
 	// reclaim interrupted update artifacts after they age beyond 24 hours.
-	tempOrgDir := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(tempOrgDir, 0o700); err != nil {
-		return fmt.Errorf("failed to create project temp namespace: %w", err)
-	}
-	tempDir, err := os.MkdirTemp(tempOrgDir, ProjectName+"-")
+	tempDir, err := paths.CreateTempDir()
 	if err != nil {
 		return fmt.Errorf("failed to create update temp directory: %w", err)
 	}
@@ -4846,7 +4376,7 @@ func initializeStartupDatabase(database db.Handle, cfg *config.ApplicationConfig
 
 // waitForStartupDatabaseRecovery keeps only the canonical health page/assets
 // reachable while database open and initialization steps are retried.
-func waitForStartupDatabaseRecovery(ctx context.Context, cfg *config.ApplicationConfig, configDir, dataDir, address string, bindings []portBinding, listeners []net.Listener, airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPService, logManager *logging.LogManager, initialErr error) (db.Handle, []*http.Server, []*startupRouteSwitcher, error) {
+func waitForStartupDatabaseRecovery(ctx context.Context, cfg *config.ApplicationConfig, configDir, dataDir, address string, bindings []portBinding, listeners []net.Listener, airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPService, logManager *logging.LogManager, cacheDatabase db.Handle, initialErr error) (db.Handle, []*http.Server, []*startupRouteSwitcher, error) {
 	interval, err := time.ParseDuration(cfg.Server.Maintenance.SelfHealing.RetryInterval)
 	if err != nil || interval <= 0 {
 		interval = 30 * time.Second
@@ -4881,7 +4411,7 @@ func waitForStartupDatabaseRecovery(ctx context.Context, cfg *config.Application
 	}
 
 	server.SetHealthMaintenance(&server.MaintenanceHealthInfo{Reason: reason, Since: since, SelfHealing: server.SelfHealingHealthStatus{Enabled: true}})
-	maintenanceServer := server.NewServer(airportSvc, geoipSvc, cfg, nil, nil, dataDir, configDir, nil)
+	maintenanceServer := server.NewServer(airportSvc, geoipSvc, cfg, nil, cacheDatabase, dataDir, configDir, nil)
 	defer func() {
 		if closeErr := maintenanceServer.CloseCache(); closeErr != nil {
 			log.Printf("Warning: failed to close maintenance cache: %v", closeErr)
@@ -4930,7 +4460,7 @@ func waitForStartupDatabaseRecovery(ctx context.Context, cfg *config.Application
 			now := time.Now().UTC()
 			next := now.Add(interval)
 			server.SetHealthMaintenance(&server.MaintenanceHealthInfo{Reason: reason, Since: since, SelfHealing: server.SelfHealingHealthStatus{Enabled: true, Attempts: attempts, LastAttempt: &now, NextAttempt: &next}})
-			candidate, openErr := db.OpenStore(cfg.Server.Database, ProjectName)
+			candidate, openErr := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 			if openErr == nil {
 				openErr = initializeStartupDatabase(candidate, cfg, configDir)
 			}

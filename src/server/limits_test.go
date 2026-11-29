@@ -25,6 +25,24 @@ func TestRequestBodyLimitRejectsOversizedContentLength(t *testing.T) {
 	}
 }
 
+func TestRequestBodyLimitPassesReportToRateLimitHandler(t *testing.T) {
+	called := false
+	handler := requestBodyLimitMiddleware(4)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/reports/default", strings.NewReader("12345"))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if !called {
+		t.Fatal("downstream report handler did not run for oversized Content-Length")
+	}
+	if response.Code != http.StatusNoContent {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusNoContent)
+	}
+}
+
 func TestRequestBodyLimitBoundsStreamingBody(t *testing.T) {
 	var body []byte
 	var readErr error

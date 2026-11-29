@@ -1,6 +1,6 @@
 site_name: Airports API
 site_url: https://apimgr-airports.readthedocs.io
-site_description: Global airport location information API with GeoIP integration — single static Go binary serving 48,071 airports
+site_description: Global airport location information API with GeoIP integration — single static Go binary serving 48,069 airports
 site_author: apimgr
 
 docs_dir: docs

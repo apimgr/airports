@@ -3,12 +3,9 @@
 // per AI.md PART 32).
 package theme
 
-// ThemePalette is the single source of truth for the app's color scheme,
-// per AI.md PART 16 "Themes (NON-NEGOTIABLE - PROJECT-WIDE)" ->
-// "Unified Color Palette". Colors are defined ONCE here as the literal hex
-// source of truth; src/server/static/css/common.css's --color-* custom
-// properties and src/swagger/theme.go mirror these same values and must be
-// kept in sync manually.
+// ThemePalette carries the shared semantic colors used by non-web clients.
+// The web values live in src/server/static/css/common.css, and tests compare
+// every shared role here against that authoritative CSS palette.
 type ThemePalette struct {
 	Background string `json:"background"`
 	Foreground string `json:"foreground"`
@@ -19,8 +16,6 @@ type ThemePalette struct {
 	Warning    string `json:"warning"`
 	Error      string `json:"error"`
 	Info       string `json:"info"`
-	Surface    string `json:"surface"`
-	SurfaceAlt string `json:"surface_alt"`
 	Border     string `json:"border"`
 	Muted      string `json:"muted"`
 }
@@ -36,10 +31,8 @@ var ThemePaletteDark = ThemePalette{
 	Warning:    "#ffb86c",
 	Error:      "#ff5555",
 	Info:       "#8be9fd",
-	Surface:    "#2b2d3a",
-	SurfaceAlt: "#21222c",
 	Border:     "#44475a",
-	Muted:      "#6272a4",
+	Muted:      "#939fcc",
 }
 
 // ThemePaletteLight is the GitHub-Light-based light palette (AI.md's
@@ -54,8 +47,6 @@ var ThemePaletteLight = ThemePalette{
 	Warning:    "#9a6700",
 	Error:      "#d1242f",
 	Info:       "#0969da",
-	Surface:    "#f6f8fa",
-	SurfaceAlt: "#eff2f5",
 	Border:     "#d1d9e0",
 	Muted:      "#59636e",
 }

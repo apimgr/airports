@@ -50,6 +50,7 @@ var pageFiles = map[string]string{
 	"server_help_mcp":         "server-help-mcp.tmpl",
 	"server_docs_swagger":     "server-docs-swagger.tmpl",
 	"server_docs_graphql":     "server-docs-graphql.tmpl",
+	"debug_components":        "debug-components.tmpl",
 	"server_privacy":          "server-privacy.tmpl",
 	"server_preferences":      "server-preferences.tmpl",
 	"server_preferences_sync": "server-preferences-sync.tmpl",
@@ -294,7 +295,7 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, page str
 }
 
 var offlineCachePublicPages = map[string]struct{}{
-	"home": {}, "airport_list": {}, "search": {}, "nearby": {}, "airport": {}, "stats": {}, "geoip": {},
+	"home": {}, "airport_list": {}, "airport": {}, "stats": {},
 	"server_about": {}, "server_help": {}, "server_help_mcp": {}, "server_docs_swagger": {}, "server_docs_graphql": {},
 	"server_terms": {}, "server_dpo": {}, "server_security_policy": {}, "server_healthz": {},
 }
@@ -423,10 +424,20 @@ func (s *Server) injectCommonTemplateData(r *http.Request, m map[string]interfac
 	if _, exists := m["AppleTouchIconURL"]; !exists {
 		m["AppleTouchIconURL"] = s.brandingAssetSizeURL(r, branding.Favicon, "/static/favicon.png", 180, 180)
 	}
-	if _, exists := m["AccentCSS"]; !exists {
-		accent, ok := parseAccentColor(strings.TrimSpace(cfg.Web.UI.Accent))
-		m["AccentCSS"] = ok
-		if _, exists := m["ThemeColor"]; !exists {
+	if _, exists := m["RuntimeCSS"]; !exists {
+		_, m["RuntimeCSS"] = runtimeCSSContent(cfg)
+	}
+	if _, exists := m["RuntimeCSSStamp"]; !exists {
+		m["RuntimeCSSStamp"] = runtimeCSSVersion(cfg)
+	}
+	if _, exists := m["ToastDuration"]; !exists {
+		m["ToastDuration"] = cfg.Server.Notifications.WebUI.Duration
+	}
+	if _, exists := m["ToastWarningDuration"]; !exists {
+		m["ToastWarningDuration"] = cfg.Server.Notifications.WebUI.WarningDuration
+	}
+	if _, exists := m["ThemeColor"]; !exists {
+		if accent, ok := parseAccentColor(strings.TrimSpace(cfg.Web.UI.Accent)); ok {
 			m["ThemeColor"] = accentHex(accent)
 		}
 	}

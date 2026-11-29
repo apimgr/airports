@@ -226,7 +226,10 @@ func requestBodyLimitMiddleware(maxBytes int64) func(http.Handler) http.Handler 
 				next.ServeHTTP(w, r)
 				return
 			}
-			if r.ContentLength > maxBytes {
+			// Report endpoints must reach rate limiting before body processing;
+			// their handler silently discards oversized payloads per AI.md.
+			isReportRequest := strings.Contains(r.URL.Path, "/server/reports/")
+			if r.ContentLength > maxBytes && !isReportRequest {
 				writeJSONError(w, r, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE", "request body exceeds configured maximum size")
 				return
 			}

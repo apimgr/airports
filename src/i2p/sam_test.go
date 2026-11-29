@@ -19,11 +19,7 @@ import (
 )
 
 func TestSAMEepsitePersistsKeyAndUsesSeparateSilentForwardSocket(t *testing.T) {
-	base := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "airports-i2p-")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,11 +149,7 @@ func TestSAMEepsitePersistsKeyAndUsesSeparateSilentForwardSocket(t *testing.T) {
 }
 
 func TestSAMEepsiteAcceptsSlowSessionStatusWithinConfiguredBootstrapTimeout(t *testing.T) {
-	base := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "airports-i2p-slow-")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,11 +223,7 @@ func TestSAMEepsiteAcceptsSlowSessionStatusWithinConfiguredBootstrapTimeout(t *t
 }
 
 func TestI2PPrivateDestinationNeverAppearsInStartupLogs(t *testing.T) {
-	base := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "airports-i2p-secret-")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,11 +342,7 @@ func TestI2PDConfigurationDoesNotEnableForbiddenListenerPorts(t *testing.T) {
 }
 
 func TestDestinationFileRejectsInvalidKeyWithoutReplacingIt(t *testing.T) {
-	base := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "airports-i2p-")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatal(err)
 	}

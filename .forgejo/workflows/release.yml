@@ -52,7 +52,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          LDFLAGS="-s -w -X 'github.com/apimgr/airports/src/app.Version=${{ env.VERSION }}' -X 'github.com/apimgr/airports/src/app.CommitID=${{ env.COMMIT_ID }}' -X 'github.com/apimgr/airports/src/app.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'github.com/apimgr/airports/src/app.OfficialSite=${{ env.OFFICIAL_SITE }}'"
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
           go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "airports-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src
       - name: Build CLI client
         env:
@@ -122,8 +122,9 @@ jobs:
           printf '%s\n' "$VERSION" > binaries/version.txt
           tar --exclude='.git' --exclude='binaries' -czf "binaries/airports-${VERSION}-source.tar.gz" .
           cd binaries
-          find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha256sum > sha256.txt
-          find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha512sum > sha512.txt
+          FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+          printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+          printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
       - name: Create Forgejo release and upload assets
         env:
           FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}

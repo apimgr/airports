@@ -7,6 +7,10 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   workflow_dispatch:
 
 concurrency:
@@ -18,6 +22,7 @@ permissions:
 
 env:
   PROJECT_NAME: airports
+  INTERNAL_NAME: airports
 
 jobs:
   # Compute VERSION once — matrix legs must never each compute their own value.
@@ -167,9 +172,9 @@ jobs:
       - name: Generate checksums
         run: |
           cd "$FORGEJO_WORKSPACE/binaries"
-          FILES="$(ls)"
-          sha256sum $FILES > sha256.txt
-          sha512sum $FILES > sha512.txt
+          FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+          printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+          printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
 
       - name: Delete previous devel release
         run: |

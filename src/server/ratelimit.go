@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -46,30 +47,42 @@ type ipLimiter struct {
 // (via NewRateLimiter) it also implements the request-flood abuse-detection
 // auto-block/auto-alert trigger from AI.md PART 11 "Abuse Detection".
 type RateLimiter struct {
-	mu           sync.Mutex
-	dbRateMu     sync.Mutex
-	limiters     map[string]*ipLimiter
-	windows      map[string]map[string][]time.Time
-	r            rate.Limit
-	b            int
-	read         config.RateLimitBucket
-	write        config.RateLimitBucket
-	health       config.RateLimitBucket
-	strict       config.RateLimitBucket
-	authFailures config.RateLimitBucket
-	global       int
+	mu                 sync.Mutex
+	dbRateMu           sync.Mutex
+	flushOnce          sync.Once
+	flushStopOnce      sync.Once
+	flushMu            sync.Mutex
+	limiters           map[string]*ipLimiter
+	windows            map[string]map[string][]time.Time
+	reportCounters     map[string]rateWindowCounter
+	counterMirror      map[string]rateWindowCounter
+	r                  rate.Limit
+	b                  int
+	read               config.RateLimitBucket
+	write              config.RateLimitBucket
+	health             config.RateLimitBucket
+	strict             config.RateLimitBucket
+	authFailures       config.RateLimitBucket
+	reports            config.RateLimitBucket
+	reportsBurst       config.RateLimitBucket
+	global             int
+	installationSecret []byte
 
 	cfg                     *config.ApplicationConfig
 	configDir               string
 	blockStore              *BlockStore
 	metrics                 *appMetrics
 	db                      dbmetrics.Handle
+	fallbackDB              dbmetrics.Handle
 	cache                   cachepkg.RateLimitStore
 	externalCacheConfigured bool
 	externalCacheFallback   bool
+	counterMirrorFallback   bool
 	storageWarningLogged    bool
 	debugLogCache           atomic.Bool
 	debugLogDB              func(string, []any, time.Duration, int64, error)
+	flushStop               chan struct{}
+	flushDone               chan struct{}
 }
 
 // NewConfiguredRateLimiter builds weighted sliding-window buckets from
@@ -95,21 +108,33 @@ func NewConfiguredRateLimiter(cfg *config.ApplicationConfig, configDir string, b
 	if limits.AuthFailures.Requests <= 0 || limits.AuthFailures.Window <= 0 {
 		limits.AuthFailures = defaults.AuthFailures
 	}
+	reports := config.RateLimitBucket{Requests: 60, Window: 60}
+	reportsBurst := config.RateLimitBucket{Requests: 10, Window: 10}
+	if cfg != nil && cfg.Web.Reports.RateLimitPerMinute > 0 {
+		reports.Requests = cfg.Web.Reports.RateLimitPerMinute
+	}
+	if cfg != nil && cfg.Web.Reports.RateLimitPerIPBurst > 0 {
+		reportsBurst.Requests = cfg.Web.Reports.RateLimitPerIPBurst
+	}
 	if limits.GlobalBurst <= 0 {
 		limits.GlobalBurst = defaults.GlobalBurst
 	}
 	rl := &RateLimiter{
-		limiters:     make(map[string]*ipLimiter),
-		windows:      make(map[string]map[string][]time.Time),
-		read:         limits.Read,
-		write:        limits.Write,
-		health:       limits.Health,
-		strict:       limits.Strict,
-		authFailures: limits.AuthFailures,
-		global:       limits.GlobalBurst,
-		cfg:          cfg,
-		configDir:    configDir,
-		blockStore:   blockStore,
+		limiters:       make(map[string]*ipLimiter),
+		windows:        make(map[string]map[string][]time.Time),
+		reportCounters: make(map[string]rateWindowCounter),
+		counterMirror:  make(map[string]rateWindowCounter),
+		read:           limits.Read,
+		write:          limits.Write,
+		health:         limits.Health,
+		strict:         limits.Strict,
+		authFailures:   limits.AuthFailures,
+		reports:        reports,
+		reportsBurst:   reportsBurst,
+		global:         limits.GlobalBurst,
+		cfg:            cfg,
+		configDir:      configDir,
+		blockStore:     blockStore,
 	}
 	rl.debugLogCache.Store(cfg != nil && cfg.Server.Debug.LogCache)
 	go rl.cleanupLoop()
@@ -117,20 +142,54 @@ func NewConfiguredRateLimiter(cfg *config.ApplicationConfig, configDir string, b
 }
 
 // SetPersistence selects the external cache when configured, otherwise server.db.
-// An unavailable external cache falls back to process-local counters until restart.
+// The local mirror is seeded from and flushed to server.db for bounded fallback.
 func (rl *RateLimiter) SetPersistence(database dbmetrics.Handle, cache cachepkg.Cache, cacheConfigured bool) error {
+	if database != nil {
+		var encoded []byte
+		if err := database.QueryRow(`SELECT value FROM app_secrets WHERE name = 'installation_secret'`).Scan(&encoded); err != nil {
+			return fmt.Errorf("rate limit: load installation secret: %w", err)
+		}
+		secret := dbmetrics.DecodeAppSecret("installation_secret", encoded)
+		if len(secret) != 32 {
+			return errors.New("rate limit: invalid installation secret")
+		}
+		rl.mu.Lock()
+		rl.installationSecret = append([]byte(nil), secret...)
+		rl.mu.Unlock()
+	}
+	rl.mu.Lock()
+	hasInstallationSecret := len(rl.installationSecret) == 32
+	rl.mu.Unlock()
+	if (database != nil || cacheConfigured) && !hasInstallationSecret {
+		return errors.New("rate limit: installation secret is required for persistent counters")
+	}
+	var schemaErr error
+	if database != nil {
+		schemaErr = ensureRateLimitSchema(database)
+		if schemaErr == nil {
+			schemaErr = rl.seedRateLimitCounters(database)
+		}
+		if schemaErr != nil {
+			rl.warnStorageFallback("database", schemaErr)
+		}
+	}
 	rl.mu.Lock()
 	rl.externalCacheConfigured = cacheConfigured
+	rl.counterMirrorFallback = false
+	rl.fallbackDB = database
 	if cacheConfigured {
 		store, ok := cache.(cachepkg.RateLimitStore)
 		rl.cache = store
 		rl.db = nil
 		rl.externalCacheFallback = !ok
 		rl.mu.Unlock()
+		if database != nil && schemaErr == nil {
+			rl.startCounterFlushLoop()
+		}
 		if !ok {
 			rl.warnStorageFallback("cache", errors.New("rate-limit operations unavailable"))
 		}
-		return nil
+		return schemaErr
 	}
 	rl.cache = nil
 	rl.externalCacheFallback = false
@@ -139,17 +198,110 @@ func (rl *RateLimiter) SetPersistence(database dbmetrics.Handle, cache cachepkg.
 	if database == nil {
 		return nil
 	}
-	if err := ensureRateLimitSchema(database); err != nil {
-		rl.warnStorageFallback("database", err)
+	if schemaErr != nil {
 		rl.mu.Lock()
 		rl.db = nil
+		rl.counterMirrorFallback = true
 		rl.mu.Unlock()
-		return err
+		return schemaErr
 	}
 	if err := cleanupRateLimitRows(database, time.Now().Add(-rl.maxRateLimitWindow()).Unix(), 500); err != nil {
 		rl.warnStorageFallback("database", err)
 	}
+	rl.startCounterFlushLoop()
 	return nil
+}
+
+func (rl *RateLimiter) seedRateLimitCounters(database dbmetrics.Handle) error {
+	rows, err := database.Query(`SELECT key,count,prev_count,window_start FROM rate_limits`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seeded := make(map[string]rateWindowCounter)
+	for rows.Next() {
+		var key string
+		var counter rateWindowCounter
+		if err := rows.Scan(&key, &counter.count, &counter.previous, &counter.start); err != nil {
+			return err
+		}
+		seeded[key] = counter
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rl.mu.Lock()
+	rl.counterMirror = seeded
+	rl.mu.Unlock()
+	return nil
+}
+
+func (rl *RateLimiter) startCounterFlushLoop() {
+	rl.flushOnce.Do(func() {
+		rl.flushStop = make(chan struct{})
+		rl.flushDone = make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			defer close(rl.flushDone)
+			for {
+				select {
+				case <-ticker.C:
+					if err := rl.flushRateLimitCounters(); err != nil {
+						rl.warnStorageFallback("database", err)
+					}
+				case <-rl.flushStop:
+					return
+				}
+			}
+		}()
+	})
+}
+
+func (rl *RateLimiter) flushRateLimitCounters() error {
+	rl.flushMu.Lock()
+	defer rl.flushMu.Unlock()
+	rl.mu.Lock()
+	database := rl.fallbackDB
+	snapshot := make(map[string]rateWindowCounter, len(rl.counterMirror))
+	oldest := time.Now().Add(-2 * rl.maxRateLimitWindow()).Unix()
+	for key, counter := range rl.counterMirror {
+		if counter.start < oldest {
+			delete(rl.counterMirror, key)
+			continue
+		}
+		snapshot[key] = counter
+	}
+	rl.mu.Unlock()
+	if database == nil || len(snapshot) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return dbmetrics.Transaction(ctx, database, func(tx *dbmetrics.TransactionHandle) error {
+		for key, counter := range snapshot {
+			if err := saveRateCounter(tx, ctx, key, counter, time.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (rl *RateLimiter) rateLimitKey(identity, class string) string {
+	rl.mu.Lock()
+	digest := rateLimitKeyWithSecret(identity, class, rl.installationSecret)
+	rl.mu.Unlock()
+	return digest
+}
+
+func rateLimitKeyWithSecret(identity, class string, secret []byte) string {
+	if len(secret) == 0 {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(identity+"\x00"+class)))
+	}
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(identity + "\x00" + class))
+	return fmt.Sprintf("%x", mac.Sum(nil))
 }
 
 func (rl *RateLimiter) maxRateLimitWindow() time.Duration {
@@ -162,12 +314,24 @@ func (rl *RateLimiter) maxRateLimitWindow() time.Duration {
 	return maxWindow
 }
 
-// ShutdownRateLimitCounters remains for server lifecycle compatibility; each
-// database decision is written immediately and has no pending flush.
-func (rl *RateLimiter) ShutdownRateLimitCounters() error { return nil }
+// ShutdownRateLimitCounters stops periodic persistence and flushes the final
+// in-process snapshot to server.db.
+func (rl *RateLimiter) ShutdownRateLimitCounters() error {
+	rl.mu.Lock()
+	stop, done := rl.flushStop, rl.flushDone
+	rl.mu.Unlock()
+	if stop == nil {
+		return nil
+	}
+	rl.flushStopOnce.Do(func() { close(stop) })
+	if done != nil {
+		<-done
+	}
+	return rl.flushRateLimitCounters()
+}
 
-// ExternalCacheDegraded reports external-cache rate limiting has fallen back
-// to process-local counters; healthz uses this to expose cache status degraded.
+// ExternalCacheDegraded reports that external-cache rate limiting currently
+// uses the server.db-seeded in-process fallback.
 func (rl *RateLimiter) ExternalCacheDegraded() bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -272,6 +436,9 @@ func (rl *RateLimiter) getLimiter(ip string) *rate.Limiter {
 // allowConfigured applies the route-class bucket and the absolute per-identity
 // ceiling, returning the active limit, remaining requests, and reset time.
 func (rl *RateLimiter) allowConfigured(ip, method, requestPath string, now time.Time) (bool, int, int, time.Time, string) {
+	if isReportRoute(requestPath) && method == http.MethodPost {
+		return rl.allowConfiguredReports(ip, now)
+	}
 	class, bucket := "read", rl.read
 	if isHealthRateLimitPath(requestPath) {
 		class, bucket = "health", rl.health
@@ -281,22 +448,259 @@ func (rl *RateLimiter) allowConfigured(ip, method, requestPath string, now time.
 	return rl.allowConfiguredBucket(ip, class, bucket, now)
 }
 
+func isReportRoute(requestPath string) bool {
+	parts := strings.Split(strings.Trim(requestPath, "/"), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] != "server" || parts[i+1] != "reports" {
+			continue
+		}
+		if i+3 != len(parts) {
+			return false
+		}
+		switch parts[i+2] {
+		case "csp", "nel", "default":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func isReportRequest(r *http.Request) bool {
+	return r.Method == http.MethodPost && isReportRoute(r.URL.Path)
+}
+
+func (rl *RateLimiter) allowConfiguredReports(identity string, now time.Time) (bool, int, int, time.Time, string) {
+	minuteWindow := time.Duration(rl.reports.Window) * time.Second
+	burstWindow := time.Duration(rl.reportsBurst.Window) * time.Second
+	minuteKey := rl.rateLimitKey(identity, "reports_minute")
+	burstKey := rl.rateLimitKey(identity, "reports_burst")
+	globalKey := rl.rateLimitKey(identity, "global")
+	rl.mu.Lock()
+	cacheStore, database := rl.cache, rl.db
+	rl.mu.Unlock()
+	store, supportsReports := cacheStore.(cachepkg.ReportRateLimitStore)
+	if cacheStore != nil && !supportsReports {
+		err := errors.New("cache: atomic dual-window report rate limiting unavailable")
+		rl.warnStorageFallback("cache", err)
+		rl.mu.Lock()
+		rl.cache = nil
+		rl.externalCacheFallback = true
+		rl.mu.Unlock()
+	}
+	if supportsReports {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		started := time.Now()
+		allowed, minuteCount, burstCount, globalCount, minuteReset, burstReset, globalReset, err := store.AllowReportRateLimit(ctx, minuteKey, burstKey, globalKey, now, minuteWindow, burstWindow, time.Minute, rl.reports.Requests, rl.reportsBurst.Requests, rl.global)
+		cancel()
+		rl.logRateLimitCache(minuteKey+":"+burstKey, "reports", allowed, time.Since(started), err)
+		if err == nil {
+			rl.mirrorReportCounters(identity, now)
+			reset, limit, limitType := minuteReset, rl.reports.Requests, "per_ip"
+			if !allowed {
+				minuteRejected := minuteCount > rl.reports.Requests
+				burstRejected := burstCount > rl.reportsBurst.Requests
+				globalRejected := globalCount > rl.global
+				if globalRejected {
+					reset, limit, limitType = globalReset, rl.global, "global"
+				}
+				if burstRejected && (!minuteRejected || burstReset.Before(minuteReset)) {
+					if !globalRejected || burstReset.Before(globalReset) {
+						reset, limit, limitType = burstReset, rl.reportsBurst.Requests, "per_ip"
+					}
+				}
+				if minuteRejected && (!burstRejected || minuteReset.Before(burstReset)) && (!globalRejected || minuteReset.Before(globalReset)) {
+					reset, limit, limitType = minuteReset, rl.reports.Requests, "per_ip"
+				}
+			}
+			if reset.IsZero() {
+				reset = now.Add(minuteWindow)
+			}
+			remaining := limit - minuteCount
+			if limit == rl.reportsBurst.Requests {
+				remaining = limit - burstCount
+			}
+			if remaining < 0 {
+				remaining = 0
+			}
+			return allowed, limit, remaining, reset, limitType
+		}
+		rl.warnStorageFallback("cache", err)
+		rl.mu.Lock()
+		rl.cache = nil
+		rl.externalCacheFallback = true
+		rl.mu.Unlock()
+	}
+	if database != nil {
+		allowed, limit, remaining, reset, limitType, err := rl.allowConfiguredReportsDatabase(database, identity, now)
+		if err == nil {
+			rl.mirrorReportCounters(identity, now)
+			return allowed, limit, remaining, reset, limitType
+		}
+		rl.warnStorageFallback("database", err)
+		rl.mu.Lock()
+		rl.db = nil
+		rl.counterMirrorFallback = true
+		rl.mu.Unlock()
+	}
+	return rl.allowConfiguredReportsMemory(minuteKey, burstKey, globalKey, now)
+}
+
+func (rl *RateLimiter) allowConfiguredReportsMemory(minuteKey, burstKey, globalKey string, now time.Time) (bool, int, int, time.Time, string) {
+	minuteWindow := time.Duration(rl.reports.Window) * time.Second
+	burstWindow := time.Duration(rl.reportsBurst.Window) * time.Second
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if rl.reportCounters == nil {
+		rl.reportCounters = make(map[string]rateWindowCounter)
+	}
+	minuteStoreKey, burstStoreKey, globalStoreKey := "v1:"+minuteKey, "v1:"+burstKey, "v1:"+globalKey
+	minute := rl.counterMirror[minuteStoreKey]
+	burst := rl.counterMirror[burstStoreKey]
+	global := rl.counterMirror[globalStoreKey]
+	if testMinute, ok := rl.reportCounters[minuteKey]; ok {
+		minute = testMinute
+	}
+	if testBurst, ok := rl.reportCounters[burstKey]; ok {
+		burst = testBurst
+	}
+	var err error
+	minute, err = loadRateCounterValue(minute.count, minute.previous, minute.start, now, minuteWindow)
+	if err != nil {
+		return false, 0, 0, now.Add(minuteWindow), "per_ip"
+	}
+	burst, err = loadRateCounterValue(burst.count, burst.previous, burst.start, now, burstWindow)
+	if err != nil {
+		return false, 0, 0, now.Add(burstWindow), "per_ip"
+	}
+	global, err = loadRateCounterValue(global.count, global.previous, global.start, now, time.Minute)
+	if err != nil {
+		return false, 0, 0, now.Add(time.Minute), "global"
+	}
+	minuteTotal := minute.weighted(now, minuteWindow)
+	burstTotal := burst.weighted(now, burstWindow)
+	globalTotal := global.weighted(now, time.Minute)
+	allowed := minuteTotal+1 <= float64(rl.reports.Requests) && burstTotal+1 <= float64(rl.reportsBurst.Requests) && globalTotal+1 <= float64(rl.global)
+	minuteReset := minute.resetTime(now, minuteWindow, rl.reports.Requests)
+	burstReset := burst.resetTime(now, burstWindow, rl.reportsBurst.Requests)
+	globalReset := global.resetTime(now, time.Minute, rl.global)
+	minute.count++
+	burst.count++
+	global.count++
+	rl.reportCounters[minuteKey] = minute
+	rl.reportCounters[burstKey] = burst
+	rl.reportCounters[globalKey] = global
+	if rl.counterMirror == nil {
+		rl.counterMirror = make(map[string]rateWindowCounter)
+	}
+	rl.counterMirror[minuteStoreKey] = minute
+	rl.counterMirror[burstStoreKey] = burst
+	rl.counterMirror[globalStoreKey] = global
+	limit, remaining, reset := rl.reports.Requests, rl.reports.Requests-int(math.Ceil(minuteTotal))-1, minuteReset
+	limitType := "per_ip"
+	if globalTotal+1 > float64(rl.global) {
+		limit, remaining, reset, limitType = rl.global, 0, globalReset, "global"
+	}
+	if burstTotal+1 > float64(rl.reportsBurst.Requests) && (minuteTotal+1 <= float64(rl.reports.Requests) || burstReset.Before(minuteReset)) && (globalTotal+1 <= float64(rl.global) || burstReset.Before(globalReset)) {
+		limit, remaining, reset = rl.reportsBurst.Requests, rl.reportsBurst.Requests-int(math.Ceil(burstTotal))-1, burstReset
+		limitType = "per_ip"
+	}
+	if minuteTotal+1 > float64(rl.reports.Requests) && (burstTotal+1 <= float64(rl.reportsBurst.Requests) || minuteReset.Before(burstReset)) && (globalTotal+1 <= float64(rl.global) || minuteReset.Before(globalReset)) {
+		limit, remaining, reset, limitType = rl.reports.Requests, rl.reports.Requests-int(math.Ceil(minuteTotal))-1, minuteReset, "per_ip"
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	return allowed, limit, remaining, reset, limitType
+}
+
+func (rl *RateLimiter) allowConfiguredReportsDatabase(database dbmetrics.Handle, identity string, now time.Time) (bool, int, int, time.Time, string, error) {
+	rl.dbRateMu.Lock()
+	defer rl.dbRateMu.Unlock()
+	minuteWindow := time.Duration(rl.reports.Window) * time.Second
+	burstWindow := time.Duration(rl.reportsBurst.Window) * time.Second
+	minuteKey := "v1:" + rl.rateLimitKey(identity, "reports_minute")
+	burstKey := "v1:" + rl.rateLimitKey(identity, "reports_burst")
+	globalKey := "v1:" + rl.rateLimitKey(identity, "global")
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	allowed := false
+	limit, remaining, reset := rl.reports.Requests, 0, now.Add(minuteWindow)
+	limitType := "per_ip"
+	err := dbmetrics.Transaction(ctx, database, func(tx *dbmetrics.TransactionHandle) error {
+		minute, err := loadRateCounter(tx, ctx, minuteKey, now, minuteWindow)
+		if err != nil {
+			return err
+		}
+		burst, err := loadRateCounter(tx, ctx, burstKey, now, burstWindow)
+		if err != nil {
+			return err
+		}
+		global, err := loadRateCounter(tx, ctx, globalKey, now, time.Minute)
+		if err != nil {
+			return err
+		}
+		minuteTotal := minute.weighted(now, minuteWindow)
+		burstTotal := burst.weighted(now, burstWindow)
+		globalTotal := global.weighted(now, time.Minute)
+		allowed = minuteTotal+1 <= float64(rl.reports.Requests) && burstTotal+1 <= float64(rl.reportsBurst.Requests) && globalTotal+1 <= float64(rl.global)
+		minuteReset, burstReset := minute.resetTime(now, minuteWindow, rl.reports.Requests), burst.resetTime(now, burstWindow, rl.reportsBurst.Requests)
+		globalReset := global.resetTime(now, time.Minute, rl.global)
+		limitType = "per_ip"
+		if globalTotal+1 > float64(rl.global) {
+			limit, reset, limitType = rl.global, globalReset, "global"
+		}
+		if burstTotal+1 > float64(rl.reportsBurst.Requests) && (minuteTotal+1 <= float64(rl.reports.Requests) || burstReset.Before(minuteReset)) && (globalTotal+1 <= float64(rl.global) || burstReset.Before(globalReset)) {
+			limit, reset = rl.reportsBurst.Requests, burstReset
+			limitType = "per_ip"
+		}
+		if minuteTotal+1 > float64(rl.reports.Requests) && (burstTotal+1 <= float64(rl.reportsBurst.Requests) || minuteReset.Before(burstReset)) && (globalTotal+1 <= float64(rl.global) || minuteReset.Before(globalReset)) {
+			limit, reset = rl.reports.Requests, minuteReset
+			limitType = "per_ip"
+		}
+		remaining = limit - int(math.Ceil(minuteTotal)) - 1
+		if limit == rl.reportsBurst.Requests {
+			remaining = limit - int(math.Ceil(burstTotal)) - 1
+		}
+		minute.count++
+		burst.count++
+		global.count++
+		if err := saveRateCounter(tx, ctx, minuteKey, minute, now); err != nil {
+			return err
+		}
+		if err := saveRateCounter(tx, ctx, burstKey, burst, now); err != nil {
+			return err
+		}
+		return saveRateCounter(tx, ctx, globalKey, global, now)
+	})
+	if err != nil {
+		return false, 0, 0, time.Time{}, "per_ip", err
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	return allowed, limit, remaining, reset, limitType, nil
+}
+
 func (rl *RateLimiter) allowConfiguredBucket(ip, class string, bucket config.RateLimitBucket, now time.Time) (bool, int, int, time.Time, string) {
 	window := time.Duration(bucket.Window) * time.Second
 	rl.mu.Lock()
 	cacheStore, database := rl.cache, rl.db
-	externalFallback := rl.externalCacheFallback
+	externalFallback := rl.externalCacheFallback || rl.counterMirrorFallback
 	rl.mu.Unlock()
+	useCounterMirror := externalFallback
 	if cacheStore != nil {
-		identity := fmt.Sprintf("%x", sha256.Sum256([]byte(ip)))
+		identity := rl.rateLimitKey(ip, class)
+		globalIdentity := rl.rateLimitKey(ip, "global")
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		started := time.Now()
-		allowed, classCount, globalCount, classReset, globalReset, err := cacheStore.AllowRateLimit(ctx, identity, class, now, window, time.Minute, bucket.Requests, rl.global)
+		allowed, classCount, globalCount, classReset, globalReset, err := cacheStore.AllowRateLimit(ctx, identity, globalIdentity, now, window, time.Minute, bucket.Requests, rl.global)
 		cancel()
 		rl.logRateLimitCache(identity, class, allowed, time.Since(started), err)
 		if err == nil {
+			rl.mirrorSecurityCounter(ip, class, now)
 			if allowed {
-				rl.mirrorSecurityCounter(ip, class, now)
 				return true, bucket.Requests, bucket.Requests - classCount, now.Add(window), "per_ip"
 			}
 			limit, limitType := bucket.Requests, "per_ip"
@@ -313,20 +717,25 @@ func (rl *RateLimiter) allowConfiguredBucket(ip, class string, bucket config.Rat
 		rl.mu.Lock()
 		rl.cache = nil
 		rl.externalCacheFallback = true
+		rl.counterMirrorFallback = true
 		rl.mu.Unlock()
+		useCounterMirror = true
 	}
 	if database != nil && !externalFallback {
 		allowed, limit, remaining, reset, limitType, err := rl.allowConfiguredDatabase(database, rl.global, ip, class, bucket, window, now, rl.debugLogDB)
 		if err == nil {
-			if allowed {
-				rl.mirrorSecurityCounter(ip, class, now)
-			}
+			rl.mirrorSecurityCounter(ip, class, now)
 			return allowed, limit, remaining, reset, limitType
 		}
 		rl.warnStorageFallback("database", err)
 		rl.mu.Lock()
 		rl.db = nil
+		rl.counterMirrorFallback = true
 		rl.mu.Unlock()
+		useCounterMirror = true
+	}
+	if useCounterMirror {
+		return rl.allowConfiguredMirror(ip, class, bucket, now)
 	}
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -339,18 +748,21 @@ func (rl *RateLimiter) allowConfiguredBucket(ip, class string, bucket config.Rat
 	globalTimes := recentRateLimitTimes(byClass["global"], now.Add(-time.Minute))
 	byClass[class] = classTimes
 	byClass["global"] = globalTimes
+	classCount, globalCount := len(classTimes)+1, len(globalTimes)+1
+	allowed := classCount <= bucket.Requests && globalCount <= rl.global
 	limit, active, interval := bucket.Requests, classTimes, window
 	limitType := "per_ip"
-	if len(globalTimes) >= rl.global {
+	if globalCount > rl.global {
 		limit, active, interval = rl.global, globalTimes, time.Minute
 		limitType = "global"
-	} else if len(classTimes) >= bucket.Requests {
-		// Route-class limit is the rejection source.
-	} else {
-		byClass[class] = append(classTimes, now)
-		byClass["global"] = append(globalTimes, now)
-		remaining := bucket.Requests - len(classTimes) - 1
-		return true, bucket.Requests, remaining, now.Add(window), limitType
+	}
+	byClass[class] = append(classTimes, now)
+	byClass["global"] = append(globalTimes, now)
+	if allowed {
+		return true, bucket.Requests, bucket.Requests - classCount, now.Add(window), limitType
+	}
+	if globalCount <= rl.global {
+		limit, active, interval, limitType = bucket.Requests, classTimes, window, "per_ip"
 	}
 	reset := now.Add(interval)
 	if len(active) > 0 {
@@ -359,12 +771,65 @@ func (rl *RateLimiter) allowConfiguredBucket(ip, class string, bucket config.Rat
 	return false, limit, 0, reset, limitType
 }
 
+func (rl *RateLimiter) allowConfiguredMirror(identity, class string, bucket config.RateLimitBucket, now time.Time) (bool, int, int, time.Time, string) {
+	window := time.Duration(bucket.Window) * time.Second
+	classKey := "v1:" + rl.rateLimitKey(identity, class)
+	globalKey := "v1:" + rl.rateLimitKey(identity, "global")
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if rl.counterMirror == nil {
+		rl.counterMirror = make(map[string]rateWindowCounter)
+	}
+	classCounter, exists := rl.counterMirror[classKey]
+	if !exists {
+		classCounter.start = now.Unix()
+	} else {
+		classCounter, _ = loadRateCounterValue(classCounter.count, classCounter.previous, classCounter.start, now, window)
+	}
+	globalCounter, exists := rl.counterMirror[globalKey]
+	if !exists {
+		globalCounter.start = now.Unix()
+	} else {
+		globalCounter, _ = loadRateCounterValue(globalCounter.count, globalCounter.previous, globalCounter.start, now, time.Minute)
+	}
+	classTotal := classCounter.weighted(now, window)
+	globalTotal := globalCounter.weighted(now, time.Minute)
+	allowed := classTotal+1 <= float64(bucket.Requests) && globalTotal+1 <= float64(rl.global)
+	limit, reset, remaining := bucket.Requests, classCounter.resetTime(now, window, bucket.Requests), bucket.Requests-int(math.Ceil(classTotal))-1
+	limitType := "per_ip"
+	if globalTotal+1 > float64(rl.global) {
+		limit, reset, remaining, limitType = rl.global, globalCounter.resetTime(now, time.Minute, rl.global), 0, "global"
+	}
+	classCounter.count++
+	globalCounter.count++
+	rl.counterMirror[classKey], rl.counterMirror[globalKey] = classCounter, globalCounter
+	return allowed, limit, remaining, reset, limitType
+}
+
 func (rl *RateLimiter) mirrorSecurityCounter(ip, class string, now time.Time) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if rl.counterMirror == nil {
+		rl.counterMirror = make(map[string]rateWindowCounter)
+	}
+	classWindow := time.Minute
+	switch class {
+	case "read":
+		classWindow = time.Duration(rl.read.Window) * time.Second
+	case "write":
+		classWindow = time.Duration(rl.write.Window) * time.Second
+	case "health":
+		classWindow = time.Duration(rl.health.Window) * time.Second
+	case "strict":
+		classWindow = time.Duration(rl.strict.Window) * time.Second
+	case "auth_failures":
+		classWindow = time.Duration(rl.authFailures.Window) * time.Second
+	}
+	addRateCounter(&rl.counterMirror, "v1:"+rateLimitKeyWithSecret(ip, class, rl.installationSecret), now, classWindow)
+	addRateCounter(&rl.counterMirror, "v1:"+rateLimitKeyWithSecret(ip, "global", rl.installationSecret), now, time.Minute)
 	if class != "strict" && class != "auth_failures" {
 		return
 	}
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
 	byClass := rl.windows[ip]
 	if byClass == nil {
 		byClass = make(map[string][]time.Time)
@@ -372,6 +837,28 @@ func (rl *RateLimiter) mirrorSecurityCounter(ip, class string, now time.Time) {
 	}
 	byClass[class] = append(byClass[class], now)
 	byClass["global"] = append(byClass["global"], now)
+}
+
+func addRateCounter(counters *map[string]rateWindowCounter, key string, now time.Time, window time.Duration) {
+	if *counters == nil {
+		*counters = make(map[string]rateWindowCounter)
+	}
+	counter, exists := (*counters)[key]
+	if !exists {
+		counter.start = now.Unix()
+	} else {
+		counter, _ = loadRateCounterValue(counter.count, counter.previous, counter.start, now, window)
+	}
+	counter.count++
+	(*counters)[key] = counter
+}
+
+func (rl *RateLimiter) mirrorReportCounters(identity string, now time.Time) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	addRateCounter(&rl.counterMirror, "v1:"+rateLimitKeyWithSecret(identity, "reports_minute", rl.installationSecret), now, time.Duration(rl.reports.Window)*time.Second)
+	addRateCounter(&rl.counterMirror, "v1:"+rateLimitKeyWithSecret(identity, "reports_burst", rl.installationSecret), now, time.Duration(rl.reportsBurst.Window)*time.Second)
+	addRateCounter(&rl.counterMirror, "v1:"+rateLimitKeyWithSecret(identity, "global", rl.installationSecret), now, time.Minute)
 }
 
 // authFailureLocked reports whether the IP has reached the failed-auth
@@ -382,14 +869,16 @@ func (rl *RateLimiter) authFailureLocked(ip string, now time.Time) (bool, time.T
 	if bucket.Requests <= 0 || window <= 0 {
 		return false, time.Time{}
 	}
-	identity := fmt.Sprintf("%x", sha256.Sum256([]byte(ip)))
+	identity := rl.rateLimitKey(ip, "auth_failures")
 	rl.mu.Lock()
 	cacheStore, database := rl.cache, rl.db
+	externalFallback := rl.externalCacheFallback || rl.counterMirrorFallback
 	rl.mu.Unlock()
 	if cacheStore != nil {
 		if status, ok := cacheStore.(cachepkg.RateLimitStatusStore); ok {
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-			count, reset, err := status.CheckRateLimit(ctx, identity, "auth_failures", now, window, bucket.Requests)
+			globalIdentity := rl.rateLimitKey(ip, "global")
+			count, reset, err := status.CheckRateLimit(ctx, identity, globalIdentity, now, window, bucket.Requests)
 			cancel()
 			if err == nil {
 				return count >= bucket.Requests, reset
@@ -399,13 +888,14 @@ func (rl *RateLimiter) authFailureLocked(ip string, now time.Time) (bool, time.T
 			rl.cache = nil
 			rl.externalCacheFallback = true
 			rl.mu.Unlock()
+			externalFallback = true
 			database = nil
 		}
 	}
 	if database != nil {
 		var count, previous int
 		var start int64
-		err := database.QueryRow(`SELECT count,prev_count,window_start FROM rate_limits WHERE key=?`, "v1:"+identity+":auth_failures").Scan(&count, &previous, &start)
+		err := database.QueryRow(`SELECT count,prev_count,window_start FROM rate_limits WHERE key=?`, "v1:"+identity).Scan(&count, &previous, &start)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, time.Time{}
 		}
@@ -416,10 +906,21 @@ func (rl *RateLimiter) authFailureLocked(ip string, now time.Time) (bool, time.T
 		rl.warnStorageFallback("database", err)
 		rl.mu.Lock()
 		rl.db = nil
+		rl.counterMirrorFallback = true
 		rl.mu.Unlock()
+		externalFallback = true
 	}
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	if externalFallback && len(rl.installationSecret) == 32 {
+		key := "v1:" + rateLimitKeyWithSecret(ip, "auth_failures", rl.installationSecret)
+		counter, ok := rl.counterMirror[key]
+		if !ok {
+			return false, time.Time{}
+		}
+		counter, _ = loadRateCounterValue(counter.count, counter.previous, counter.start, now, window)
+		return counter.weighted(now, window) >= float64(bucket.Requests), counter.resetTime(now, window, bucket.Requests)
+	}
 	classes := rl.windows[ip]
 	if classes == nil {
 		return false, time.Time{}
@@ -478,7 +979,6 @@ func rateLimitStorageErrorKind(err error) string {
 func (rl *RateLimiter) allowConfiguredDatabase(database dbmetrics.Handle, globalLimit int, ip, class string, bucket config.RateLimitBucket, window time.Duration, now time.Time, debugLog func(string, []any, time.Duration, int64, error)) (bool, int, int, time.Time, string, error) {
 	rl.dbRateMu.Lock()
 	defer rl.dbRateMu.Unlock()
-	identity := fmt.Sprintf("%x", sha256.Sum256([]byte(ip)))
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	allowed := false
@@ -487,8 +987,8 @@ func (rl *RateLimiter) allowConfiguredDatabase(database dbmetrics.Handle, global
 	reset := now.Add(window)
 	limit := bucket.Requests
 	err := dbmetrics.Transaction(ctx, database, func(tx *dbmetrics.TransactionHandle) error {
-		classKey := "v1:" + identity + ":" + class
-		globalKey := "v1:" + identity + ":global"
+		classKey := "v1:" + rl.rateLimitKey(ip, class)
+		globalKey := "v1:" + rl.rateLimitKey(ip, "global")
 		classCounter, err := loadRateCounter(tx, ctx, classKey, now, window)
 		if err != nil {
 			return err
@@ -499,17 +999,15 @@ func (rl *RateLimiter) allowConfiguredDatabase(database dbmetrics.Handle, global
 		}
 		classTotal := classCounter.weighted(now, window)
 		globalTotal := globalCounter.weighted(now, time.Minute)
-		allowed = classTotal < float64(bucket.Requests) && globalTotal < float64(globalLimit)
-		if globalTotal >= float64(globalLimit) {
+		allowed = classTotal+1 <= float64(bucket.Requests) && globalTotal+1 <= float64(globalLimit)
+		if globalTotal+1 > float64(globalLimit) {
 			limitType, limit, reset = "global", globalLimit, globalCounter.resetTime(now, time.Minute, globalLimit)
-		} else {
+		} else if classTotal+1 > float64(bucket.Requests) {
 			reset = classCounter.resetTime(now, window, bucket.Requests)
 		}
-		if allowed {
-			classCounter.count++
-			globalCounter.count++
-			remaining = bucket.Requests - int(math.Ceil(classTotal)) - 1
-		}
+		classCounter.count++
+		globalCounter.count++
+		remaining = bucket.Requests - int(math.Ceil(classTotal+1))
 		if err := saveRateCounter(tx, ctx, classKey, classCounter, now); err != nil {
 			return err
 		}
@@ -769,6 +1267,10 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 // returns a validated, non-secret identity; otherwise it uses the client IP.
 func (rl *RateLimiter) MiddlewareWithIdentity(next http.Handler, identityResolver func(*http.Request) string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/server/reports/") && !isReportRequest(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		// Allowlisted IPs bypass rate limiting per AI.md PART 11 "IP Block
 		// Management" allowlist-bypass table (monitoring/CI/load balancers).
 		if IsAllowlisted(r.Context()) {
@@ -817,6 +1319,10 @@ func (rl *RateLimiter) MiddlewareWithIdentity(next http.Handler, identityResolve
 			w.Header().Set("X-RateLimit-Limit", fmt.Sprintf("%d", limit))
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("X-RateLimit-Reset", fmt.Sprintf("%d", resetUnix))
+			if isReportRequest(r) {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)
 			lang := i18n.FromContext(r.Context())

@@ -46,7 +46,9 @@ func TestResponseFormatDetection(t *testing.T) {
 		{name: "text browser", path: "/", userAgent: "Lynx/2.9", frontendWant: "nojs", apiWant: "json"},
 		{name: "curl", path: "/", userAgent: "curl/8.0", frontendWant: "text", apiWant: "text"},
 		{name: "plain text accept", path: "/", userAgent: "Mozilla/5.0", accept: "text/plain", frontendWant: "text", apiWant: "text"},
-		{name: "JSON accept overrides CLI detection", path: "/api/v1/items", userAgent: "curl/8.0", accept: "application/json", frontendWant: "text", apiWant: "json"},
+		{name: "JSON accept overrides curl detection", path: "/items", userAgent: "curl/8.0", accept: "application/json", frontendWant: "json", apiWant: "json"},
+		{name: "JSON accept overrides browser detection", path: "/items", userAgent: "Mozilla/5.0", accept: "application/json", frontendWant: "json", apiWant: "json"},
+		{name: "JSON accept takes priority over HTML", path: "/items", userAgent: "Mozilla/5.0", accept: "text/html, application/json", frontendWant: "json", apiWant: "json"},
 		{name: "txt suffix overrides html accept", path: "/page.txt", userAgent: "Mozilla/5.0", accept: "text/html", frontendWant: "text", apiWant: "text"},
 		{name: "empty agent", path: "/", userAgent: "", frontendWant: "text", apiWant: "text"},
 	}

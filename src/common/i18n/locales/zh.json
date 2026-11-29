@@ -275,11 +275,13 @@
     "err_geoip_lookup_failed": "对 {ip} 的 GeoIP 查找失败",
     "err_unsupported_query": "不支持的查询 — 支持：airport(code:), nearby(lat:, lon:, radius:), airports(limit:, page:), search(q:, limit:, page:), within(latMin:, latMax:, lonMin:, lonMax:), autocomplete(q:, limit:), countries, states(country:), stats, geoip(ip:)",
     "editor_welcome": "欢迎使用 Airports GraphQL API",
-    "editor_run_hint": "点击运行按钮以执行查询"
+    "editor_run_hint": "点击运行按钮以执行查询",
+    "editor_label": "GraphQL 查询编辑器"
   },
   "swagger": {
     "page_title": "API 文档",
     "page_description": "浏览 Airports REST API，并向此服务器发送请求。",
+    "server_select_label": "API服务器",
     "info_description": "集成 GeoIP 的全球机场位置信息 API",
     "route_description": "根据此服务器上启用的路由生成的操作。",
     "tag_airports": "机场数据端点",
@@ -465,7 +467,7 @@
     "attribution_heading": "数据来源署名",
     "license_version": "许可证：{license} · 版本：{version}",
     "tagline": "全球机场参考数据。",
-    "description": "Airports 是一个全栈 Go Web 应用程序，提供全面的全球机场信息。它通过版本化的 REST API、GraphQL 端点和服务器端渲染的 Web 界面，提供超过 48,071 个机场的数据——ICAO/IATA 代码、名称、城市、国家、坐标、海拔和类型。",
+    "description": "Airports 是一个全栈 Go Web 应用程序，提供全面的全球机场信息。它通过版本化的 REST API、GraphQL 端点和服务器端渲染的 Web 界面，提供超过 48,069 个机场的数据——ICAO/IATA 代码、名称、城市、国家、坐标、海拔和类型。",
     "feature_rest": "只读 REST API，支持 JSON、CSV 和 GeoJSON 导出",
     "feature_graphql": "带交互式演练场的 GraphQL 端点",
     "feature_swagger": "OpenAPI / Swagger 文档",
@@ -475,8 +477,8 @@
     "feature_cli": "用于终端的 CLI 客户端（airports-cli）",
     "feature_binary": "单一自包含静态二进制文件",
     "asn_attribution": "ASN 和国家/地区数据由 iptoasn.com (PDDL) 提供。",
-    "airport_data_snapshot": "来源：OurAirports，提交 a537e082ac8c8fe6ab509df1f128cc6704fe73c1，获取日期 2026-11-26。包含 48,071 条小型、中型和大型机场记录；不包含直升机场、水上飞机基地、气球港和已关闭设施。",
-    "airport_timezone_attribution": "时区数据：mwgg/Airports，提交 a89e4e0dda9d9878337e2da190ebe1ef1d6af705，获取日期 2026-11-26。其 README 注明 TimeZoneDB 和 TimeAPI 来源；无可用时区时会省略该字段。"
+    "airport_data_snapshot": "来源：OurAirports，提交 a9426f7711df70678dfb745ceaa3d8891bf98328，获取日期 2026-11-27。包含 48,069 条小型、中型和大型机场记录；不包含直升机场、水上飞机基地、气球港和已关闭设施。",
+    "airport_timezone_attribution": "时区数据：mwgg/Airports，提交 a89e4e0dda9d9878337e2da190ebe1ef1d6af705，获取日期 2026-11-27。其 README 注明 TimeZoneDB 和 TimeAPI 来源；无可用时区时会省略该字段。"
   },
   "contact": {
     "honeypot_label": "请将此字段留空",
@@ -841,7 +843,7 @@
     "research_heading": "安全研究",
     "researchers_heading": "知名研究人员",
     "security_email_fallback": "通过安全举报渠道联系项目。",
-    "security_txt_link": "安全.txt",
+    "security_txt_link": "安全联系文件",
     "severity_label": "严重性",
     "status_heading": "报告状态",
     "status_label": "状态",
@@ -867,6 +869,7 @@
     "policy_page_link": "安全页面"
   },
   "preferences": {
+    "page_title": "站点偏好设置",
     "language": "语言",
     "automatic_detected": "自动（{language}）",
     "save": "保存偏好设置",
@@ -908,6 +911,9 @@
     "rotate": "轮换",
     "create_linked": "创建关联令牌",
     "name": "名称",
+    "scope": "访问权限",
+    "scope_read": "只读",
+    "scope_read_write": "读写",
     "name_example": "例如：MCP 客户端",
     "expiry": "有效期",
     "expiry_never": "永不过期",

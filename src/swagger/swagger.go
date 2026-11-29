@@ -13,20 +13,6 @@ import (
 	"github.com/apimgr/airports/src/common/i18n"
 )
 
-// Handler serves the Swagger UI HTML page that loads the vendored assets
-// and points at the OpenAPI spec at specPath.
-func Handler(specPath, assetsPrefix string, baseURLResolver ...func(*http.Request) string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		baseURL := ""
-		if len(baseURLResolver) > 0 {
-			baseURL = baseURLResolver[0](r)
-		}
-		page := renderSwaggerHTML(baseURL+specPath, baseURL+assetsPrefix, baseURL)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(page))
-	}
-}
-
 // SpecHandler serves the OpenAPI 3.0 JSON specification.
 // version is the running binary version (injected by server.go via Version var).
 // apiVersion is the configured API path segment (server.api_version, default "v1").

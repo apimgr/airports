@@ -53,6 +53,7 @@ type task struct {
 	id, name, schedule string
 	handler            func() error
 	parsedSchedule     *taskSchedule
+	location           *time.Location
 	enabled            bool
 	nextRun            time.Time
 	running            bool
@@ -160,6 +161,19 @@ func (s *Scheduler) RegisteredTaskIDs() []string {
 // enabledDefault on first sight) governs whether the task is armed —
 // operator-driven Enable/Disable calls survive restarts.
 func (s *Scheduler) RegisterTask(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, handler func() error) error {
+	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, nil, handler)
+}
+
+// RegisterTaskWithLocation registers a task whose cron schedule uses loc
+// instead of the scheduler-wide timezone.
+func (s *Scheduler) RegisterTaskWithLocation(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, loc *time.Location, handler func() error) error {
+	if loc == nil {
+		return fmt.Errorf("scheduler: task %q requires an explicit location", id)
+	}
+	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, loc, handler)
+}
+
+func (s *Scheduler) registerTask(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, loc *time.Location, handler func() error) error {
 	if s.db != nil {
 		if err := upsertTaskDefault(s.db, id, name, schedule, enabledDefault); err != nil {
 			return fmt.Errorf("scheduler: persist task %q: %w", id, err)
@@ -178,6 +192,7 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, enabledDefault, retr
 		name:        name,
 		schedule:    schedule,
 		handler:     handler,
+		location:    loc,
 		retryOnFail: retryOnFail,
 		retryDelay:  retryDelay,
 	}
@@ -210,7 +225,7 @@ func (s *Scheduler) arm(t *task) error {
 	if err != nil {
 		return err
 	}
-	next := parsed.next(time.Now(), s.location)
+	next := parsed.next(time.Now(), s.taskLocation(t))
 	if next.IsZero() {
 		return fmt.Errorf("schedule has no occurrence in the next six years")
 	}
@@ -220,6 +235,13 @@ func (s *Scheduler) arm(t *task) error {
 	t.nextRun = next
 	t.mu.Unlock()
 	return nil
+}
+
+func (s *Scheduler) taskLocation(t *task) *time.Location {
+	if t.location != nil {
+		return t.location
+	}
+	return s.location
 }
 
 // disarm disables a task's schedule.
@@ -422,7 +444,7 @@ func (s *Scheduler) runDue(now time.Time) {
 		t.mu.Lock()
 		if t.enabled && !t.running && !t.nextRun.IsZero() && !t.nextRun.After(now) {
 			t.running = true
-			t.nextRun = t.parsedSchedule.next(now, s.location)
+			t.nextRun = t.parsedSchedule.next(now, s.taskLocation(t))
 			due = append(due, dueTask{task: t, next: t.nextRun})
 			s.runWG.Add(1)
 		}

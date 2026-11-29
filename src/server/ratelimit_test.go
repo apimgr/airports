@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,6 +18,20 @@ import (
 	dbpkg "github.com/apimgr/airports/src/db"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
+
+func openRateLimitTestDB(t *testing.T, databaseURL string) dbpkg.Handle {
+	t.Helper()
+	database, err := dbpkg.Open(config.DatabaseConfig{Driver: "sqlite", URL: databaseURL}, "airports-test")
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	if err := dbpkg.EnsureAppSecrets(database); err != nil {
+		_ = database.Close()
+		t.Fatalf("EnsureAppSecrets: %v", err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	return database
+}
 
 func TestRateLimitAlwaysOn(t *testing.T) {
 	rl := &RateLimiter{windows: make(map[string]map[string][]time.Time), read: config.RateLimitBucket{Requests: 1, Window: 60}, write: config.RateLimitBucket{Requests: 1, Window: 60}, health: config.RateLimitBucket{Requests: 1, Window: 60}, global: 10}
@@ -41,6 +56,198 @@ func TestRateLimitAlwaysOn(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("downstream calls = %d, want 1", calls)
+	}
+}
+
+func TestReportRequestsUseDedicatedPerIPRateLimit(t *testing.T) {
+	limiter := &RateLimiter{
+		reportCounters: make(map[string]rateWindowCounter),
+		reports:        config.RateLimitBucket{Requests: 1, Window: 60},
+		reportsBurst:   config.RateLimitBucket{Requests: 1, Window: 10},
+		global:         10,
+	}
+	now := time.Now()
+	for i := 0; i < 2; i++ {
+		path := "/api/v1/server/reports/csp"
+		if i == 1 {
+			path = "/api/v1/server/reports/nel"
+		}
+		allowed, limit, _, _, class := limiter.allowConfigured("203.0.113.27", http.MethodPost, path, now.Add(time.Duration(i)*time.Second))
+		if allowed != (i == 0) || limit != 1 || class != "per_ip" {
+			t.Fatalf("report request %d = (allowed=%t limit=%d class=%q)", i+1, allowed, limit, class)
+		}
+	}
+	minuteKey := limiter.rateLimitKey("203.0.113.27", "reports_minute")
+	burstKey := limiter.rateLimitKey("203.0.113.27", "reports_burst")
+	globalKey := limiter.rateLimitKey("203.0.113.27", "global")
+	if limiter.reportCounters[minuteKey].count != 2 || limiter.reportCounters[burstKey].count != 2 || limiter.reportCounters[globalKey].count != 2 {
+		t.Fatalf("report counters = minute:%+v burst:%+v global:%+v, want both rejected attempts counted once in every window", limiter.reportCounters[minuteKey], limiter.reportCounters[burstKey], limiter.reportCounters[globalKey])
+	}
+}
+
+func TestReportRateLimitReturnsEmpty429AndLeavesOtherRoutesUntouched(t *testing.T) {
+	cfg := config.DefaultApplicationConfig()
+	cfg.Web.Reports.RateLimitPerMinute = 1
+	cfg.Web.Reports.RateLimitPerIPBurst = 1
+	limiter := NewConfiguredRateLimiter(cfg, "", nil)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if !isReportRoute(r.URL.Path) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := limiter.Middleware(next)
+	defer func() { _ = limiter.ShutdownRateLimitCounters() }()
+
+	request := func(method, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.RemoteAddr = "203.0.113.30:1234"
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	if response := request(http.MethodPost, "/api/v1/server/reports/csp"); response.Code != http.StatusNoContent {
+		t.Fatalf("first supported report status = %d, want 204", response.Code)
+	}
+	limited := request(http.MethodPost, "/api/v1/server/reports/nel")
+	if limited.Code != http.StatusTooManyRequests || limited.Body.Len() != 0 {
+		t.Fatalf("limited report = status %d body %q, want empty 429", limited.Code, limited.Body.String())
+	}
+	if limited.Header().Get("Retry-After") == "" {
+		t.Fatal("limited report is missing Retry-After")
+	}
+	if response := request(http.MethodPost, "/api/v1/server/reports/unknown"); response.Code != http.StatusNotFound {
+		t.Fatalf("unknown report status = %d, want 404", response.Code)
+	}
+	if response := request(http.MethodGet, "/api/v1/server/reports/csp"); response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("unsupported report method status = %d, want 405", response.Code)
+	}
+}
+
+func TestRateLimitStorageKeysUseInstallationSecretAndClass(t *testing.T) {
+	identity := "203.0.113.27"
+	secretA := bytes.Repeat([]byte{0x11}, 32)
+	secretB := bytes.Repeat([]byte{0x22}, 32)
+	minuteA := rateLimitKeyWithSecret(identity, "reports_minute", secretA)
+	burstA := rateLimitKeyWithSecret(identity, "reports_burst", secretA)
+	minuteB := rateLimitKeyWithSecret(identity, "reports_minute", secretB)
+	if len(minuteA) != 64 || minuteA == burstA || minuteA == minuteB || strings.Contains(minuteA, identity) {
+		t.Fatalf("HMAC keys are not identity-, class-, and secret-scoped: minuteA=%q burstA=%q minuteB=%q", minuteA, burstA, minuteB)
+	}
+}
+
+func TestWeightedRateLimitEvaluatesAndCountsProspectiveRejectedAttempt(t *testing.T) {
+	secret := bytes.Repeat([]byte{0x33}, 32)
+	limiter := &RateLimiter{
+		installationSecret: secret,
+		counterMirror:      make(map[string]rateWindowCounter),
+		read:               config.RateLimitBucket{Requests: 2, Window: 60},
+		global:             100,
+	}
+	identity := "203.0.113.28"
+	now := time.Now().Truncate(time.Second)
+	classKey := "v1:" + rateLimitKeyWithSecret(identity, "read", secret)
+	globalKey := "v1:" + rateLimitKeyWithSecret(identity, "global", secret)
+	limiter.counterMirror[classKey] = rateWindowCounter{previous: 3, start: now.Add(-30 * time.Second).Unix()}
+	allowed, _, _, _, _ := limiter.allowConfiguredMirror(identity, "read", limiter.read, now)
+	if allowed {
+		t.Fatal("request with weighted count 1.5 was allowed even though its prospective count 2.5 exceeds limit 2")
+	}
+	if got := limiter.counterMirror[classKey].count; got != 1 {
+		t.Errorf("rejected class counter=%d, want rejected request consumed", got)
+	}
+	if got := limiter.counterMirror[globalKey].count; got != 1 {
+		t.Errorf("rejected global counter=%d, want rejected request consumed", got)
+	}
+}
+
+func TestStrictRateLimitCountsRejectedAttemptsInDatabase(t *testing.T) {
+	database := openRateLimitTestDB(t, "file:strict-attempt-counts?mode=memory&cache=shared")
+	cfg := config.DefaultApplicationConfig()
+	cfg.Server.RateLimit.Strict = config.RateLimitBucket{Requests: 1, Window: 900}
+	limiter := NewConfiguredRateLimiter(cfg, "", nil)
+	defer func() { _ = limiter.ShutdownRateLimitCounters() }()
+	if err := limiter.SetPersistence(database, nil, false); err != nil {
+		t.Fatalf("SetPersistence: %v", err)
+	}
+	identity := "owner:strict-test"
+	now := time.Now()
+	for attempt := 0; attempt < 3; attempt++ {
+		allowed, _, _, _, _ := limiter.allowConfiguredBucket(identity, "strict", cfg.Server.RateLimit.Strict, now.Add(time.Duration(attempt)*time.Second))
+		if allowed != (attempt == 0) {
+			t.Fatalf("strict attempt %d allowed=%t, want %t", attempt+1, allowed, attempt == 0)
+		}
+	}
+	key := "v1:" + limiter.rateLimitKey(identity, "strict")
+	var count int
+	if err := database.QueryRow(`SELECT count FROM rate_limits WHERE key=?`, key).Scan(&count); err != nil {
+		t.Fatalf("read strict counter: %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("strict counter=%d, want all attempts including both rejections", count)
+	}
+}
+
+func TestDatabaseFailureKeepsUsingSeededCounterMirror(t *testing.T) {
+	database := openRateLimitTestDB(t, "file:ratelimit-database-failover?mode=memory&cache=shared")
+	cfg := config.DefaultApplicationConfig()
+	cfg.Server.RateLimit.Read = config.RateLimitBucket{Requests: 1, Window: 60}
+	limiter := NewConfiguredRateLimiter(cfg, "", nil)
+	defer func() { _ = limiter.ShutdownRateLimitCounters() }()
+	if err := limiter.SetPersistence(database, nil, false); err != nil {
+		t.Fatalf("SetPersistence: %v", err)
+	}
+	identity := "203.0.113.31"
+	now := time.Now()
+	if allowed, _, _, _, _, err := limiter.allowConfiguredDatabase(database, limiter.global, identity, "read", cfg.Server.RateLimit.Read, time.Minute, now, nil); err != nil || !allowed {
+		t.Fatalf("seed initial persisted request: allowed=%t err=%v", allowed, err)
+	}
+	if err := limiter.seedRateLimitCounters(database); err != nil {
+		t.Fatalf("seed fallback mirror: %v", err)
+	}
+	if _, err := database.Exec(`DROP TABLE rate_limits`); err != nil {
+		t.Fatalf("drop rate_limits to simulate storage failure: %v", err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		allowed, _, _, _, _ := limiter.allowConfiguredBucket(identity, "read", cfg.Server.RateLimit.Read, now.Add(time.Duration(attempt)*time.Second))
+		if allowed {
+			t.Fatalf("fallback attempt %d allowed=%t, want seeded counter to enforce rejection", attempt+1, allowed)
+		}
+	}
+}
+
+func TestReportDualWindowsPersistRejectedAttempts(t *testing.T) {
+	database := openRateLimitTestDB(t, "file:report-dual-window?mode=memory&cache=shared")
+	cfg := config.DefaultApplicationConfig()
+	cfg.Web.Reports.RateLimitPerMinute = 60
+	cfg.Web.Reports.RateLimitPerIPBurst = 2
+	limiter := NewConfiguredRateLimiter(cfg, "", nil)
+	defer func() { _ = limiter.ShutdownRateLimitCounters() }()
+	if err := limiter.SetPersistence(database, nil, false); err != nil {
+		t.Fatalf("SetPersistence: %v", err)
+	}
+	ip := "203.0.113.29"
+	now := time.Now().Truncate(time.Second)
+	for i, path := range []string{"/api/v1/server/reports/csp", "/api/v1/server/reports/nel", "/api/v1/server/reports/default"} {
+		allowed, _, _, _, _ := limiter.allowConfigured(ip, http.MethodPost, path, now.Add(time.Duration(i)*time.Second))
+		if allowed != (i < 2) {
+			t.Fatalf("report attempt %d allowed=%t, want %t", i+1, allowed, i < 2)
+		}
+	}
+	for _, class := range []string{"reports_minute", "reports_burst", "global"} {
+		key := "v1:" + limiter.rateLimitKey(ip, class)
+		var count int
+		if err := database.QueryRow(`SELECT count FROM rate_limits WHERE key=?`, key).Scan(&count); err != nil {
+			t.Fatalf("read %s report counter: %v", class, err)
+		}
+		if count != 3 {
+			t.Errorf("%s counter=%d, want all 3 attempts including rejection", class, count)
+		}
 	}
 }
 
@@ -70,11 +277,7 @@ func TestAuthFailureLockoutBlocksSubsequentRequests(t *testing.T) {
 }
 
 func TestConfiguredRateLimitPersistsAcrossLimiterRestartWithoutRawIP(t *testing.T) {
-	database, err := dbpkg.Open(config.DatabaseConfig{Driver: "sqlite", URL: "file:ratelimit-persistence?mode=memory&cache=shared"}, "airports-test")
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	defer func() { _ = database.Close() }()
+	database := openRateLimitTestDB(t, "file:ratelimit-persistence?mode=memory&cache=shared")
 	cfg := config.DefaultApplicationConfig()
 	cfg.Server.RateLimit.Read = config.RateLimitBucket{Requests: 1, Window: 60}
 	cfg.Server.RateLimit.GlobalBurst = 20
@@ -191,11 +394,7 @@ func (f *fakeRateLimitCache) AllowRateLimit(context.Context, string, string, tim
 }
 
 func TestRedisFailureFallsBackToProcessLocalCounters(t *testing.T) {
-	database, err := dbpkg.Open(config.DatabaseConfig{Driver: "sqlite", URL: "file:ratelimit-failover?mode=memory&cache=shared"}, "airports-test")
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	defer func() { _ = database.Close() }()
+	database := openRateLimitTestDB(t, "file:ratelimit-failover?mode=memory&cache=shared")
 	cache, err := cachepkg.NewCache(config.CacheConfig{Type: "memory"})
 	if err != nil {
 		t.Fatalf("cache.New: %v", err)
@@ -206,6 +405,7 @@ func TestRedisFailureFallsBackToProcessLocalCounters(t *testing.T) {
 	cfg.Server.RateLimit.Read = config.RateLimitBucket{Requests: 1, Window: 60}
 	cfg.Server.RateLimit.GlobalBurst = 20
 	limiter := NewConfiguredRateLimiter(cfg, "", nil)
+	limiter.installationSecret = bytes.Repeat([]byte{1}, 32)
 	defer func() { _ = limiter.ShutdownRateLimitCounters() }()
 	if err := limiter.SetPersistence(database, failing, true); err != nil {
 		t.Fatalf("SetPersistence: %v", err)
@@ -230,24 +430,54 @@ func TestRedisFailureFallsBackToProcessLocalCounters(t *testing.T) {
 	if failing.calls != 1 {
 		t.Errorf("cache calls after fallback = %d, want 1 (fallback is sticky until restart)", failing.calls)
 	}
+	if err := limiter.ShutdownRateLimitCounters(); err != nil {
+		t.Fatalf("flush fallback counters: %v", err)
+	}
 	var persistentTables int
 	if err := database.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='rate_limits'`).Scan(&persistentTables); err != nil {
 		t.Fatalf("check persistent rate-limit table: %v", err)
 	}
-	if persistentTables != 0 {
-		t.Errorf("external-cache fallback created %d persistent rate-limit tables, want 0", persistentTables)
+	if persistentTables != 1 {
+		t.Errorf("external-cache fallback created %d persistent rate-limit tables, want 1", persistentTables)
+	}
+	var persistedCounters int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM rate_limits`).Scan(&persistedCounters); err != nil {
+		t.Fatalf("count persisted rate-limit counters: %v", err)
+	}
+	if persistedCounters == 0 {
+		t.Fatal("external-cache fallback counters were not flushed to server.db")
 	}
 
-	failing.err = nil
+	// A process restart with an unavailable cache seeds its fallback from the
+	// most recent database flush and must retain the limit.
 	restarted := NewConfiguredRateLimiter(cfg, "", nil)
 	defer func() { _ = restarted.ShutdownRateLimitCounters() }()
 	if err := restarted.SetPersistence(database, failing, true); err != nil {
+		t.Fatalf("SetPersistence for seeded fallback: %v", err)
+	}
+	request = func() *httptest.ResponseRecorder {
+		handler := restarted.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/airports", nil)
+		req.RemoteAddr = "203.0.113.82:1234"
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	if response := request(); response.Code != http.StatusTooManyRequests {
+		t.Fatalf("request after fallback restart status = %d, want 429", response.Code)
+	}
+
+	failing.err = nil
+	restartedAvailable := NewConfiguredRateLimiter(cfg, "", nil)
+	restartedAvailable.installationSecret = bytes.Repeat([]byte{1}, 32)
+	defer func() { _ = restartedAvailable.ShutdownRateLimitCounters() }()
+	if err := restartedAvailable.SetPersistence(database, failing, true); err != nil {
 		t.Fatalf("SetPersistence after restart: %v", err)
 	}
-	if restarted.ExternalCacheDegraded() || restarted.cache == nil {
+	if restartedAvailable.ExternalCacheDegraded() || restartedAvailable.cache == nil {
 		t.Fatal("available external cache was not selected after process restart")
 	}
-	handler := restarted.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	handler := restartedAvailable.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/airports", nil)
 	req.RemoteAddr = "203.0.113.82:1234"
 	response := httptest.NewRecorder()
@@ -267,6 +497,7 @@ func TestExternalCacheFallbackPreservesMirroredSecurityCounters(t *testing.T) {
 	cfg := config.DefaultApplicationConfig()
 	cfg.Server.RateLimit.AuthFailures = config.RateLimitBucket{Requests: 1, Window: 900}
 	limiter := NewConfiguredRateLimiter(cfg, "", nil)
+	limiter.installationSecret = bytes.Repeat([]byte{1}, 32)
 	defer func() { _ = limiter.ShutdownRateLimitCounters() }()
 	if err := limiter.SetPersistence(nil, fake, true); err != nil {
 		t.Fatalf("SetPersistence: %v", err)
@@ -283,10 +514,19 @@ func TestExternalCacheFallbackPreservesMirroredSecurityCounters(t *testing.T) {
 	if !limiter.ExternalCacheDegraded() {
 		t.Fatal("external-cache failure did not report degraded state")
 	}
+	strictKey := "v1:" + limiter.rateLimitKey("owner:abc", "strict")
+	globalKey := "v1:" + limiter.rateLimitKey("owner:abc", "global")
+	if got := limiter.counterMirror[strictKey].count; got != 2 {
+		t.Errorf("strict fallback counter=%d, want both accepted and rejected attempts", got)
+	}
+	if got := limiter.counterMirror[globalKey].count; got != 2 {
+		t.Errorf("global fallback counter=%d, want accepted and rejected attempts", got)
+	}
 
 	// Failed-authentication counters are mirrored too, so fallback cannot lift
 	// a lockout accumulated immediately before the cache became unavailable.
 	limiter = NewConfiguredRateLimiter(cfg, "", nil)
+	limiter.installationSecret = bytes.Repeat([]byte{1}, 32)
 	defer func() { _ = limiter.ShutdownRateLimitCounters() }()
 	fake.err = nil
 	if err := limiter.SetPersistence(nil, fake, true); err != nil {
@@ -304,11 +544,7 @@ func TestExternalCacheFallbackPreservesMirroredSecurityCounters(t *testing.T) {
 }
 
 func TestDatabaseRateLimitCountersPersistImmediatelyAndRejectedRequestDoesNotIncrement(t *testing.T) {
-	database, err := dbpkg.Open(config.DatabaseConfig{Driver: "sqlite", URL: "file:ratelimit-hot-counter?mode=memory&cache=shared"}, "airports-test")
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	defer func() { _ = database.Close() }()
+	database := openRateLimitTestDB(t, "file:ratelimit-hot-counter?mode=memory&cache=shared")
 	cfg := config.DefaultApplicationConfig()
 	cfg.Server.RateLimit.Read = config.RateLimitBucket{Requests: 1, Window: 60}
 	cfg.Server.RateLimit.GlobalBurst = 20
@@ -330,8 +566,8 @@ func TestDatabaseRateLimitCountersPersistImmediatelyAndRejectedRequestDoesNotInc
 	if err := database.QueryRow(`SELECT COUNT(*), COALESCE(SUM(count),0) FROM rate_limits WHERE key LIKE 'v1:%'`).Scan(&rows, &count); err != nil {
 		t.Fatalf("count persisted after requests: %v", err)
 	}
-	if rows != 2 || count != 2 {
-		t.Fatalf("persisted rows/count = %d/%d, want 2/2 (one class and one global increment)", rows, count)
+	if rows != 2 || count != 4 {
+		t.Fatalf("persisted rows/count = %d/%d, want 2/4 (class and global count both attempts)", rows, count)
 	}
 	var previous int
 	if err := database.QueryRow(`SELECT SUM(prev_count) FROM rate_limits WHERE key LIKE 'v1:%'`).Scan(&previous); err != nil || previous != 0 {

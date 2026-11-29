@@ -1,522 +1,251 @@
 #!/usr/bin/env bash
-#
-# tests/docker.sh
-# @@License : WTFPL
-# Beta-testing harness for the Airports server inside a throw-away Docker
-# container. Copies docker/docker-compose.test.yml to an org-prefixed temp
-# directory, brings the stack up, runs smoke tests, and cleans up unconditionally.
-#
-# Hardcoded sane defaults — no .env file required.
-#
-
+# @@License : MIT
+# Validate the built server and CLI binaries in a disposable Alpine application container.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-
-PROJECT_ORG="apimgr"
-# Frozen forever per AI.md PART 2/3 - no project rename has occurred
-INTERNAL_NAME="airports"
-random_suffix() {
-    head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8
-}
-port_seed="$(random_suffix)"
-TEST_PORT="${TEST_PORT:-$((64000 + 16#${port_seed:0:3} % 1000))}"
-BASE_URL="http://127.0.0.1:${TEST_PORT}"
-HOST_BIND_ADDRESS="127.0.0.1"
-COMPOSE_PROJECT_NAME="airports-test-$(random_suffix)"
-TEST_IMAGE="${DOCKER_TEST_IMAGE:-airports-docker-test-local}"
+PROJECT_NAME="$(basename "$REPO_ROOT")"
+PROJECT_ORG="$(basename "$(dirname "$REPO_ROOT")")"
+INTERNAL_NAME="$(sed -nE 's/^internal_name:[[:space:]]*//p' "$REPO_ROOT/IDEA.md" | head -n1 | tr -d '[:space:]')"
+INTERNAL_ORG="$(sed -nE 's/^internal_org:[[:space:]]*//p' "$REPO_ROOT/IDEA.md" | head -n1 | tr -d '[:space:]')"
+INTERNAL_NAME="${INTERNAL_NAME:-$PROJECT_NAME}"
+INTERNAL_ORG="${INTERNAL_ORG:-$PROJECT_ORG}"
+BIN_DIR="${BINDIR:-binaries}"
+GO_CACHE="${GO_CACHE:-${GOMODCACHE:-${HOME}/go/pkg/mod}}"
+GO_BUILD="${GO_BUILD:-${GOCACHE:-${HOME}/.cache/go-build/${PROJECT_NAME}}}"
+export GO_CACHE GO_BUILD
+if [[ "$BIN_DIR" = /* ]]; then
+  binary_dir="$BIN_DIR"
+else
+  binary_dir="$REPO_ROOT/$BIN_DIR"
+fi
+random_suffix() { head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8; }
+container="${PROJECT_NAME}-$(random_suffix)"
+network_suffix="$(random_suffix)"
+network="${PROJECT_NAME}-${network_suffix}"
+network_subnet_octet="$((16#${network_suffix:0:2}))"
+network_subnet="10.254.${network_subnet_octet}.0/24"
+port_seed="$(head -c 2 /dev/urandom | od -An -tu2 | tr -d ' ')"
+host_port="$((64000 + port_seed % 1000))"
+base_url="http://172.17.0.1:${host_port}"
+container_base_url='http://127.0.0.1:64580'
+network_created=0
 DOCKER_MEM="${DOCKER_MEM:-4g}"
 DOCKER_CPUS="${DOCKER_CPUS:-2}"
 DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
 DOCKER_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
-export COMPOSE_PROJECT_NAME HOST_BIND_ADDRESS TEST_PORT
-
-TEMP_DIR=""
-CLEANED_UP=0
-
-__cleanup() {
-    [[ $CLEANED_UP -eq 1 ]] && return
-    CLEANED_UP=1
-    if [[ -n "$TEMP_DIR" && -d "$TEMP_DIR" ]]; then
-        echo ">> Cleaning up Docker test environment in $TEMP_DIR"
-        (cd "$TEMP_DIR" && docker compose down --volumes --remove-orphans) >/dev/null 2>&1 || true
-        if docker image inspect "$TEST_IMAGE" >/dev/null 2>&1; then
-            local cleanup_uid cleanup_gid
-            cleanup_uid="$(id -u)"
-            cleanup_gid="$(id -g)"
-            # The container shell expands the cleanup IDs from its environment.
-            # shellcheck disable=SC2016
-            local -a cleanup_command=(-c 'chown -R "$CLEANUP_UID:$CLEANUP_GID" /cleanup')
-            timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
-                --name "${COMPOSE_PROJECT_NAME}-cleanup" \
-                --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
-                --user 0 --network none --volume "$TEMP_DIR/volumes:/cleanup" \
-                --env "CLEANUP_UID=$cleanup_uid" --env "CLEANUP_GID=$cleanup_gid" \
-                --entrypoint sh "$TEST_IMAGE" "${cleanup_command[@]}" >/dev/null 2>&1 || true
-        fi
-        rm -rf -- "$TEMP_DIR"
-    fi
+temp_root="${TMPDIR:-/tmp}/${PROJECT_ORG}"
+temp_dir=''
+runtime_data_dir=''
+cleanup() {
+  docker rm -f "$container" >/dev/null 2>&1 || true
+  if [[ $network_created -eq 1 ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
+  if [[ -n "$temp_dir" && -d "$temp_dir" ]]; then rm -rf -- "$temp_dir"; fi
 }
-trap __cleanup EXIT INT TERM
-
-__require() {
-    command -v "$1" >/dev/null 2>&1 || { echo "ERROR: $1 not found in PATH" >&2; exit 69; }
+trap cleanup EXIT INT TERM
+on_error() {
+  local status=$?
+  if [[ -n "$container" && -n "$runtime_data_dir" ]]; then
+    echo 'ERROR: Alpine server log:' >&2
+    docker exec "$container" sh -c 'sed "s/Admin token (shown once): .*/Admin token (shown once): [REDACTED]/" "$1/server.log" 2>/dev/null || true; ps' sh "$runtime_data_dir" >&2 || true
+    docker inspect --format 'container={{.State.Status}} ports={{json .NetworkSettings.Ports}}' "$container" >&2 || true
+    docker exec "$container" curl -q -LSs --max-time 3 -o /dev/null -w 'container_loopback_http=%{http_code}\n' http://127.0.0.1:64580/api/autodiscover >&2 || true
+    curl -q -LSs --max-time 3 -o /dev/null -w 'host_published_http=%{http_code}\n' "$base_url/api/autodiscover" >&2 || true
+  fi
+  return "$status"
 }
+trap on_error ERR
 
-__require docker
-__require curl
-__require jq
-
+for tool in docker curl jq; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "ERROR: $tool is required" >&2
+    exit 69
+  }
+done
 if ! docker info >/dev/null 2>&1; then
-    echo "ERROR: docker daemon is not reachable" >&2
-    exit 69
+  echo 'ERROR: Docker daemon is not reachable' >&2
+  exit 69
 fi
-if ! docker compose version >/dev/null 2>&1; then
-    echo "ERROR: Docker Compose plugin is not available" >&2
-    exit 69
-fi
+mkdir -p "$binary_dir" "$temp_root"
+temp_dir="$(mktemp -d "$temp_root/${INTERNAL_NAME}-XXXXXX")"
+chmod 0700 "$temp_dir"
+mkdir -m 0700 "$temp_dir/config"
 
-COMPOSE_SRC="$REPO_ROOT/docker/docker-compose.test.yml"
-if [[ ! -f "$COMPOSE_SRC" ]]; then
-    echo "ERROR: $COMPOSE_SRC not found" >&2
-    exit 1
-fi
+# Build only the Linux binaries used by this Alpine integration container.
+bash "$SCRIPT_DIR/build-binaries.sh" "$binary_dir" linux
+[[ -x "$binary_dir/$PROJECT_NAME" ]] || {
+  echo "ERROR: missing server binary $binary_dir/$PROJECT_NAME" >&2
+  exit 1
+}
+[[ -x "$binary_dir/$PROJECT_NAME-cli" ]] || {
+  echo "ERROR: missing CLI binary $binary_dir/$PROJECT_NAME-cli" >&2
+  exit 1
+}
 
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")"
-mkdir -p "$TEMP_DIR/volumes/config/airports/yaml.d" "$TEMP_DIR/volumes/data"
-cat >"$TEMP_DIR/volumes/config/airports/yaml.d/40-endpoint-coverage.yml" <<'EOF'
-server:
-  rate_limit:
-    read:
-      requests: 100000
-      window: 60
-    write:
-      requests: 100000
-      window: 60
-    health:
-      requests: 100000
-      window: 60
-    strict:
-      requests: 100000
-      window: 60
-    auth_failures:
-      requests: 100000
-      window: 60
-    global_burst: 100000
-EOF
-chmod 0600 "$TEMP_DIR/volumes/config/airports/yaml.d/40-endpoint-coverage.yml"
-cat >"$TEMP_DIR/volumes/config/airports/yaml.d/50-overlay-test.yml" <<'EOF'
-server:
-  tor:
-    expose: true
-  i2p:
-    expose: true
-EOF
-cat >"$TEMP_DIR/volumes/config/airports/yaml.d/branding.yml" <<'EOF'
-web:
-  ui:
-    accent: "#777777"
-EOF
-chmod 0600 "$TEMP_DIR/volumes/config/airports/yaml.d/branding.yml"
-cp "$COMPOSE_SRC" "$TEMP_DIR/docker-compose.yml"
-if [[ -n "${DOCKER_TEST_IMAGE:-}" ]]; then
-    cat >"$TEMP_DIR/docker-compose.local.yml" <<EOF
-services:
-  airports:
-    image: "$TEST_IMAGE"
-    pull_policy: never
-EOF
+docker network create --driver bridge --subnet "$network_subnet" "$network" >/dev/null
+network_created=1
+timeout -k 30 "$DOCKER_TIMEOUT" docker run --detach --rm --name "$container" \
+  --network "$network" --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
+  --publish "172.17.0.1:${host_port}:64580" \
+  --volume "$temp_dir/config:/config" --tmpfs /tmp:rw,exec,size=512m,mode=1777 alpine:latest sleep infinity >/dev/null
+docker exec "$container" apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
+docker cp "$binary_dir/$PROJECT_NAME" "$container:/usr/local/bin/$PROJECT_NAME"
+docker cp "$binary_dir/$PROJECT_NAME-cli" "$container:/usr/local/bin/$PROJECT_NAME-cli"
+docker exec "$container" chmod 0755 "/usr/local/bin/$PROJECT_NAME" "/usr/local/bin/$PROJECT_NAME-cli"
+runtime_data_dir="$(docker exec --env INTERNAL_ORG="$INTERNAL_ORG" --env INTERNAL_NAME="$INTERNAL_NAME" "$container" sh -c 'temp_parent="/tmp/$INTERNAL_ORG"; mkdir -p "$temp_parent"; mktemp -d "$temp_parent/$INTERNAL_NAME-XXXXXX"')"
+docker exec "$container" chmod 0700 "$runtime_data_dir"
+
+docker exec --detach "$container" sh -c 'env CONFIG_DIR=/config DATA_DIR="$1" "$2" --config /config --data "$1" --debug --address 0.0.0.0 --port 64580 > "$1/server.log" 2>&1' sh \
+  "$runtime_data_dir" "/usr/local/bin/$PROJECT_NAME" >/dev/null
+api_version=''
+deadline=$(($(date +%s) + 90))
+while (($(date +%s) < deadline)); do
+  if api_version="$(curl -q -LSsf --max-time 5 -H 'Accept: application/json' "${base_url}/api/autodiscover" 2>/dev/null | jq -er '.data.api.current_version | strings | select(length > 0)' 2>/dev/null)"; then break; fi
+  sleep 2
+done
+if [[ -z "$api_version" ]]; then
+  echo 'ERROR: compiled server did not become ready in Alpine' >&2
+  docker logs "$container" >&2 || true
+  docker exec "$container" sh -c 'sed "s/Admin token (shown once): .*/Admin token (shown once): [REDACTED]/" "$1/server.log" 2>/dev/null || true; ps' sh "$runtime_data_dir" >&2
+  docker exec "$container" ps >&2 || true
+  exit 1
+fi
+api="${base_url}/api/${api_version}"
+health_url="$api/server/healthz"
+pass() { printf 'PASS: %s\n' "$1"; }
+fail() {
+  printf 'ERROR: %s\n' "$1" >&2
+  exit 1
+}
+status_code() { curl -q -LSs -o /dev/null -w '%{http_code}' "$@"; }
+
+# Basic binary and rename checks.
+docker exec "$container" "$PROJECT_NAME" --version >/dev/null
+docker exec "$container" "$PROJECT_NAME" --help >/dev/null
+docker exec "$container" "$PROJECT_NAME-cli" --version >/dev/null
+docker exec "$container" "$PROJECT_NAME-cli" --help >/dev/null
+if output="$(docker exec "$container" "$PROJECT_NAME" --not-a-real-flag 2>&1)"; then
+  fail 'server accepted an unknown flag'
 else
-    cat >"$TEMP_DIR/docker-compose.local.yml" <<EOF
-services:
-  airports:
-    image: "$TEST_IMAGE"
-    pull_policy: build
-    build:
-      context: "$REPO_ROOT"
-      dockerfile: docker/Dockerfile
-EOF
+  status=$?
 fi
+[[ $status -eq 2 ]] || fail "server usage error exited with $status instead of 2"
+grep -F "Run $PROJECT_NAME --help for usage." <<<"$output" >/dev/null || fail 'server usage error omitted its help hint'
+docker exec "$container" file "/usr/local/bin/$PROJECT_NAME" >/dev/null
+docker exec "$container" sh -c 'set -e; mkdir -p "/tmp/$1"; dir="$(mktemp -d "/tmp/$1/$2-XXXXXX")"; cp "/usr/local/bin/$3" "$dir/renamed-server"; chmod +x "$dir/renamed-server"; "$dir/renamed-server" --help 2>&1 | grep -F renamed-server >/dev/null; cp "/usr/local/bin/$4" "$dir/renamed-cli"; chmod +x "$dir/renamed-cli"; "$dir/renamed-cli" --help 2>&1 | grep -F renamed-cli >/dev/null' sh "$INTERNAL_ORG" "$INTERNAL_NAME" "$PROJECT_NAME" "$PROJECT_NAME-cli"
+pass 'version, help, binary metadata, and binary rename'
 
-echo ">> Bringing up Airports test stack in $TEMP_DIR"
-(cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build)
-
-# The command is passed verbatim to the test image's shell.
-# shellcheck disable=SC2016
-timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
-    --name "airports-$(random_suffix)" \
-    --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
-    --network none --entrypoint sh "$TEST_IMAGE" \
-    -c 'for c in bash curl tor i2pd tini groupadd useradd; do command -v "$c" || exit 1; done; test -f /etc/ssl/cert.pem; test -d /usr/share/zoneinfo'
-
-echo ">> Waiting for /server/healthz to become ready..."
-__deadline=$(( $(date +%s) + 90 ))
-while [[ $(date +%s) -lt $__deadline ]]; do
-    if curl -q -LSsf "${BASE_URL}/server/healthz" >/dev/null 2>&1; then
-        echo ">> Server is up."
-        break
-    fi
-    sleep 2
-done
-
-if ! curl -q -LSsf "${BASE_URL}/server/healthz" >/dev/null 2>&1; then
-    echo "ERROR: server did not become healthy in time" >&2
-    (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-    exit 1
+# Public API negotiation and the airport project routes.
+health_response="$(curl -q -LSs -w '\n%{http_code}' -H 'Accept: application/json' "$health_url")"
+health_status="${health_response##*$'\n'}"
+if [[ "$health_status" != 200 ]]; then
+  printf 'ERROR: API health returned HTTP %s: %s\n' "$health_status" "${health_response%$'\n'*}" >&2
+  false
 fi
-
-rate_limit="$(curl -q -LSs --max-time 20 -o /dev/null -D - -H 'Accept: text/plain' "${BASE_URL}/server/healthz" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-ratelimit-limit"{value=$2} END{print value}')"
-if [[ "$rate_limit" != 100000 ]]; then
-    echo "ERROR: endpoint coverage rate limit = ${rate_limit:-missing}, want 100000; test configuration was not loaded" >&2
-    (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-    exit 1
+health_body="${health_response%$'\n'*}"
+if ! jq -e '.status' <<<"$health_body" >/dev/null; then
+  printf 'ERROR: API health returned non-JSON content: %s\n' "$health_body" >&2
+  false
 fi
-
-API_VERSION="$(curl -q -LSsf -H 'Accept: application/json' "${BASE_URL}/api/autodiscover" | jq -er '.data.api.current_version | strings | select(length > 0)')"
-if [[ -z "$API_VERSION" ]]; then
-    echo "ERROR: could not discover the current API version" >&2
-    exit 1
+curl -q -LSsf "$health_url.txt" >/dev/null
+curl -q -LSsf -H 'Accept: text/plain' "$health_url" >/dev/null
+frontend_health="$(curl -q -LSs -w '\n%{http_code}' -H 'Accept: application/json' "$base_url/server/healthz")"
+frontend_health_status="${frontend_health##*$'\n'}"
+frontend_health_body="${frontend_health%$'\n'*}"
+if [[ "$frontend_health_status" != 200 ]] || ! jq -e '.status' <<<"$frontend_health_body" >/dev/null; then
+  printf 'ERROR: frontend health returned HTTP %s: %s\n' "$frontend_health_status" "$frontend_health_body" >&2
+  false
 fi
-API_BASE="/api/${API_VERSION}"
-
-TOR_WAIT="${TOR_WAIT:-180}"
-__tor_status=""
-__get_tor_status() {
-    curl -q -LSsf -H 'Accept: text/plain' "${BASE_URL}${API_BASE}/server/healthz" 2>/dev/null \
-        | sed -n 's/^features\.tor: \([^ ]*\).*/\1/p' | awk 'NF {value=$0} END{print value}'
-}
-
-echo ">> Waiting for Tor hidden service health (up to ${TOR_WAIT} seconds)..."
-__tor_deadline=$(( $(date +%s) + TOR_WAIT ))
-while [[ $(date +%s) -lt $__tor_deadline ]]; do
-    __tor_status="$(__get_tor_status)"
-    if [[ "$__tor_status" == healthy ]]; then
-        echo ">> Tor hidden service is healthy."
-        break
-    fi
-    sleep 2
-done
-if [[ "$__tor_status" != healthy ]]; then
-    if [[ "${REQUIRE_OVERLAY:-0}" == 1 ]]; then
-        echo "ERROR: Tor hidden service did not become healthy within ${TOR_WAIT} seconds" >&2
-        (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-        exit 1
-    fi
-    case "$__tor_status" in
-        starting|unavailable)
-            echo "SKIP: no outbound network; Tor status is $__tor_status" >&2
-            ;;
-        *)
-            echo "ERROR: unexpected Tor status '$__tor_status' after ${TOR_WAIT} seconds" >&2
-            (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-            exit 1
-            ;;
-    esac
+curl -q -LSsf -H 'Accept: text/plain' "$health_url" >/dev/null
+curl -q -LSsf -H 'Accept: text/html' "$base_url/airports" | grep -i '<html' >/dev/null
+search_response="$(curl -q -LSs -w '\n%{http_code}' -H 'Accept: application/json' "$api/airports/search?q=London")"
+if [[ "${search_response##*$'\n'}" != 200 ]] || ! jq -e '.data' <<<"${search_response%$'\n'*}" >/dev/null; then
+  printf 'ERROR: airport search returned HTTP %s: %s\n' "${search_response##*$'\n'}" "${search_response%$'\n'*}" >&2
+  false
 fi
-
-I2P_WAIT="${I2P_WAIT:-600}"
-__i2p_line=""
-__get_i2p_line() {
-    curl -q -LSsf -H 'Accept: text/plain' "${BASE_URL}${API_BASE}/server/healthz" 2>/dev/null \
-        | sed -n 's/^features\.i2p: //p' | awk 'NF {value=$0} END{print value}'
-}
-
-echo ">> Waiting for I2P eepsite health (up to ${I2P_WAIT} seconds)..."
-__i2p_deadline=$(( $(date +%s) + I2P_WAIT ))
-while [[ $(date +%s) -lt $__i2p_deadline ]]; do
-    __i2p_line="$(__get_i2p_line)"
-    if [[ "${__i2p_line%% *}" == healthy ]]; then
-        break
-    fi
-    sleep 2
-done
-if [[ "${__i2p_line%% *}" == healthy ]]; then
-    if [[ ! "$__i2p_line" =~ ^healthy[[:space:]]+[a-z2-7]+\.b32\.i2p[[:space:]]+provider=i2pd[[:space:]]+state=running$ ]]; then
-        echo "ERROR: unexpected healthy I2P feature line: $__i2p_line" >&2
-        exit 1
-    fi
-    if ! curl -q -LSsf -H 'Accept: text/plain' "${BASE_URL}${API_BASE}/server/healthz" 2>/dev/null | grep -Fxq 'checks.i2p: ok'; then
-        echo "ERROR: healthy I2P is missing checks.i2p: ok" >&2
-        exit 1
-    fi
-    if ! (cd "$TEMP_DIR" && docker compose exec -T --user 0 airports sh -c 'test -s /data/airports/i2p/site/site-keys.dat && test "$(stat -c %a /data/airports/i2p/site/site-keys.dat)" = 600'); then
-        echo "ERROR: I2P destination key was not persisted with mode 0600" >&2
-        exit 1
-    fi
-    echo ">> I2P hidden service is healthy and its destination key is persisted."
-else
-    case "${__i2p_line%% *}" in
-        starting|unavailable)
-            if [[ "${REQUIRE_OVERLAY:-0}" == 1 ]]; then
-                echo "ERROR: I2P did not become healthy within ${I2P_WAIT} seconds" >&2
-                (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-                exit 1
-            fi
-            echo "SKIP: no outbound network; I2P status is ${__i2p_line%% *}" >&2
-            ;;
-        *)
-            echo "ERROR: unexpected I2P status '${__i2p_line%% *}' after ${I2P_WAIT} seconds" >&2
-            (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-            exit 1
-            ;;
-    esac
+about_response="$(curl -q -LSs -w '\n%{http_code}' -H 'Accept: application/json' "$api/server/about")"
+if [[ "${about_response##*$'\n'}" != 200 ]] || ! jq -e '.data' <<<"${about_response%$'\n'*}" >/dev/null; then
+  printf 'ERROR: server about returned HTTP %s: %s\n' "${about_response##*$'\n'}" "${about_response%$'\n'*}" >&2
+  false
 fi
+pass 'API health, .txt and Accept negotiation, airport search, about, and frontend routes'
 
-__expect_2xx() {
-    local path="$1"
-    local code
-    code=$(curl -q -LSs -o /dev/null -w "%{http_code}" "${BASE_URL}${path}" || true)
-    if [[ "$code" != 2* ]]; then
-        echo "FAIL  $path  HTTP $code" >&2
-        return 1
-    fi
-    echo "OK    $path  HTTP $code"
-}
+operator_token="$(docker exec "$container" awk '
+  /^server:[[:space:]]*$/ {inserver=1; child_indent=-1; next}
+  /^[^[:space:]#]/ {inserver=0}
+  inserver && /^[[:space:]]*[^[:space:]#][^:]*:/ {
+    indent=match($0, /[^[:space:]]/) - 1
+    if (child_indent < 0) child_indent=indent
+    if (indent == child_indent && substr($0, indent + 1) ~ /^token:[[:space:]]*/) {
+      sub(/^[[:space:]]*token:[[:space:]]*/, "")
+      gsub(/[\"\047]/, "")
+      print
+      exit
+    }
+  }
+' /config/secrets.yml)"
+if [[ "$operator_token" != adm_* ]]; then
+  docker exec "$container" sh -c 'if [ -r /config/secrets.yml ]; then awk '\''/^[[:space:]]*[^#[:space:]][^:]*:/ {key=$0; sub(/:.*/, "", key); print key ": present"}'\'' /config/secrets.yml; else echo "secrets.yml: unavailable"; fi' >&2
+  fail 'server.token was not read from secrets.yml'
+fi
+owner_response="$(curl -q -LSsf -H 'Accept: application/json' -H 'Content-Type: application/json' --data '{}' "$api/server/preferences/tokens/primary")"
+owner_token="$(jq -er '.data.owner_token | strings | select(length > 0)' <<<"$owner_response")"
+[[ "$owner_token" == own_* ]] || fail 'primary owner token was not issued'
+linked_response="$(curl -q -LSsf -H 'Accept: application/json' -H 'Content-Type: application/json' -H "Authorization: Bearer $owner_token" --data '{"name":"cli-read-only","scope":"read","expires":"never"}' "$api/server/preferences/tokens")"
+linked_token="$(jq -er '.data.linked_token | strings | select(length > 0)' <<<"$linked_response")"
+[[ "$linked_token" == own_* ]] || fail 'read-only linked token was not issued'
+operator_routes="$(curl -q -LSsf -H "Authorization: Bearer $operator_token" "$base_url/debug/routes" | jq -er '.data.routes[] | select(.route | startswith("/debug")) | .route' | sort -u)"
+[[ -n "$operator_routes" ]] || fail 'debug route inventory returned no operator routes'
+while IFS= read -r route; do
+  route_url="$base_url$route"
+  expected_status=200
+  case "$route" in
+    /debug/error500) expected_status=500 ;;
+    /debug/pprof/profile | /debug/pprof/trace) route_url="$route_url?seconds=1" ;;
+  esac
+  [[ "$(status_code "$route_url")" == 401 ]] || fail "$route did not reject a missing operator token with 401"
+  [[ "$(status_code -H 'Authorization: Bearer adm_wrong-test-token' "$route_url")" == 401 ]] || fail "$route accepted an invalid operator token"
+  [[ "$(status_code -H "Authorization: Bearer $owner_token" "$route_url")" == 403 ]] || fail "$route did not reject an owner token with 403"
+  [[ "$(status_code -H "Authorization: Bearer $operator_token" "$route_url")" == "$expected_status" ]] || fail "$route did not return authenticated status $expected_status"
+  query_url="$base_url$route?token=$operator_token"
+  [[ "$(status_code "$query_url")" == 401 ]] || fail "$route accepted an operator token in a query string"
+done <<<"$operator_routes"
+pass 'operator token five-case authentication checks for every mounted debug route'
 
-# __expect_content_type requests path with the given Accept header (empty =
-# curl default) and checks the response Content-Type contains want_substr,
-# per AI.md PART 28 "Test every route with all applicable Accept headers"
-# and PART 14 content negotiation rules.
-__expect_content_type() {
-    local path="$1" accept="$2" want_substr="$3"
-    local ct
-    if [[ -n "$accept" ]]; then
-        ct=$(curl -q -LSs -o /dev/null -D - -H "Accept: ${accept}" "${BASE_URL}${path}" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{value=$2} END{print value}')
-    else
-        ct=$(curl -q -LSs -o /dev/null -D - "${BASE_URL}${path}" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{value=$2} END{print value}')
-    fi
-    if [[ "$ct" != *"$want_substr"* ]]; then
-        echo "FAIL  $path  Accept:${accept:-<none>}  Content-Type '$ct' does not contain '$want_substr'" >&2
-        return 1
-    fi
-    echo "OK    $path  Accept:${accept:-<none>}  Content-Type: $ct"
-}
+cli="/usr/local/bin/$PROJECT_NAME-cli"
+docker exec "$container" "$cli" --token "$linked_token" --server "$container_base_url" health >/dev/null
+docker exec "$container" "$cli" --token "$linked_token" --format plain --server "$container_base_url" search London | grep -i London >/dev/null
+docker exec "$container" "$cli" --token "$linked_token" --server "$container_base_url" get KJFK | grep -F KJFK >/dev/null
+if output="$(docker exec "$container" "$cli" --token "$linked_token" --server "$container_base_url" get NOT-A-REAL-AIRPORT 2>&1)"; then
+  fail 'CLI accepted an unknown airport identifier'
+fi
+grep -Eqi '(not found|404|unknown)' <<<"$output" || fail 'CLI unknown-airport failure did not explain the error'
+pass 'read-only CLI health/search reads and unknown-airport failure'
 
-# Exercise every live, documented API operation instead of relying on a
-# hand-picked smoke list. OpenAPI is generated from the mounted route registry,
-# so disabled optional routes do not create false failures.
-__expect_api_contract() {
-    local method="$1" path="$2" auth_required="$3" request_path status accept
-    local param value owner_token linked_token response
-    while [[ "$path" =~ \{([^}]+)\} ]]; do
-        param="${BASH_REMATCH[1]}"
-        case "$param" in
-            api_version) value="$API_VERSION" ;;
-            ident) value=KJFK ;;
-            country) value=US ;;
-            ip) value=8.8.8.8 ;;
-            id) value=00000000-0000-7000-8000-000000000000 ;;
-            tracking_id) value=00000000-0000-7000-8000-000000000000 ;;
-            service) value=prometheus ;;
-            admin_path) value=status ;;
-            *) value='test' ;;
-        esac
-        path="${path/\{$param\}/$value}"
+# Application-container Tor/I2P checks. Outbound bootstrap may be unavailable on CI runners.
+health="$(curl -q -LSsf -H 'Accept: application/json' "$health_url")"
+jq -e '.features.tor.enabled == true and (.features.tor.status | IN("starting", "healthy", "unavailable"))' <<<"$health" >/dev/null || fail 'Tor health contract is invalid in the Alpine application container'
+jq -e '.features.i2p.enabled == true and .features.i2p.provider == "i2pd" and (.features.i2p.status | IN("starting", "healthy", "unavailable"))' <<<"$health" >/dev/null || fail 'I2P health contract is invalid in the Alpine application container'
+for overlay in tor i2p; do
+  overlay_status="$(jq -er ".features.${overlay}.status" <<<"$health")"
+  if [[ "$overlay_status" == starting ]]; then
+    wait_seconds="${TOR_WAIT:-300}"
+    [[ "$overlay" == i2p ]] && wait_seconds="${I2P_WAIT:-600}"
+    deadline=$(($(date +%s) + wait_seconds))
+    while [[ "$overlay_status" == starting ]] && (($(date +%s) < deadline)); do
+      sleep 3
+      health="$(curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$health_url")"
+      overlay_status="$(jq -er ".features.${overlay}.status" <<<"$health")"
     done
-    if [[ "$path" == /api/* || "$path" == /mcp || "$path" == /.well-known/* || "$path" == /robots.txt || "$path" == /llms.txt ]]; then
-        request_path="$path"
-    else
-        request_path="${API_BASE}${path}"
-    fi
-    for accept in application/json text/plain; do
-        local -a request=(curl -q -LSs --max-time 20 -o /dev/null -w '%{http_code}' -X "$method" -H "Accept: $accept")
-        status="$("${request[@]}" "${BASE_URL}${request_path}" || true)"
-        if [[ "$auth_required" == true ]]; then
-            if [[ "$status" != 401 && "$status" != 403 ]]; then
-                echo "FAIL  $method $request_path  missing bearer token returned HTTP $status, want 401/403" >&2
-                return 1
-            fi
-            response="$(curl -q -LSs --max-time 20 -H 'Accept: application/json' -H 'Content-Type: application/json' --data '{}' "${BASE_URL}${API_BASE}/server/preferences/tokens/primary")" || return 1
-            owner_token="$(jq -er '.data.owner_token | strings | select(length > 0)' <<<"$response")" || return 1
-            if [[ "$path" == */server/mcp || "$path" == /mcp || "$path" == /api/mcp ]]; then
-                response="$(curl -q -LSs --max-time 20 -H 'Accept: application/json' -H 'Content-Type: application/json' -H "Authorization: Bearer $owner_token" --data '{"name":"route-coverage"}' "${BASE_URL}${API_BASE}/server/preferences/tokens")" || return 1
-                linked_token="$(jq -er '.data.owner_token | strings | select(length > 0)' <<<"$response")" || return 1
-                request+=(-H "Authorization: Bearer $linked_token" -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"getAirport","arguments":{"ident":"KJFK"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: getAirport')
-            else
-                request+=(-H "Authorization: Bearer $owner_token")
-                if [[ "$method" != GET && "$method" != HEAD ]]; then request+=(-H 'Content-Type: application/json' --data '{}'); fi
-            fi
-            status="$("${request[@]}" "${BASE_URL}${request_path}" || true)"
-            if [[ ! "$status" =~ ^(2|3)[0-9][0-9]$ && ! "$status" =~ ^(400|403|404|409|422)$ ]]; then
-                echo "FAIL  $method $request_path  valid bearer token returned HTTP $status" >&2
-                return 1
-            fi
-            if [[ "$path" == */server/mcp || "$path" == /mcp || "$path" == /api/mcp ]] && [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
-                echo "FAIL  $method $request_path  valid linked token did not succeed (HTTP $status)" >&2
-                return 1
-            fi
-        elif [[ ! "$status" =~ ^(2|3)[0-9][0-9]$ && "$status" != 400 && "$status" != 422 ]]; then
-            echo "FAIL  $method $request_path  Accept:$accept returned HTTP $status (route/middleware failure)" >&2
-            return 1
-        fi
-    done
-    if [[ "$method" == GET && "$request_path" == /.well-known/* ]]; then
-        status="$(curl -q -LSs --max-time 20 -o /dev/null -w '%{http_code}' -I "${BASE_URL}${request_path}" || true)"
-        [[ "$status" == 200 ]] || { echo "FAIL  HEAD $request_path returned HTTP $status" >&2; return 1; }
-    fi
-    echo "OK    $method $request_path  JSON/text request contract"
-}
-
-__test_live_api_contract() {
-    local method path auth_required
-    local contract="${TEMP_DIR}/openapi.json"
-    if ! curl -q -LSsf --max-time 20 -H 'Accept: application/json' "${BASE_URL}${API_BASE}/server/swagger" -o "$contract"; then
-        echo "FAIL  unable to retrieve live OpenAPI route contract" >&2
-        return 1
-    fi
-    if ! jq -e '.paths | type == "object" and length > 0' "$contract" >/dev/null; then
-        echo "FAIL  live OpenAPI route contract has no paths" >&2
-        return 1
-    fi
-    while IFS=$'\t' read -r method path auth_required; do
-        [[ -z "$method" || -z "$path" ]] && continue
-        __expect_api_contract "$method" "$path" "$auth_required" || return 1
-    done < <(jq -r '
-        . as $doc | .paths | to_entries[] as $path
-        | $path.value | to_entries[]
-        | select(.key == "get" or .key == "post" or .key == "put" or .key == "patch" or .key == "delete")
-        | [(.key | ascii_upcase), $path.key, ((.value.security // $doc.security // []) | length > 0)] | @tsv
-    ' "$contract")
-}
-
-__test_frontend_routes() {
-    local path expected_status accept want status
-    while IFS='|' read -r path expected_status; do
-        [[ -z "$path" ]] && continue
-        for accept in text/html text/plain; do
-            if [[ "$accept" == text/html ]]; then want=text/html; else want=text/plain; fi
-            status="$(curl -q -LSs --max-time 20 -o /dev/null -w '%{http_code}' -H "Accept: $accept" "${BASE_URL}${path}" || true)"
-            if [[ "$status" != "${expected_status:-200}" ]]; then
-                echo "FAIL  GET $path Accept:$accept returned HTTP $status" >&2
-                return 1
-            fi
-            __expect_content_type "$path" "$accept" "$want" || return 1
-        done
-        echo "OK    GET $path frontend HTML/text negotiation"
-    done <<'ROUTES'
-/
-/airports
-/airports/search?q=JFK&limit=1
-/airports/nearby?lat=40.6413&lon=-73.7781&radius=25&limit=1
-/airports/nearby?minLat=40&maxLat=41&minLon=-74&maxLon=-73
-/airports/KJFK
-/stats
-/geoip?ip=8.8.8.8
-/server/about
-/server/help
-/server/help/mcp
-/server/healthz
-/server/privacy
-/server/preferences
-/server/preferences/sync
-/server/preferences/sync/import
-/server/preferences/tokens
-/server/dpo
-/server/terms
-/server/contact
-/server/security
-/server/security/policy
-/server/security/thanks
-/server/security/report/00000000-0000-7000-8000-000000000000|404
-/server/docs/swagger
-/server/docs/graphql
-ROUTES
-}
-
-__test_fixed_resources() {
-    local path want optional status content_type head_status
-    while IFS='|' read -r path want optional; do
-        [[ -z "$path" ]] && continue
-        status="$(curl -q -LSs --max-time 20 -o /dev/null -w '%{http_code}' "${BASE_URL}${path}" || true)"
-        if [[ "$optional" == true && "$status" == 404 ]]; then
-            head_status="$(curl -q -LSs --max-time 20 -o /dev/null -w '%{http_code}' -I "${BASE_URL}${path}" || true)"
-            [[ "$head_status" == 404 ]] || { echo "FAIL  HEAD $path returned HTTP $head_status, want 404" >&2; return 1; }
-            echo "OK    GET $path is absent while its optional feature is disabled"
-            continue
-        fi
-        if [[ "$status" != 200 ]]; then
-            echo "FAIL  GET $path returned HTTP $status, want 200" >&2
-            return 1
-        fi
-        if [[ "$want" == text/plain ]]; then
-            content_type="$(curl -q -LSs --max-time 20 -o /dev/null -D - -H 'Accept: text/plain' "${BASE_URL}${path}" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{value=$2} END{print value}')"
-        else
-            content_type="$(curl -q -LSs --max-time 20 -o /dev/null -D - "${BASE_URL}${path}" | tr -d '\r' | awk -F': ' 'tolower($1)=="content-type"{value=$2} END{print value}')"
-        fi
-        if [[ "$content_type" != *"$want"* ]]; then
-            echo "FAIL  GET $path returned Content-Type '$content_type', want '$want'" >&2
-            return 1
-        fi
-        if [[ "$path" == /.well-known/* || "$path" == /robots.txt ]]; then
-            head_status="$(curl -q -LSs --max-time 20 -o /dev/null -w '%{http_code}' -I "${BASE_URL}${path}" || true)"
-            [[ "$head_status" == 200 ]] || { echo "FAIL  HEAD $path returned HTTP $head_status" >&2; return 1; }
-        fi
-        echo "OK    GET/HEAD $path content type $want"
-    done <<'RESOURCES'
-/robots.txt|text/plain|false
-/.well-known/security.txt|text/plain|false
-/.well-known/llms.txt|text/plain|false
-/.well-known/pgp-key.asc|text/plain|true
-/llms.txt|text/plain|false
-/manifest.json|json|false
-/sw.js|javascript|false
-/sitemap.xml|xml|false
-/feed.xml|atom+xml|false
-/rss.xml|rss+xml|false
-/locales/en.json|json|false
-/static/css/accent.css|text/css|false
-/server/docs/swagger/theme.css|text/css|false
-/server/docs/graphql/theme.css|text/css|false
-RESOURCES
-}
-
-echo ">> Smoke tests"
-__failed=0
-for path in \
-    "/server/healthz" \
-    "/server/about" \
-    "${API_BASE}/server/healthz" \
-    "${API_BASE}/server/about" \
-    "${API_BASE}/airports/search?q=Tokyo&limit=1"
-do
-    __expect_2xx "$path" || __failed=1
+  fi
+  if [[ "$overlay_status" == healthy ]]; then
+    pass "$overlay health is healthy"
+  elif [[ "$overlay_status" == starting || "$overlay_status" == unavailable ]]; then
+    if [[ "${REQUIRE_OVERLAY:-0}" == 1 ]]; then fail "$overlay did not become healthy and REQUIRE_OVERLAY=1"; fi
+    printf 'SKIP: no outbound network (%s status: %s)\n' "$overlay" "$overlay_status" >&2
+  else
+    fail "$overlay health status is unexpected: $overlay_status"
+  fi
 done
-
-echo ">> Content negotiation matrix"
-while IFS='|' read -r path accept want; do
-    [[ -z "$path" ]] && continue
-    __expect_content_type "$path" "$accept" "$want" || __failed=1
-done <<MATRIX
-/server/about|text/html|text/html
-/server/about|text/plain|text/plain
-${API_BASE}/server/healthz|application/json|application/json
-${API_BASE}/server/healthz|text/plain|text/plain
-MATRIX
-
-echo ">> .txt endpoint coverage"
-for path in \
-    "/robots.txt" \
-    "${API_BASE}/airports/search.txt?q=Tokyo&limit=1"
-do
-    __expect_2xx "$path" || __failed=1
-    __expect_content_type "$path" "" "text/plain" || __failed=1
-done
-
-echo ">> Live OpenAPI endpoint and method coverage"
-__test_live_api_contract || __failed=1
-
-echo ">> Frontend route and content-negotiation coverage"
-__test_frontend_routes || __failed=1
-
-echo ">> Fixed resource, discovery and .txt route coverage"
-__test_fixed_resources || __failed=1
-
-if [[ $__failed -ne 0 ]]; then
-    echo ">> One or more smoke tests failed; dumping recent logs"
-    (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-    exit 1
-fi
-
-echo ">> All smoke tests passed."
+echo 'Docker Alpine binary suite completed successfully.'

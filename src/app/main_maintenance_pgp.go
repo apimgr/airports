@@ -51,7 +51,8 @@ type pgpRetryState struct {
 // runMaintenancePGP handles the security keypair's authorized CLI operations.
 func runMaintenancePGP(configDir, logsDir, rawArgs string) (resultErr error) {
 	args := strings.Fields(rawArgs)
-	defaultConfigDir, _, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
+	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
 	if configDir == "" {
 		configDir = firstNonEmpty(os.Getenv("CONFIG_DIR"), defaultConfigDir)
 	}
@@ -75,7 +76,7 @@ func runMaintenancePGP(configDir, logsDir, rawArgs string) (resultErr error) {
 			return errors.New("PGP maintenance denied: invalid operator token")
 		}
 	}
-	database, err := db.OpenStore(cfg.Server.Database, ProjectName)
+	database, err := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if err != nil {
 		return fmt.Errorf("open server database: %w", err)
 	}

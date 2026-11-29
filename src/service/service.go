@@ -729,9 +729,15 @@ func createSystemGroup(gid int) error {
 			}
 		}
 		return nil
+	case "freebsd":
+		return executeAccountCommand(
+			[]string{"pw", "groupadd", "-n", appName, "-g", strconv.Itoa(gid)},
+		)
 	default:
-		cmd := exec.Command("groupadd", "-g", strconv.Itoa(gid), "-r", appName)
-		return cmd.Run()
+		return executeAccountCommand(
+			[]string{"groupadd", "-g", strconv.Itoa(gid), "-r", appName},
+			[]string{"addgroup", "-S", "-g", strconv.Itoa(gid), appName},
+		)
 	}
 }
 
@@ -762,19 +768,42 @@ func createSystemUser(id int, homeDir string) error {
 			}
 		}
 		return nil
-	default:
-		cmd := exec.Command("useradd",
-			"-u", strconv.Itoa(id),
-			"-g", strconv.Itoa(id),
-			"-d", homeDir,
-			"-s", shell,
-			"-c", serviceGecos,
-			"-M",
-			"-r",
-			appName,
+	case "freebsd":
+		return executeAccountCommand(
+			[]string{"pw", "useradd", "-n", appName, "-u", strconv.Itoa(id), "-g", strconv.Itoa(id), "-d", homeDir, "-s", shell, "-c", serviceGecos},
 		)
-		return cmd.Run()
+	default:
+		return executeAccountCommand(
+			[]string{"useradd", "-u", strconv.Itoa(id), "-g", strconv.Itoa(id), "-d", homeDir, "-s", shell, "-c", serviceGecos, "-M", "-r", appName},
+			[]string{"adduser", "-S", "-D", "-H", "-u", strconv.Itoa(id), "-G", appName, "-h", homeDir, "-s", shell, "-g", serviceGecos, appName},
+		)
 	}
+}
+
+// firstAvailableAccountCommand selects the first installed account tool from
+// the platform-specific candidates, without hiding errors from the tool once
+// selected.
+func firstAvailableAccountCommand(lookPath func(string) (string, error), candidates ...[]string) ([]string, error) {
+	for _, candidate := range candidates {
+		if len(candidate) == 0 {
+			continue
+		}
+		if _, err := lookPath(candidate[0]); err == nil {
+			return candidate, nil
+		}
+	}
+	return nil, errors.New("no supported system account tool is available")
+}
+
+func executeAccountCommand(candidates ...[]string) error {
+	args, err := firstAvailableAccountCommand(exec.LookPath, candidates...)
+	if err != nil {
+		return err
+	}
+	if err := exec.Command(args[0], args[1:]...).Run(); err != nil {
+		return fmt.Errorf("%s failed: %w", args[0], err)
+	}
+	return nil
 }
 
 // DeleteSystemUser removes the dedicated "airports" system user and group.

@@ -1,6 +1,8 @@
 package data
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -63,6 +65,36 @@ func TestEmbeddedDataDirect(t *testing.T) {
 }
 
 func TestAirportDatasetHasCurrentProvenance(t *testing.T) {
+	type transformation struct {
+		Records           int    `json:"records"`
+		TimezoneRecords   int    `json:"timezone_records"`
+		AirportJSONSHA256 string `json:"airport_json_sha256"`
+	}
+	var provenance struct {
+		AirportSource struct {
+			Version     string `json:"version"`
+			RetrievedAt string `json:"retrieved_at"`
+		} `json:"airport_source"`
+		TimezoneSource struct {
+			Version     string `json:"version"`
+			RetrievedAt string `json:"retrieved_at"`
+		} `json:"timezone_source"`
+		Transformation transformation `json:"transformation"`
+	}
+	provenanceJSON, err := EmbeddedData.ReadFile("airports.provenance.json")
+	if err != nil {
+		t.Fatalf("read airport provenance: %v", err)
+	}
+	if err := json.Unmarshal(provenanceJSON, &provenance); err != nil {
+		t.Fatalf("decode airport provenance: %v", err)
+	}
+	if provenance.AirportSource.Version == "" || provenance.AirportSource.RetrievedAt == "" || provenance.TimezoneSource.Version == "" || provenance.TimezoneSource.RetrievedAt == "" {
+		t.Fatal("airport provenance is missing a source version or retrieval date")
+	}
+	digest := sha256.Sum256(AirportsJSON)
+	if got := hex.EncodeToString(digest[:]); got != provenance.Transformation.AirportJSONSHA256 {
+		t.Fatalf("embedded airport data SHA-256 = %s, provenance records %s", got, provenance.Transformation.AirportJSONSHA256)
+	}
 	type record struct {
 		Type   string `json:"type"`
 		TZ     string `json:"tz"`
@@ -72,9 +104,13 @@ func TestAirportDatasetHasCurrentProvenance(t *testing.T) {
 	if err := json.Unmarshal(AirportsJSON, &records); err != nil {
 		t.Fatalf("decode embedded airport data: %v", err)
 	}
-	if len(records) != 48071 {
-		t.Fatalf("embedded airport count = %d, want 48071 for the pinned snapshot", len(records))
+	if len(records) != 48069 {
+		t.Fatalf("embedded airport count = %d, want 48069 for the pinned snapshot", len(records))
 	}
+	if provenance.Transformation.Records != len(records) {
+		t.Fatalf("provenance record count = %d, want %d", provenance.Transformation.Records, len(records))
+	}
+	timezoneRecords := 0
 	for ident, airport := range records {
 		if airport.Type != "small_airport" && airport.Type != "medium_airport" && airport.Type != "large_airport" {
 			t.Errorf("%s has excluded airport type %q", ident, airport.Type)
@@ -88,5 +124,11 @@ func TestAirportDatasetHasCurrentProvenance(t *testing.T) {
 		if airport.TZ != "" && !strings.Contains(airport.Source, "mwgg/Airports") {
 			t.Errorf("%s has a timezone without naming its source", ident)
 		}
+		if airport.TZ != "" {
+			timezoneRecords++
+		}
+	}
+	if provenance.Transformation.TimezoneRecords != timezoneRecords {
+		t.Fatalf("provenance timezone record count = %d, want %d", provenance.Transformation.TimezoneRecords, timezoneRecords)
 	}
 }

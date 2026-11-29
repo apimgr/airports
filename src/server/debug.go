@@ -54,6 +54,7 @@ func (s *Server) registerDebugRoutes(r chi.Router) {
 		path    string
 		handler http.HandlerFunc
 	}{
+		{path: "/components", handler: s.handleDebugComponents},
 		{path: "/config", handler: s.handleDebugConfig},
 		{path: "/routes", handler: s.handleDebugRoutes},
 		{path: "/cache", handler: s.handleDebugCache},
@@ -65,6 +66,107 @@ func (s *Server) registerDebugRoutes(r chi.Router) {
 	} {
 		register(endpoint.path, endpoint.handler)
 	}
+}
+
+func (s *Server) handleDebugComponents(w http.ResponseWriter, r *http.Request) {
+	theme := r.URL.Query().Get("theme")
+	if theme != "light" && theme != "auto" {
+		theme = "dark"
+	}
+	direction := r.URL.Query().Get("dir")
+	if direction != "rtl" {
+		direction = "ltr"
+	}
+	s.renderTemplate(w, r, "debug_components", map[string]interface{}{
+		"Title":      "Component gallery",
+		"Theme":      theme,
+		"ThemeClass": "theme-" + theme,
+		"Lang":       "en",
+		"Dir":        direction,
+		"Buttons":    debugGalleryButtons(),
+		"Inputs":     debugGalleryInputs(),
+		"Toggles":    debugGalleryToggles(),
+		"Tiles":      debugGalleryTiles(),
+		"Badges":     debugGalleryBadges(),
+	})
+}
+
+type debugGalleryControl struct {
+	ID            string
+	SizeClass     string
+	SizeLabel     string
+	State         string
+	Disabled      bool
+	Busy          bool
+	Invalid       bool
+	ReadOnly      bool
+	Checked       bool
+	Indeterminate bool
+}
+
+func debugGallerySizes(component string) []struct{ Class, Label string } {
+	sizes := []struct{ Class, Label string }{{Class: "", Label: "Medium"}}
+	sizes = append(sizes, struct{ Class, Label string }{Class: "sm", Label: "Small"})
+	sizes = append(sizes, struct{ Class, Label string }{Class: "lg", Label: "Large"})
+	if component != "input" && component != "toggle" && component != "badge" {
+		sizes = append(sizes, struct{ Class, Label string }{Class: "xl", Label: "Extra large"})
+	}
+	return sizes
+}
+
+func debugGalleryButtons() []debugGalleryControl {
+	return debugGalleryControls("btn", []string{"default", "hover", "active", "focus", "disabled", "loading"})
+}
+
+func debugGalleryInputs() []debugGalleryControl {
+	return debugGalleryControls("input", []string{"default", "hover", "focus", "invalid", "disabled", "read-only"})
+}
+
+func debugGalleryToggles() []debugGalleryControl {
+	return debugGalleryControls("toggle", []string{"off", "on", "focus", "off-disabled", "on-disabled"})
+}
+
+func debugGalleryTiles() []debugGalleryControl {
+	return debugGalleryControls("tile", []string{"default", "hover", "selected", "focus", "disabled"})
+}
+
+func debugGalleryBadges() []debugGalleryControl {
+	var controls []debugGalleryControl
+	for _, variant := range []string{"ok", "warning", "error", "info", "neutral"} {
+		for _, size := range []struct{ Class, Label string }{{Class: "", Label: "Medium"}, {Class: "sm", Label: "Small"}, {Class: "lg", Label: "Large"}} {
+			controls = append(controls, debugGalleryControl{ID: "badge-" + variant + "-" + strings.ToLower(size.Label), SizeClass: size.Class, SizeLabel: size.Label, State: variant, Checked: true})
+		}
+	}
+	return controls
+}
+
+func debugGalleryControls(component string, states []string) []debugGalleryControl {
+	var controls []debugGalleryControl
+	for _, size := range debugGallerySizes(component) {
+		for _, state := range states {
+			control := debugGalleryControl{
+				ID:        component + "-" + strings.ToLower(strings.ReplaceAll(size.Label+"-"+state, " ", "-")),
+				SizeClass: size.Class,
+				SizeLabel: size.Label,
+				State:     state,
+			}
+			switch state {
+			case "disabled", "off-disabled":
+				control.Disabled = true
+			case "loading":
+				control.Disabled = true
+				control.Busy = true
+			case "invalid":
+				control.Invalid = true
+			case "read-only":
+				control.ReadOnly = true
+			case "on", "on-disabled", "selected":
+				control.Checked = true
+			}
+			controls = append(controls, control)
+		}
+	}
+	return controls
 }
 
 func (s *Server) handleDebugPprofIndex(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +265,10 @@ func (s *Server) requireOperatorToken(next http.Handler) http.Handler {
 		provided := bearerCredential(r)
 		expected := strings.TrimSpace(s.config.Server.Token)
 		if expected == "" || len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+			if _, _, validOwner := s.validateOwnerToken(provided); validOwner {
+				s.writeErrorJSON(w, r, http.StatusForbidden, "FORBIDDEN", "An operator Bearer token is required for debug endpoints.")
+				return
+			}
 			s.writeErrorJSON(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "A valid operator Bearer token is required.")
 			return
 		}

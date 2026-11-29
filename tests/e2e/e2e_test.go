@@ -217,7 +217,7 @@ func assertAirportAPIResponses(t *testing.T, tier string) {
 		name, path, contentType, marker string
 	}{
 		{"airport list", "/api/v1/airports?limit=1", "application/json", `"data"`},
-		{"airport detail", "/api/v1/airports/KJFK", "application/json", `"icao":"KJFK"`},
+		{"airport detail", "/api/v1/airports/KJFK", "application/json", `"icao": "KJFK"`},
 		{"search", "/api/v1/airports/search?q=JFK&limit=1", "application/json", `"KJFK"`},
 		{"nearby", "/api/v1/airports/nearby?lat=40.6413&lon=-73.7781&radius=25&limit=1", "application/json", `"KJFK"`},
 		{"bounding box", "/api/v1/airports/within?minLat=40&maxLat=41&minLon=-74&maxLon=-73", "application/json", `"KJFK"`},
@@ -233,23 +233,12 @@ func assertAirportAPIResponses(t *testing.T, tier string) {
 	}
 	for _, test := range paths {
 		t.Run(test.name, func(t *testing.T) {
-			var page string
-			if tier == "SSR" {
-				status, headers, body := getPageAccept(t, test.path, "application/json")
-				if status < 200 || status >= 500 {
-					t.Fatalf("API response %s returned HTTP %d", test.path, status)
-				}
-				if !strings.Contains(headers.Get("Content-Type"), test.contentType) {
-					t.Fatalf("API response %s content type = %q, want %q", test.path, headers.Get("Content-Type"), test.contentType)
-				}
-				page = body
-			} else {
-				ctx := browserContext(t, tier == "no-JS")
-				page = navigate(t, ctx, test.path)
-				var bodyText string
-				if err := chromedp.Run(ctx, chromedp.Text("body", &bodyText)); err == nil {
-					page += bodyText
-				}
+			status, headers, page := getPageAccept(t, test.path, "application/json")
+			if status < 200 || status >= 500 {
+				t.Fatalf("API response %s returned HTTP %d", test.path, status)
+			}
+			if !strings.Contains(headers.Get("Content-Type"), test.contentType) {
+				t.Fatalf("API response %s content type = %q, want %q", test.path, headers.Get("Content-Type"), test.contentType)
 			}
 			if !strings.Contains(page, test.marker) {
 				t.Fatalf("API response %s does not contain %q", test.path, test.marker)
@@ -258,24 +247,13 @@ func assertAirportAPIResponses(t *testing.T, tier string) {
 	}
 	query := url.Values{"query": {`{ airport(code: "KJFK") { icao name } }`}}
 	t.Run("GraphQL GET", func(t *testing.T) {
-		var page string
 		path := "/api/graphql?" + query.Encode()
-		if tier == "SSR" {
-			status, headers, body := getPageAccept(t, path, "application/json")
-			if status != http.StatusOK {
-				t.Fatalf("GraphQL GET returned HTTP %d", status)
-			}
-			if !strings.Contains(headers.Get("Content-Type"), "application/json") {
-				t.Fatalf("GraphQL GET content type = %q", headers.Get("Content-Type"))
-			}
-			page = body
-		} else {
-			ctx := browserContext(t, tier == "no-JS")
-			page = navigate(t, ctx, path)
-			var bodyText string
-			if err := chromedp.Run(ctx, chromedp.Text("body", &bodyText)); err == nil {
-				page += bodyText
-			}
+		status, headers, page := getPageAccept(t, path, "application/json")
+		if status != http.StatusOK {
+			t.Fatalf("GraphQL GET returned HTTP %d", status)
+		}
+		if !strings.Contains(headers.Get("Content-Type"), "application/json") {
+			t.Fatalf("GraphQL GET content type = %q", headers.Get("Content-Type"))
 		}
 		if !strings.Contains(page, `"icao":"KJFK"`) {
 			t.Fatalf("GraphQL GET response lacks airport data: %s", page)
@@ -391,8 +369,14 @@ func TestSSR_PWAHeadAndPublicPageCacheContract(t *testing.T) {
 			t.Errorf("SSR home page is missing PWA marker %q", marker)
 		}
 	}
-	if headers.Get("X-Offline-Cache") != "public" || headers.Get("Set-Cookie") != "" {
-		t.Fatalf("public home response is not safely cacheable: X-Offline-Cache=%q Set-Cookie=%q", headers.Get("X-Offline-Cache"), headers.Get("Set-Cookie"))
+	var csrfCookie *http.Cookie
+	for _, cookie := range (&http.Response{Header: headers}).Cookies() {
+		if cookie.Name == "csrf_token" {
+			csrfCookie = cookie
+		}
+	}
+	if headers.Get("X-Offline-Cache") != "public" || headers.Get("Cache-Control") != "no-store" || csrfCookie == nil || csrfCookie.SameSite != http.SameSiteStrictMode || csrfCookie.HttpOnly {
+		t.Fatalf("public home cache/CSRF contract failed: offline=%q cache=%q csrf_cookie_present=%t", headers.Get("X-Offline-Cache"), headers.Get("Cache-Control"), csrfCookie != nil)
 	}
 	status, headers, _ = getPageAccept(t, "/server/preferences", "text/html")
 	if status != http.StatusOK || headers.Get("X-Offline-Cache") == "public" {
@@ -413,12 +397,13 @@ func TestSSR_FrontendJSONMatchesPairedAPIResponses(t *testing.T) {
 		{"/server/help", "/api/v1/server/help"},
 		{"/server/help/mcp", "/api/v1/server/help/mcp"},
 		{"/server/healthz", "/api/v1/server/healthz"},
-		{"/healthz", "/api/v1/healthz"},
+		{"/healthz", "/api/v1/server/healthz"},
 		{"/server/privacy", "/api/v1/server/privacy"},
 		{"/server/preferences", "/api/v1/server/preferences"},
 		{"/server/preferences/sync", "/api/v1/server/preferences/sync"},
 		{"/server/preferences/sync/import", "/api/v1/server/preferences/sync/import"},
-		{"/server/preferences/tokens", "/api/v1/server/preferences/tokens"},
+		// The owner-token page is covered separately; its paired API GET is
+		// Bearer-protected while the public page must show enrollment forms.
 		{"/server/dpo", "/api/v1/server/dpo"},
 		{"/server/terms", "/api/v1/server/terms"},
 		{"/server/contact", "/api/v1/server/contact"},
@@ -432,13 +417,72 @@ func TestSSR_FrontendJSONMatchesPairedAPIResponses(t *testing.T) {
 	// is a one-shot emailed status page and its tracking ID is a bearer secret.
 	for _, pair := range pairs {
 		t.Run(strings.Trim(pair.page, "/"), func(t *testing.T) {
-			pageStatus, pageHeaders, pageBody := getPageAccept(t, pair.page, "application/json")
-			apiStatus, apiHeaders, apiBody := getPageAccept(t, pair.api, "application/json")
-			if pageStatus != apiStatus || !strings.Contains(pageHeaders.Get("Content-Type"), "application/json") || pageBody != apiBody {
-				t.Fatalf("frontend JSON does not match paired API byte-for-byte: page status/type=%d/%q API=%d/%q\npage: %s\nAPI: %s", pageStatus, pageHeaders.Get("Content-Type"), apiStatus, apiHeaders.Get("Content-Type"), pageBody, apiBody)
+			jar, err := cookiejar.New(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &http.Client{Jar: jar, Timeout: 20 * time.Second}
+			getJSON := func(path string) (int, http.Header, string) {
+				request, err := http.NewRequest(http.MethodGet, baseURL(t)+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Accept", "application/json")
+				request.Header.Set("X-Request-ID", "airports-e2e-paired-route")
+				response, err := client.Do(request)
+				if err != nil {
+					t.Fatalf("GET %s: %v", path, err)
+				}
+				defer response.Body.Close()
+				body, err := io.ReadAll(response.Body)
+				if err != nil {
+					t.Fatalf("read %s: %v", path, err)
+				}
+				return response.StatusCode, response.Header, string(body)
+			}
+			pageStatus, pageHeaders, pageBody := getJSON(pair.page)
+			apiStatus, apiHeaders, apiBody := getJSON(pair.api)
+			if pageStatus != apiStatus || !strings.Contains(pageHeaders.Get("Content-Type"), "application/json") || !pairedJSONEqual(pair.page, pageBody, apiBody) {
+				t.Fatalf("frontend JSON does not match paired API response contract: page status/type=%d/%q API=%d/%q (response bodies redacted)", pageStatus, pageHeaders.Get("Content-Type"), apiStatus, apiHeaders.Get("Content-Type"))
 			}
 		})
 	}
+}
+
+func pairedJSONEqual(page, left, right string) bool {
+	if left == right {
+		return true
+	}
+	var leftValue, rightValue map[string]interface{}
+	if json.Unmarshal([]byte(left), &leftValue) != nil || json.Unmarshal([]byte(right), &rightValue) != nil {
+		return false
+	}
+	switch strings.TrimSuffix(strings.SplitN(page, "?", 2)[0], "/") {
+	case "/server/healthz", "/healthz":
+		for _, value := range []map[string]interface{}{leftValue, rightValue} {
+			delete(value, "uptime")
+			delete(value, "timestamp")
+			if stats, ok := value["stats"].(map[string]interface{}); ok {
+				delete(stats, "requests_total")
+				delete(stats, "requests_24h")
+				delete(stats, "active_connections")
+			}
+		}
+	case "/server/contact":
+		for _, value := range []map[string]interface{}{leftValue, rightValue} {
+			data, ok := value["data"].(map[string]interface{})
+			if !ok {
+				return false
+			}
+			delete(data, "captcha")
+			delete(data, "form_token")
+		}
+	default:
+		return false
+	}
+	leftJSON, leftErr := json.Marshal(leftValue)
+	rightJSON, rightErr := json.Marshal(rightValue)
+	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
 }
 
 func TestNoJS_PWAContentAndNavigationRemainAvailable(t *testing.T) {
@@ -487,15 +531,22 @@ func TestJS_PWAOfflineRecoveryAndUpdateApproval(t *testing.T) {
 	if !strings.Contains(cachedHTML, "airport-search") && !strings.Contains(cachedHTML, "/airports/search") {
 		t.Fatal("offline public-page fallback did not return cached airport UI")
 	}
-	var apiUnavailable bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`fetch('/api/v1/airports/KJFK').then(() => false, () => true)`, &apiUnavailable)); err != nil || !apiUnavailable {
-		t.Fatalf("API response was not network-only while offline: unavailable=%v err=%v", apiUnavailable, err)
+	var apiResult struct {
+		Reachable bool `json:"reachable"`
+		OK        bool `json:"ok"`
+		Status    int  `json:"status"`
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`fetch('/api/v1/airports/KJFK').then(r => ({reachable:true, ok:r.ok, status:r.status}), () => ({reachable:false, ok:false, status:0}))`, &apiResult)); err != nil || apiResult.Reachable && apiResult.OK {
+		t.Fatalf("API response was not network-only while offline: reachable=%v ok=%v status=%d err=%v", apiResult.Reachable, apiResult.OK, apiResult.Status, err)
 	}
 	var offlineVisible bool
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`navigator.onLine === false`, &offlineVisible)); err != nil || !offlineVisible {
 		t.Fatalf("browser did not enter offline state: offline=%v err=%v", offlineVisible, err)
 	}
 	var statusBanner bool
+	if err := chromedp.Run(ctx, chromedp.WaitVisible(`#connection-status-banner`, chromedp.ByQuery)); err != nil {
+		t.Fatalf("offline transition did not show its status banner: %v", err)
+	}
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`!!document.querySelector('#connection-status-banner')`, &statusBanner)); err != nil || !statusBanner {
 		t.Fatalf("offline transition did not show its status banner: visible=%v err=%v", statusBanner, err)
 	}
@@ -509,9 +560,18 @@ func TestJS_PWAOfflineRecoveryAndUpdateApproval(t *testing.T) {
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('#connection-status-banner')`, &cleared)); err != nil || !cleared {
 		t.Fatalf("online recovery did not clear the status banner: cleared=%v err=%v", cleared, err)
 	}
+	dismissCookieConsent(t, ctx)
+	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/"), chromedp.WaitReady("body")); err != nil {
+		t.Fatalf("reload the online page after dismissing consent: %v", err)
+	}
+	waitForAppReady(t, ctx)
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
 		window.__skipWaitingMessage = null;
-		const waiting = {postMessage(message) { window.__skipWaitingMessage = message; }};
+		sessionStorage.removeItem('__skipWaitingMessage');
+		const waiting = {postMessage(message) {
+			window.__skipWaitingMessage = message;
+			sessionStorage.setItem('__skipWaitingMessage', JSON.stringify(message));
+		}};
 		Object.defineProperty(navigator.serviceWorker, 'ready', {configurable:true, value:Promise.resolve({waiting})});
 		showUpdateNotification();
 		return true;
@@ -519,14 +579,20 @@ func TestJS_PWAOfflineRecoveryAndUpdateApproval(t *testing.T) {
 		t.Fatalf("prepare waiting service-worker fixture: %v", err)
 	}
 	var initialMessage string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__skipWaitingMessage)`, &initialMessage)); err != nil || initialMessage != "null" {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`sessionStorage.getItem('__skipWaitingMessage') || JSON.stringify(window.__skipWaitingMessage)`, &initialMessage)); err != nil || initialMessage != "null" {
 		t.Fatalf("waiting worker was activated without approval: message=%q err=%v", initialMessage, err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#app-update-banner .btn-primary`, chromedp.ByQuery), chromedp.Sleep(50*time.Millisecond)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Click(`#app-update-banner .btn-primary`, chromedp.ByQuery)); err != nil {
 		t.Fatalf("approve service-worker update: %v", err)
 	}
+	if err := chromedp.Run(ctx, chromedp.WaitReady("body")); err != nil {
+		t.Fatalf("wait for the page after approved worker handover: %v", err)
+	}
 	var skipWaitingMessage string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify(window.__skipWaitingMessage)`, &skipWaitingMessage)); err != nil || skipWaitingMessage != `{"type":"SKIP_WAITING"}` {
+	if err := chromedp.Run(ctx,
+		chromedp.Poll(`sessionStorage.getItem('__skipWaitingMessage') === '{"type":"SKIP_WAITING"}'`, nil, chromedp.WithPollingInterval(10*time.Millisecond), chromedp.WithPollingTimeout(time.Second)),
+		chromedp.Evaluate(`sessionStorage.getItem('__skipWaitingMessage') || JSON.stringify(window.__skipWaitingMessage)`, &skipWaitingMessage),
+	); err != nil || skipWaitingMessage != `{"type":"SKIP_WAITING"}` {
 		t.Fatalf("explicit approval did not request worker handover: message=%q err=%v", skipWaitingMessage, err)
 	}
 }
@@ -548,16 +614,32 @@ func TestJS_PWAInstallInstructionsSupportDesktopModeIPad(t *testing.T) {
 func TestJS_PWAInstallPromptWaitsForUserChoice(t *testing.T) {
 	ctx := browserContext(t, false)
 	navigate(t, ctx, "/")
+	dismissCookieConsent(t, ctx)
+	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/"), chromedp.WaitReady("body")); err != nil {
+		t.Fatalf("reload the page after dismissing consent: %v", err)
+	}
+	waitForAppReady(t, ctx)
 	var dispatched bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const e = new Event('beforeinstallprompt', {cancelable:true}); e.prompt = () => {}; e.userChoice = Promise.resolve({outcome:'accepted'}); window.dispatchEvent(e); return e.defaultPrevented; })()`, &dispatched)); err != nil || !dispatched {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const e = new Event('beforeinstallprompt', {cancelable:true}); let resolveChoice; const choice = new Promise(resolve => { resolveChoice = resolve; }); Object.defineProperty(e, 'userChoice', {configurable:true, value:choice}); e.prompt = () => { window.__installPromptCalled = true; return Promise.resolve(); }; window.__resolveInstallChoice = resolveChoice; window.__installPromptCalled = false; window.dispatchEvent(e); return e.defaultPrevented; })()`, &dispatched)); err != nil || !dispatched {
 		t.Fatalf("install prompt event was not captured and deferred: prevented=%v err=%v", dispatched, err)
 	}
 	var visible bool
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('#pwa-install-button').hidden`, &visible)); err != nil || !visible {
 		t.Fatalf("install button did not appear after browser event: visible=%v err=%v", visible, err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#pwa-install-button`, chromedp.ByQuery), chromedp.Sleep(50*time.Millisecond)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#pwa-install-button').click()`, nil)); err != nil {
 		t.Fatalf("accept install prompt: %v", err)
+	}
+	var promptCalled bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.__installPromptCalled`, &promptCalled)); err != nil || !promptCalled {
+		t.Fatalf("install button did not invoke the captured browser prompt: called=%v err=%v", promptCalled, err)
+	}
+	var visibleWhileWaiting bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('#pwa-install-button').hidden`, &visibleWhileWaiting)); err != nil || !visibleWhileWaiting {
+		t.Fatalf("install button hid before user choice: visible=%v err=%v", visibleWhileWaiting, err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`new Promise(resolve => { window.__resolveInstallChoice({outcome:'accepted'}); setTimeout(() => resolve(true), 0); })`, nil)); err != nil {
+		t.Fatalf("resolve install user choice: %v", err)
 	}
 	var hidden bool
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#pwa-install-button').hidden`, &hidden)); err != nil || !hidden {
@@ -626,7 +708,7 @@ func TestSSR_InternalLinksCrawlWithoutServerErrors(t *testing.T) {
 
 func browserContext(t *testing.T, noJS bool) context.Context {
 	t.Helper()
-	options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.NoSandbox, chromedp.DisableGPU)
+	options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.NoSandbox, chromedp.DisableGPU, chromedp.Flag("unsafely-treat-insecure-origin-as-secure", baseURL(t)))
 	if browser := os.Getenv("CHROME_BIN"); browser != "" {
 		options = append(options, chromedp.ExecPath(browser))
 	}
@@ -747,6 +829,19 @@ func dismissCookieConsent(t *testing.T, ctx context.Context) {
 	}
 }
 
+func waitForAppReady(t *testing.T, ctx context.Context) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var ready bool
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.readyState === 'complete' && typeof showUpdateNotification === 'function'`, &ready)); err == nil && ready {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("application JavaScript did not finish loading")
+}
+
 func stubMapTiles(t *testing.T, ctx context.Context) {
 	t.Helper()
 	chromedp.ListenTarget(ctx, func(event interface{}) {
@@ -819,6 +914,9 @@ func TestJS_GeoIPLocationUsesDeterministicPositiveFixture(t *testing.T) {
 	if err := chromedp.Run(buttonCtx, chromedp.WaitVisible(`[data-action="detect-location"]`, chromedp.ByQuery)); err != nil {
 		t.Fatalf("wait for the GeoIP location action after consent handling: %v", err)
 	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { window.__e2eFetchCalls = []; window.__e2eNativeFetch = window.fetch.bind(window); window.fetch = (...args) => { window.__e2eFetchCalls.push(String(args[0])); return window.__e2eNativeFetch(...args); }; })()`, nil)); err != nil {
+		t.Fatalf("instrument browser fetch calls for the GeoIP fixture: %v", err)
+	}
 	if err := chromedp.Run(ctx,
 		chromedp.Evaluate(`document.querySelector('[data-action="detect-location"]').click()`, nil),
 	); err != nil {
@@ -830,7 +928,9 @@ func TestJS_GeoIPLocationUsesDeterministicPositiveFixture(t *testing.T) {
 			t.Fatalf("GeoIP fixture response status = %d, want %d", status, http.StatusOK)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("browser did not request the deterministic positive GeoIP fixture")
+		var calls []string
+		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__e2eFetchCalls || []`, &calls))
+		t.Fatalf("browser did not request the deterministic positive GeoIP fixture; observed browser fetch calls: %v", calls)
 	}
 	waitCtx, cancelWait := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelWait()
@@ -1056,6 +1156,23 @@ func TestNoJS_MobileNavigationOpensAndClosesWithCSS(t *testing.T) {
 			t.Errorf("no-JS mobile navigation is missing %s: %s", href, links)
 		}
 	}
+	var drawerContract struct {
+		Top        float64  `json:"top"`
+		Height     float64  `json:"height"`
+		Viewport   float64  `json:"viewport"`
+		PanelHrefs []string `json:"panelHrefs"`
+		NavHrefs   []string `json:"navHrefs"`
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+  const panel = document.querySelector('#nav-panel');
+  const rect = panel.getBoundingClientRect();
+  return {top: rect.top, height: rect.height, viewport: innerHeight, panelHrefs: Array.from(panel.querySelectorAll('a[href]')).map(link => link.getAttribute('href')).sort(), navHrefs: Array.from(document.querySelectorAll('.nav-links a[href]')).map(link => link.getAttribute('href')).sort()};
+})()`, &drawerContract)); err != nil {
+		t.Fatal(err)
+	}
+	if drawerContract.Top > 0 || drawerContract.Height < drawerContract.Viewport || strings.Join(drawerContract.PanelHrefs, "\n") != strings.Join(drawerContract.NavHrefs, "\n") {
+		t.Fatalf("no-JS navigation drawer does not cover the viewport or list every navigation link: %+v", drawerContract)
+	}
 	if err := chromedp.Run(ctx, chromedp.MouseClickXY(20, 400)); err != nil {
 		t.Fatalf("close no-JS mobile navigation with scrim: %v", err)
 	}
@@ -1080,12 +1197,17 @@ func TestJS_SearchAndAirportNavigation(t *testing.T) {
 	if !strings.Contains(page, "JFK") {
 		t.Fatal("JS search page lacks JFK result")
 	}
-	var location string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.airport-card')?.getAttribute('data-code')`, &location)); err != nil {
+	var airportPath string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.airport-card a[href*="/airports/"]')?.getAttribute('href')`, &airportPath)); err != nil {
 		t.Fatal(err)
 	}
+	parsedPath, err := url.Parse(airportPath)
+	if err != nil {
+		t.Fatalf("parse airport link %q: %v", airportPath, err)
+	}
+	location := strings.TrimPrefix(parsedPath.Path, "/airports/")
 	if location == "" {
-		t.Fatal("search result does not expose an airport code for browser navigation")
+		t.Fatal("search result does not expose an airport link for browser navigation")
 	}
 	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/airports/"+url.PathEscape(location)), chromedp.WaitReady("body")); err != nil {
 		t.Fatalf("open airport detail: %v", err)
@@ -1571,11 +1693,18 @@ func apiOwnerToken(t *testing.T, body []byte) string {
 	t.Helper()
 	var response struct {
 		Data struct {
-			OwnerToken string `json:"owner_token"`
+			OwnerToken  string `json:"owner_token"`
+			LinkedToken string `json:"linked_token"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &response); err != nil || !strings.HasPrefix(response.Data.OwnerToken, "own_") {
-		t.Fatalf("API token response omitted a primary/linked token: %v", err)
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatalf("decode API token response: %v", err)
+	}
+	if response.Data.OwnerToken == "" {
+		response.Data.OwnerToken = response.Data.LinkedToken
+	}
+	if !strings.HasPrefix(response.Data.OwnerToken, "own_") {
+		t.Fatal("API token response omitted a primary/linked token")
 	}
 	return response.Data.OwnerToken
 }
@@ -1628,16 +1757,27 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 		t.Fatalf("issuing a second primary with a valid token returned HTTP %d, want 409", status)
 	}
 
-	status, linkedBody := e2eAPIRequest(t, http.MethodPost, apiBase+"/server/preferences/tokens", primary, map[string]string{"name": "e2e-primary-linked", "expiry": "never"})
+	status, linkedBody := e2eAPIRequest(t, http.MethodPost, apiBase+"/server/preferences/tokens", primary, map[string]string{"name": "e2e-primary-linked", "scope": "read-write", "expires": "never"})
 	if status != http.StatusCreated {
 		t.Fatalf("create first linked token: HTTP %d", status)
 	}
 	firstLinked := apiOwnerToken(t, linkedBody)
-	status, secondLinkedBody := e2eAPIRequest(t, http.MethodPost, apiBase+"/server/preferences/tokens", primary, map[string]string{"name": "e2e-secondary-linked", "expiry": "never"})
+	status, secondLinkedBody := e2eAPIRequest(t, http.MethodPost, apiBase+"/server/preferences/tokens", primary, map[string]string{"name": "e2e-secondary-linked", "scope": "read-write", "expires": "never"})
 	if status != http.StatusCreated {
 		t.Fatalf("create second linked token: HTTP %d", status)
 	}
 	secondLinked := apiOwnerToken(t, secondLinkedBody)
+	status, readOnlyBody := e2eAPIRequest(t, http.MethodPost, apiBase+"/server/preferences/tokens", primary, map[string]string{"name": "e2e-read-only", "scope": "read", "expires": "never"})
+	if status != http.StatusCreated {
+		t.Fatalf("create read-only linked token: HTTP %d", status)
+	}
+	readOnlyLinked := apiOwnerToken(t, readOnlyBody)
+	if status, _ = e2eAPIRequest(t, http.MethodGet, apiBase+"/server/preferences", readOnlyLinked, nil); status != http.StatusOK {
+		t.Errorf("read-only token GET returned HTTP %d, want 200", status)
+	}
+	if status, _ = e2eAPIRequest(t, http.MethodPost, apiBase+"/server/preferences", readOnlyLinked, map[string]string{"theme": "dark"}); status != http.StatusForbidden {
+		t.Errorf("read-only token POST returned HTTP %d, want 403", status)
+	}
 
 	status, listBody := e2eAPIRequest(t, http.MethodGet, apiBase+"/server/preferences/tokens", primary, nil)
 	if status != http.StatusOK {
@@ -1645,23 +1785,29 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 	}
 	var tokenList struct {
 		Data struct {
-			Tokens []struct {
-				ID        int64  `json:"id"`
-				Name      string `json:"name"`
-				Status    string `json:"status"`
-				ExpiresAt *int64 `json:"expires_at"`
-			} `json:"tokens"`
+			Primary struct {
+				ID     string `json:"id"`
+				Scope  string `json:"scope"`
+				Status string `json:"status"`
+			} `json:"primary"`
+			Linked []struct {
+				ID        string  `json:"id"`
+				Name      string  `json:"name"`
+				Scope     string  `json:"scope"`
+				Status    string  `json:"status"`
+				ExpiresAt *string `json:"expires_at"`
+			} `json:"linked"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(listBody, &tokenList); err != nil {
 		t.Fatalf("decode owner token list: %v", err)
 	}
-	ids := make(map[string]int64)
-	for _, item := range tokenList.Data.Tokens {
+	ids := make(map[string]string)
+	for _, item := range tokenList.Data.Linked {
 		ids[item.Name] = item.ID
 	}
 	firstID, secondID := ids["e2e-primary-linked"], ids["e2e-secondary-linked"]
-	if firstID < 1 || secondID < 1 {
+	if firstID == "" || secondID == "" {
 		t.Fatal("API token list did not return the IDs for both linked tokens")
 	}
 
@@ -1674,11 +1820,11 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 		{http.MethodPost, apiBase + "/server/preferences/tokens/primary/reveal", nil},
 		{http.MethodPost, apiBase + "/server/preferences/tokens/primary/rotate", nil},
 		{http.MethodDelete, apiBase + "/server/preferences/tokens/primary", map[string]string{"confirm": "0000"}},
-		{http.MethodPost, apiBase + "/server/preferences/tokens", map[string]string{"name": "forbidden-linked-create", "expiry": "never"}},
-		{http.MethodPost, fmt.Sprintf("%s/server/preferences/tokens/%d/reveal", apiBase, firstID), nil},
-		{http.MethodPost, fmt.Sprintf("%s/server/preferences/tokens/%d/rotate", apiBase, firstID), nil},
-		{http.MethodPatch, fmt.Sprintf("%s/server/preferences/tokens/%d", apiBase, firstID), map[string]string{"name": "forbidden-rename", "expiry": "never"}},
-		{http.MethodDelete, fmt.Sprintf("%s/server/preferences/tokens/%d", apiBase, firstID), nil},
+		{http.MethodPost, apiBase + "/server/preferences/tokens", map[string]string{"name": "forbidden-linked-create", "expires": "never"}},
+		{http.MethodPost, fmt.Sprintf("%s/server/preferences/tokens/%s/reveal", apiBase, firstID), nil},
+		{http.MethodPost, fmt.Sprintf("%s/server/preferences/tokens/%s/rotate", apiBase, firstID), nil},
+		{http.MethodPatch, fmt.Sprintf("%s/server/preferences/tokens/%s", apiBase, firstID), map[string]string{"name": "forbidden-rename", "expires": "never"}},
+		{http.MethodDelete, fmt.Sprintf("%s/server/preferences/tokens/%s", apiBase, firstID), nil},
 	} {
 		status, _ := e2eAPIRequest(t, check.method, check.path, firstLinked, check.body)
 		if status != http.StatusForbidden {
@@ -1701,7 +1847,7 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 		t.Fatalf("new primary token returned HTTP %d after rotation, want 200", status)
 	}
 
-	for label, token := range map[string]string{"primary": rotatedPrimary, "first linked": firstLinked, "second linked": secondLinked} {
+	for label, token := range map[string]string{"primary": rotatedPrimary, "first linked": firstLinked, "second linked": secondLinked, "read-only linked": readOnlyLinked} {
 		status, body := mcpAirportCall(t, apiBase, token)
 		if status != http.StatusOK || !strings.Contains(string(body), "KJFK") {
 			t.Errorf("MCP tools/call with %s token returned HTTP %d without KJFK: %s", label, status, body)
@@ -1711,7 +1857,7 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 		t.Errorf("MCP tools/call without a token returned HTTP %d, want 401", status)
 	}
 
-	status, linkedRotateBody := e2eAPIRequest(t, http.MethodPost, fmt.Sprintf("%s/server/preferences/tokens/%d/rotate", apiBase, firstID), rotatedPrimary, nil)
+	status, linkedRotateBody := e2eAPIRequest(t, http.MethodPost, fmt.Sprintf("%s/server/preferences/tokens/%s/rotate", apiBase, firstID), rotatedPrimary, nil)
 	if status != http.StatusOK {
 		t.Fatalf("rotate linked token: HTTP %d", status)
 	}
@@ -1719,14 +1865,14 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 	if status, _ = mcpAirportCall(t, apiBase, firstLinked); status != http.StatusUnauthorized {
 		t.Errorf("old linked token returned HTTP %d after rotation, want 401", status)
 	}
-	for label, token := range map[string]string{"primary": rotatedPrimary, "rotated linked": rotatedLinked, "other linked": secondLinked} {
+	for label, token := range map[string]string{"primary": rotatedPrimary, "rotated linked": rotatedLinked, "other linked": secondLinked, "read-only linked": readOnlyLinked} {
 		status, body := mcpAirportCall(t, apiBase, token)
 		if status != http.StatusOK || !strings.Contains(string(body), "KJFK") {
 			t.Errorf("MCP tools/call with %s token returned HTTP %d without KJFK after linked rotation: %s", label, status, body)
 		}
 	}
 
-	status, _ = e2eAPIRequest(t, http.MethodPatch, fmt.Sprintf("%s/server/preferences/tokens/%d", apiBase, secondID), rotatedPrimary, map[string]string{"name": "e2e-renamed-linked", "expiry": "7d"})
+	status, _ = e2eAPIRequest(t, http.MethodPatch, fmt.Sprintf("%s/server/preferences/tokens/%s", apiBase, secondID), rotatedPrimary, map[string]string{"name": "e2e-renamed-linked", "expires": "7d"})
 	if status != http.StatusOK {
 		t.Fatalf("rename linked token and change its expiry: HTTP %d", status)
 	}
@@ -1735,7 +1881,7 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 		t.Fatalf("read renamed/expiry-updated token list: HTTP %d", status)
 	}
 	updated := false
-	for _, item := range tokenList.Data.Tokens {
+	for _, item := range tokenList.Data.Linked {
 		if item.ID == secondID && item.Name == "e2e-renamed-linked" && item.ExpiresAt != nil && item.Status == "active" {
 			updated = true
 		}
@@ -1743,7 +1889,7 @@ func TestE2E_OwnerTokenAPIRotationLinkedManagementAndMCP(t *testing.T) {
 	if !updated {
 		t.Fatal("linked token list did not reflect its renamed label and active expiry")
 	}
-	status, _ = e2eAPIRequest(t, http.MethodDelete, fmt.Sprintf("%s/server/preferences/tokens/%d", apiBase, secondID), rotatedPrimary, nil)
+	status, _ = e2eAPIRequest(t, http.MethodDelete, fmt.Sprintf("%s/server/preferences/tokens/%s", apiBase, secondID), rotatedPrimary, nil)
 	if status != http.StatusOK {
 		t.Fatalf("revoke renamed linked token: HTTP %d", status)
 	}

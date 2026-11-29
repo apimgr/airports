@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,11 +27,7 @@ import (
 // it when the test completes.
 func newMainTestDir(t *testing.T) string {
 	t.Helper()
-	base := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		t.Fatalf("MkdirAll %s: %v", base, err)
-	}
-	dir, err := os.MkdirTemp(base, "airports-main-")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
@@ -86,6 +81,36 @@ func TestDatabaseConnectionCheckTracksFailureAndRecovery(t *testing.T) {
 	}
 }
 
+func TestRunInvalidMaintenanceArgumentsReturnUsageErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		action string
+		target string
+		want   string
+	}{
+		{name: "invalid compliance target", action: "compliance", target: "unknown", want: "expected report"},
+		{name: "missing mode target", action: "mode", want: "missing target"},
+		{name: "invalid mode target", action: "mode", target: "unknown", want: "invalid --maintenance mode target"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := Run(context.Background(), config.ServerConfig{Launch: config.LaunchConfig{
+				MaintenanceCommandFound: true,
+				MaintenanceAction:       testCase.action,
+				MaintenanceTarget:       testCase.target,
+				BinaryName:              ProjectName,
+			}})
+			var usageError config.UsageError
+			if !errors.As(err, &usageError) {
+				t.Fatalf("Run() error = %T (%v), want config.UsageError", err, err)
+			}
+			if !strings.Contains(err.Error(), testCase.want) {
+				t.Errorf("Run() error = %q, want it to contain %q", err, testCase.want)
+			}
+		})
+	}
+}
+
 // captureStdout redirects os.Stdout for the duration of fn and returns
 // everything written to it.
 func captureStdout(t *testing.T, fn func()) string {
@@ -105,82 +130,6 @@ func captureStdout(t *testing.T, fn func()) string {
 		t.Fatalf("ReadAll captured stdout: %v", err)
 	}
 	return string(out)
-}
-
-func TestExtractUpdateFlag(t *testing.T) {
-	tests := []struct {
-		name       string
-		args       []string
-		wantFound  bool
-		wantAction string
-		wantBranch string
-		wantRemain []string
-	}{
-		{"no update flag", []string{"--port", "8080"}, false, "yes", "", []string{"--port", "8080"}},
-		{"bare --update defaults yes", []string{"--update"}, true, "yes", "", []string{}},
-		{"--update check", []string{"--update", "check"}, true, "check", "", []string{}},
-		{"--update yes explicit", []string{"--update", "yes"}, true, "yes", "", []string{}},
-		{"--update=check inline", []string{"--update=check"}, true, "check", "", []string{}},
-		{"--update branch stable", []string{"--update", "branch", "stable"}, true, "branch", "stable", []string{}},
-		{"--update=branch inline then value", []string{"--update=branch", "beta"}, true, "branch", "", []string{"beta"}},
-		{"non-update flags preserved", []string{"--debug", "--update", "check", "--color", "no"}, true, "check", "", []string{"--debug", "--color", "no"}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			found, action, branch, remaining := extractUpdateFlag(tt.args)
-			if found != tt.wantFound {
-				t.Errorf("found = %v, want %v", found, tt.wantFound)
-			}
-			if action != tt.wantAction {
-				t.Errorf("action = %q, want %q", action, tt.wantAction)
-			}
-			if branch != tt.wantBranch {
-				t.Errorf("branch = %q, want %q", branch, tt.wantBranch)
-			}
-			if len(remaining) != len(tt.wantRemain) {
-				t.Fatalf("remaining = %v, want %v", remaining, tt.wantRemain)
-			}
-			for i := range remaining {
-				if remaining[i] != tt.wantRemain[i] {
-					t.Errorf("remaining[%d] = %q, want %q", i, remaining[i], tt.wantRemain[i])
-				}
-			}
-		})
-	}
-}
-
-func TestMaintenanceCommandHelpers(t *testing.T) {
-	tests := []struct {
-		name      string
-		args      []string
-		found     bool
-		action    string
-		target    string
-		remaining []string
-	}{
-		{name: "backup target", args: []string{"--maintenance", "backup", "/tmp/backup.tar.gz", "--config", "/cfg"}, found: true, action: "backup", target: "/tmp/backup.tar.gz", remaining: []string{"--config", "/cfg"}},
-		{name: "backup test target", args: []string{"--maintenance", "backup", "test", "/tmp/backup.tar.gz"}, found: true, action: "backup", target: "test /tmp/backup.tar.gz"},
-		{name: "inline help", args: []string{"--maintenance=--help", "--version"}, found: true, action: "help", remaining: []string{"--version"}},
-		{name: "compliance report", args: []string{"--maintenance", "compliance", "report"}, found: true, action: "compliance", target: "report"},
-		{name: "bare maintenance flag", args: []string{"--maintenance", "--debug"}, remaining: []string{"--maintenance", "--debug"}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			found, action, target, remaining := extractMaintenanceFlag(test.args)
-			if found != test.found || action != test.action || target != test.target || strings.Join(remaining, "\x00") != strings.Join(test.remaining, "\x00") {
-				t.Fatalf("extractMaintenanceFlag(%v) = %t, %q, %q, %v", test.args, found, action, target, remaining)
-			}
-		})
-	}
-	for _, action := range []string{"backup", "restore", "update", "mode", "setup", "pgp", "secret", "token", "data", "compliance", "help", "--help"} {
-		if !isMaintenanceAction(action) {
-			t.Errorf("isMaintenanceAction(%q) = false", action)
-		}
-	}
-	if isMaintenanceAction("unknown") {
-		t.Error("isMaintenanceAction(unknown) = true")
-	}
 }
 
 func TestConfirmRootRestore(t *testing.T) {
@@ -213,59 +162,6 @@ func TestConfirmRootRestore(t *testing.T) {
 				t.Errorf("confirmation reader called = %t, want %t", called, test.interactive && test.terminal)
 			}
 		})
-	}
-}
-
-func TestExtractServiceSchedulerAndTorCommands(t *testing.T) {
-	serviceCases := []struct {
-		args      []string
-		wantFound bool
-		wantAct   string
-		wantRest  []string
-	}{
-		{[]string{"--service", "--install", "--debug"}, true, "--install", []string{"--debug"}},
-		{[]string{"--service=restart", "--version"}, true, "restart", []string{"--version"}},
-		{[]string{"--service", "--debug"}, true, "help", []string{"--debug"}},
-		{[]string{"--version"}, false, "", []string{"--version"}},
-	}
-	for _, test := range serviceCases {
-		found, action, remaining := extractServiceFlag(test.args)
-		if found != test.wantFound || action != test.wantAct || strings.Join(remaining, "\x00") != strings.Join(test.wantRest, "\x00") {
-			t.Errorf("extractServiceFlag(%v) = %t, %q, %v", test.args, found, action, remaining)
-		}
-	}
-	for _, test := range []struct {
-		args   []string
-		found  bool
-		action string
-		taskID string
-	}{
-		{[]string{"scheduler", "show", "health_check"}, true, "show", "health_check"},
-		{[]string{"scheduler"}, true, "", ""},
-		{[]string{"--help"}, false, "", ""},
-	} {
-		found, action, taskID, _ := extractSchedulerCommand(test.args)
-		if found != test.found || action != test.action || taskID != test.taskID {
-			t.Errorf("extractSchedulerCommand(%v) = %t, %q, %q", test.args, found, action, taskID)
-		}
-	}
-	for _, test := range []struct {
-		args     []string
-		found    bool
-		action   string
-		sub      string
-		argument string
-	}{
-		{[]string{"tor", "vanity", "start", "AB"}, true, "vanity", "start", "AB"},
-		{[]string{"tor", "vanity", "apply"}, true, "vanity", "apply", ""},
-		{[]string{"tor", "import-keys", "keys.zip"}, true, "import-keys", "", "keys.zip"},
-		{[]string{"tor", "status"}, true, "status", "", ""},
-		{[]string{"--version"}, false, "", "", ""},
-	} {
-		found, action, sub, argument, _ := extractTorCommand(test.args)
-		if found != test.found || action != test.action || sub != test.sub || argument != test.argument {
-			t.Errorf("extractTorCommand(%v) = %t, %q, %q, %q", test.args, found, action, sub, argument)
-		}
 	}
 }
 
@@ -1485,6 +1381,48 @@ func TestCheckStatusNotRunning(t *testing.T) {
 	}
 }
 
+func TestCheckStatusFailureWritesOnlyToStderr(t *testing.T) {
+	configDir := newMainTestDir(t)
+	t.Setenv("CONFIG_DIR", configDir)
+	t.Setenv("PORT", "")
+	cfg := config.DefaultApplicationConfig()
+	cfg.Server.Port = "0"
+	if err := config.SaveApplicationConfig(filepath.Join(configDir, "server.yml"), cfg); err != nil {
+		t.Fatalf("save status test configuration: %v", err)
+	}
+
+	stdoutReader, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create stdout pipe: %v", err)
+	}
+	stderrReader, stderrWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create stderr pipe: %v", err)
+	}
+	originalStdout, originalStderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = stdoutWriter, stderrWriter
+	status := checkStatus()
+	_ = stdoutWriter.Close()
+	_ = stderrWriter.Close()
+	os.Stdout, os.Stderr = originalStdout, originalStderr
+	stdout, stdoutErr := io.ReadAll(stdoutReader)
+	stderr, stderrErr := io.ReadAll(stderrReader)
+	_ = stdoutReader.Close()
+	_ = stderrReader.Close()
+	if stdoutErr != nil || stderrErr != nil {
+		t.Fatalf("read captured status streams: stdout=%v stderr=%v", stdoutErr, stderrErr)
+	}
+	if status != 1 {
+		t.Fatalf("checkStatus() = %d, want 1", status)
+	}
+	if len(stdout) != 0 {
+		t.Errorf("failed status wrote to stdout: %q", stdout)
+	}
+	if !strings.Contains(string(stderr), "Status: Not running (port 0)") {
+		t.Errorf("failed status stderr = %q, want not-running reason", stderr)
+	}
+}
+
 // TestCheckStatusRunning exercises the success-path branches of checkStatus
 // (HTTP 200, JSON decode, top-level status field print) by standing up a real
 // HTTP listener on the exact configured port and serving a synthetic
@@ -1616,7 +1554,7 @@ func TestCheckStatusUnhealthy(t *testing.T) {
 // createBackup and restoreBackup both unconditionally call
 // paths.GetDefaultDirs for the real config/data dirs regardless of whether
 // fileLocation is empty or explicit. Supplying an explicit fileLocation
-// (inside a test-owned /tmp/apimgr dir) avoids ever touching the hardcoded
+// (inside a test-owned project temp dir) avoids ever touching the hardcoded
 // /mnt/Backups/apimgr/airports default location, while still exercising the
 // real archive/extract logic against /etc/apimgr/airports and
 // /var/lib/apimgr/airports - contained by the same disposable, --rm'd, root
@@ -1840,79 +1778,6 @@ func TestCreateIncrementalBackupNotSubjectToFullBackupRetention(t *testing.T) {
 
 	if _, err := os.Stat(dailyPath); err != nil {
 		t.Errorf("daily incremental was removed by full-backup retention: %v", err)
-	}
-}
-
-func TestExtractEmailFlag(t *testing.T) {
-	tests := []struct {
-		name        string
-		args        []string
-		wantFound   bool
-		wantAction  string
-		wantAddress string
-		wantDryRun  bool
-		wantError   bool
-		wantRemain  []string
-	}{
-		{"no email keyword", []string{"--port", "8080"}, false, "", "", false, false, []string{"--port", "8080"}},
-		{"bare email", []string{"email"}, true, "", "", false, false, []string{}},
-		{"email test", []string{"email", "test"}, true, "test", "", false, false, []string{}},
-		{"email test address", []string{"email", "test", "someone@example.com"}, true, "test", "someone@example.com", false, false, []string{}},
-		{"email test --to", []string{"email", "test", "--to", "someone@example.com"}, true, "test", "someone@example.com", false, false, []string{}},
-		{"email test --to equals", []string{"email", "test", "--to=someone@example.com"}, true, "test", "someone@example.com", false, false, []string{}},
-		{"email dry run", []string{"email", "test", "--dry-run"}, true, "test", "", true, false, []string{}},
-		{"missing email recipient", []string{"email", "test", "--to"}, true, "test", "", false, true, []string{}},
-		{"email not first arg is ignored", []string{"--debug", "email", "test"}, false, "", "", false, false, []string{"--debug", "email", "test"}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			found, action, address, dryRun, remaining, parseErr := extractEmailFlag(tt.args)
-			if found != tt.wantFound {
-				t.Errorf("found = %v, want %v", found, tt.wantFound)
-			}
-			if action != tt.wantAction {
-				t.Errorf("action = %q, want %q", action, tt.wantAction)
-			}
-			if address != tt.wantAddress {
-				t.Errorf("address = %q, want %q", address, tt.wantAddress)
-			}
-			if dryRun != tt.wantDryRun {
-				t.Errorf("dryRun = %v, want %v", dryRun, tt.wantDryRun)
-			}
-			if (parseErr != nil) != tt.wantError {
-				t.Errorf("parseErr = %v, want error %v", parseErr, tt.wantError)
-			}
-			if len(remaining) != len(tt.wantRemain) {
-				t.Fatalf("remaining = %v, want %v", remaining, tt.wantRemain)
-			}
-			for i := range remaining {
-				if remaining[i] != tt.wantRemain[i] {
-					t.Errorf("remaining[%d] = %q, want %q", i, remaining[i], tt.wantRemain[i])
-				}
-			}
-		})
-	}
-}
-
-func TestNormalizeMaintenanceSubcommands(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"email", []string{"--maintenance", "email", "test", "--dry-run"}, []string{"email", "test", "--dry-run"}},
-		{"tor", []string{"--maintenance", "tor", "status"}, []string{"tor", "status"}},
-		{"inline", []string{"--maintenance=email", "test"}, []string{"email", "test"}},
-		{"other maintenance action", []string{"--maintenance", "backup"}, []string{"--maintenance", "backup"}},
-		{"other option", []string{"--debug", "email", "test"}, []string{"--debug", "email", "test"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := normalizeMaintenanceSubcommands(tt.args); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("normalizeMaintenanceSubcommands(%v) = %v, want %v", tt.args, got, tt.want)
-			}
-		})
 	}
 }
 

@@ -307,8 +307,13 @@ func resolveTrustedProxyCIDRsWithLookup(cfg *config.ApplicationConfig, lookup fu
 	}
 	cidrs := make([]string, 0, len(defaultTrustedProxyCIDRs)+len(cfg.Server.TrustedProxies.Additional))
 	cidrs = append(cidrs, defaultTrustedProxyCIDRs...)
-	if addr, err := netip.ParseAddr(strings.TrimSpace(cfg.Server.Address)); err == nil && addr.Is4() {
-		cidrs = append(cidrs, netip.PrefixFrom(addr, 24).Masked().String())
+	listenAddress := strings.Trim(strings.TrimSpace(cfg.Server.Address), "[]")
+	if addr, err := netip.ParseAddr(listenAddress); err == nil {
+		if addr.Is4() {
+			cidrs = append(cidrs, netip.PrefixFrom(addr, 24).Masked().String())
+		} else if addr.Is6() && !addr.Is4In6() {
+			cidrs = append(cidrs, netip.PrefixFrom(addr, 64).Masked().String())
+		}
 	}
 
 	for _, entry := range cfg.Server.TrustedProxies.Additional {

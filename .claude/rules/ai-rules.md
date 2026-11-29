@@ -46,7 +46,7 @@
 | Error messages | User: minimal. Operator/log: actionable. Never leak stack traces, paths, internals |
 | Naming | files `lowercase_snake.go`; public `PascalCase`; private `camelCase`; booleans `isX/hasX/canX` |
 | Commit workflow | `gitcommit --dir {dir} all` only; never plain `git commit`/`git push` |
-| TODO.AI.md | AI-owned, remove items only once resolved+committed; completion ritual on full clear |
+| TODO.AI.md | AI-owned; remove each resolved item in the same change before writing COMMIT_MESS; use the completion ritual when the list is cleared |
 | Assistant memory | Global COMMIT/NEVER/MUST rules belong in assistant session memory; `.claude/memory/` holds project-specific discoveries only |
 
 For complete details, see AI.md PART 0, PART 1.

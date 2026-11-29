@@ -65,17 +65,30 @@ func TestTrustedClientIPFromHeadersPrecedence(t *testing.T) {
 }
 
 func TestResolveTrustedProxyCIDRsIncludesListenAddressSubnet(t *testing.T) {
-	cidrs := resolveTrustedProxyCIDRs(&config.ApplicationConfig{Server: config.ServerConfig{Address: "192.168.44.17"}})
-	for _, cidr := range cidrs {
-		if cidr == "192.168.44.0/24" {
-			return
+	for _, test := range []struct {
+		address string
+		want    string
+	}{
+		{address: "192.168.44.17", want: "192.168.44.0/24"},
+		{address: "2001:db8:abcd:12::5", want: "2001:db8:abcd:12::/64"},
+		{address: "[2001:db8:abcd:12::5]", want: "2001:db8:abcd:12::/64"},
+	} {
+		cidrs := resolveTrustedProxyCIDRs(&config.ApplicationConfig{Server: config.ServerSettings{Address: test.address}})
+		found := false
+		for _, cidr := range cidrs {
+			if cidr == test.want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("trusted CIDRs %v for listen address %q do not include %q", cidrs, test.address, test.want)
 		}
 	}
-	t.Fatalf("trusted CIDRs %v do not include the listen address /24", cidrs)
 }
 
 func TestTrustedProxyDNSIsCachedThenRefreshed(t *testing.T) {
-	cfg := &config.ApplicationConfig{Server: config.ServerConfig{TrustedProxies: config.TrustedProxiesConfig{Additional: []string{"proxy.example"}}}}
+	cfg := &config.ApplicationConfig{Server: config.ServerSettings{TrustedProxies: config.TrustedProxiesConfig{Additional: []string{"proxy.example"}}}}
 	lookups := 0
 	source := newTrustedProxyCIDRCache(func() *config.ApplicationConfig { return cfg })
 	source.lookup = func(string) ([]string, error) {
@@ -111,7 +124,7 @@ func TestTrustedProxyDNSIsCachedThenRefreshed(t *testing.T) {
 }
 
 func TestBothProxyMiddlewarePathsUseRefreshedDNS(t *testing.T) {
-	cfg := &config.ApplicationConfig{Server: config.ServerConfig{TrustedProxies: config.TrustedProxiesConfig{Additional: []string{"proxy.example"}}}}
+	cfg := &config.ApplicationConfig{Server: config.ServerSettings{TrustedProxies: config.TrustedProxiesConfig{Additional: []string{"proxy.example"}}}}
 	lookups := 0
 	source := newTrustedProxyCIDRCache(func() *config.ApplicationConfig { return cfg })
 	source.lookup = func(string) ([]string, error) {

@@ -1,5 +1,5 @@
 {{define "content"}}
-<div class="container container-lg docs-ui">
+<div class="container container-lg">
     <header class="page-header">
         <h1 class="page-title">{{t "graphql.playground_title"}}</h1>
         <p class="page-lead">{{t "graphql.playground_description"}}</p>
@@ -7,7 +7,7 @@
     <section class="section-card" aria-labelledby="graphql-explorer-heading">
         <h2 id="graphql-explorer-heading">{{t "common.graphql_explorer"}}</h2>
         <div id="graphql-container">
-            <div id="graphiql" data-endpoint-url="{{.GraphQLEndpoint}}"></div>
+            <div id="graphiql" data-endpoint-url="{{.GraphQLEndpoint}}" data-editor-label="{{t "graphql.editor_label"}}"></div>
         </div>
     </section>
     <noscript>
@@ -20,4 +20,5 @@
 <script src="{{.BaseURL}}/static/vendor/graphiql/react.production.min.js?v={{.AssetStamp}}"></script>
 <script src="{{.BaseURL}}/static/vendor/graphiql/react-dom.production.min.js?v={{.AssetStamp}}"></script>
 <script src="{{.BaseURL}}/static/vendor/graphiql/graphiql.min.js?v={{.AssetStamp}}"></script>
+<script src="{{.BaseURL}}/static/js/docs-graphql.js?v={{.AssetStamp}}"></script>
 {{end}}

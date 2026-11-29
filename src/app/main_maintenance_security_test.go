@@ -69,21 +69,6 @@ func TestCanAdvanceSecurityReport(t *testing.T) {
 	}
 }
 
-func TestExtractMaintenanceSecurityPreservesOptionArguments(t *testing.T) {
-	args := []string{"--maintenance", "security", "update", "sec_0123456789abcdef", "--comment", "Needs coordinated disclosure", "--config", "/tmp/airports-config"}
-	found, action, target, remaining := extractMaintenanceFlag(args)
-	if !found || action != "security" {
-		t.Fatalf("extractMaintenanceFlag() found=%t action=%q", found, action)
-	}
-	wantTarget := strings.Join([]string{"update", "sec_0123456789abcdef", "--comment", "Needs coordinated disclosure"}, "\x00")
-	if target != wantTarget {
-		t.Fatalf("target = %q, want %q", target, wantTarget)
-	}
-	if !reflect.DeepEqual(remaining, []string{"--config", "/tmp/airports-config"}) {
-		t.Fatalf("remaining = %#v", remaining)
-	}
-}
-
 func TestSecurityMaintenanceListAndShow(t *testing.T) {
 	root := newMainTestDir(t)
 	databasePath := filepath.Join(root, "reports.db")

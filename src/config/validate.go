@@ -181,6 +181,12 @@ func validateConfig(cfg *ApplicationConfig) {
 		log.Printf("warning: invalid web.ui.theme %q, using default %q", cfg.Web.UI.Theme, def.Web.UI.Theme)
 		cfg.Web.UI.Theme = def.Web.UI.Theme
 	}
+	if cfg.Web.Reports.RateLimitPerMinute <= 0 {
+		cfg.Web.Reports.RateLimitPerMinute = def.Web.Reports.RateLimitPerMinute
+	}
+	if cfg.Web.Reports.RateLimitPerIPBurst <= 0 {
+		cfg.Web.Reports.RateLimitPerIPBurst = def.Web.Reports.RateLimitPerIPBurst
+	}
 	if accent := strings.TrimSpace(cfg.Web.UI.Accent); accent != "" && !accentColorValidationPattern.MatchString(accent) {
 		log.Printf("warning: invalid web.ui.accent %q, using the built-in accent", accent)
 		cfg.Web.UI.Accent = ""
@@ -196,6 +202,16 @@ func validateConfig(cfg *ApplicationConfig) {
 	validateSchedulerSchedules(&cfg.Server.Scheduler.Tasks, def.Server.Scheduler.Tasks)
 	validateDiskLowConfig(&cfg.Server.Notifications.DiskLow, def.Server.Notifications.DiskLow)
 	validateDatabaseErrorConfig(&cfg.Server.Notifications.DatabaseError, def.Server.Notifications.DatabaseError)
+	if cfg.Server.Notifications.WebUI.Duration < 0 {
+		log.Printf("warning: invalid server.notifications.webui.duration %d, using default %d",
+			cfg.Server.Notifications.WebUI.Duration, def.Server.Notifications.WebUI.Duration)
+		cfg.Server.Notifications.WebUI.Duration = def.Server.Notifications.WebUI.Duration
+	}
+	if cfg.Server.Notifications.WebUI.WarningDuration < 0 {
+		log.Printf("warning: invalid server.notifications.webui.warning_duration %d, using default %d",
+			cfg.Server.Notifications.WebUI.WarningDuration, def.Server.Notifications.WebUI.WarningDuration)
+		cfg.Server.Notifications.WebUI.WarningDuration = def.Server.Notifications.WebUI.WarningDuration
+	}
 
 	if normalized, ok := NormalizeBaseURL(cfg.Server.BaseURL); ok {
 		cfg.Server.BaseURL = normalized
@@ -226,6 +242,8 @@ func validateConfig(cfg *ApplicationConfig) {
 			cfg.Server.Database.Pool.MaxIdle, def.Server.Database.Pool.MaxIdle)
 		cfg.Server.Database.Pool.MaxIdle = def.Server.Database.Pool.MaxIdle
 	}
+	validateDatabaseDriver(&cfg.Server.Database, def.Server.Database.Driver)
+	validateDatabaseCache(&cfg.Server.Database.Cache, cfg.Server.Database.Driver, def.Server.Database.Cache)
 
 	if cfg.Server.Cache.PoolSize <= 0 {
 		log.Printf("warning: invalid server.cache.pool_size %d, using default %d",
@@ -269,6 +287,36 @@ func validateConfig(cfg *ApplicationConfig) {
 				i, msg.Type, "info")
 			msg.Type = "info"
 		}
+	}
+}
+
+func validateDatabaseDriver(cfg *DatabaseConfig, defaultDriver string) {
+	switch strings.ToLower(strings.TrimSpace(cfg.Driver)) {
+	case "sqlite", "sqlite2", "sqlite3":
+		cfg.Driver = "sqlite"
+	case "libsql", "turso":
+		cfg.Driver = "libsql"
+	default:
+		log.Printf("warning: invalid server.database.driver %q, using default %q", cfg.Driver, defaultDriver)
+		cfg.Driver = defaultDriver
+	}
+}
+
+func validateDatabaseCache(cfg *DatabaseCacheConfig, driver string, defaults DatabaseCacheConfig) {
+	if cfg.Enabled && driver != "libsql" {
+		log.Printf("warning: server.database.cache.enabled requires the libsql driver, disabling the cache")
+		cfg.Enabled = false
+	}
+	if strings.TrimSpace(cfg.Path) != "" {
+		cfg.Path = strings.TrimSpace(cfg.Path)
+	}
+	if duration, err := time.ParseDuration(strings.TrimSpace(cfg.SyncInterval)); err != nil || duration <= 0 {
+		log.Printf("warning: invalid server.database.cache.sync_interval %q, using default %q", cfg.SyncInterval, defaults.SyncInterval)
+		cfg.SyncInterval = defaults.SyncInterval
+	}
+	if duration, err := time.ParseDuration(strings.TrimSpace(cfg.MaxAge)); err != nil || duration <= 0 {
+		log.Printf("warning: invalid server.database.cache.max_age %q, using default %q", cfg.MaxAge, defaults.MaxAge)
+		cfg.MaxAge = defaults.MaxAge
 	}
 }
 

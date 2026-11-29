@@ -60,6 +60,8 @@ func runMaintenanceSecurity(configDir, rawArgs string) error {
 		defaultConfigDir, _, _ := paths.GetDefaultDirs(ProjectName)
 		configDir = firstNonEmpty(os.Getenv("CONFIG_DIR"), defaultConfigDir)
 	}
+	_, defaultDataDir, _ := paths.GetDefaultDirs(ProjectName)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
 	cfg, err := config.LoadApplicationConfig(filepath.Join(configDir, "server.yml"))
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
@@ -73,7 +75,7 @@ func runMaintenanceSecurity(configDir, rawArgs string) error {
 			return errors.New("security maintenance denied: invalid operator token")
 		}
 	}
-	database, err := db.OpenStore(cfg.Server.Database, ProjectName)
+	database, err := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if err != nil {
 		return fmt.Errorf("open server database: %w", err)
 	}

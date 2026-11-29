@@ -13,11 +13,11 @@ import (
 // structure, and registers cleanup.
 func newScratchDir(t *testing.T) string {
 	t.Helper()
-	orgBase := filepath.Join(os.TempDir(), "apimgr")
-	if err := os.MkdirAll(orgBase, 0o755); err != nil {
+	orgBase := filepath.Join(os.TempDir(), OrgName)
+	if err := os.MkdirAll(orgBase, 0o700); err != nil {
 		t.Fatalf("MkdirAll(%q): %v", orgBase, err)
 	}
-	dir, err := os.MkdirTemp(orgBase, "airports-")
+	dir, err := os.MkdirTemp(orgBase, InternalName+"-")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
@@ -25,6 +25,27 @@ func newScratchDir(t *testing.T) string {
 		_ = os.RemoveAll(dir)
 	})
 	return dir
+}
+
+func TestCreateTempDirUsesPrivateProjectNamespace(t *testing.T) {
+	root := newScratchDir(t)
+	t.Setenv("TMPDIR", root)
+	dir, err := CreateTempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	wantParent := filepath.Join(root, OrgName)
+	if filepath.Dir(dir) != wantParent || !strings.HasPrefix(filepath.Base(dir), InternalName+"-") {
+		t.Fatalf("CreateTempDir() = %q, want child of %q with %q prefix", dir, wantParent, InternalName)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Fatalf("temp directory permissions = %04o, want 0700", got)
+	}
 }
 
 // TestGetDefaultDirs_CurrentPrivilege exercises the branch that actually

@@ -607,11 +607,7 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 
 	dbPath := findServerDB(opts.DataDir, opts.ConfigDir)
 	if dbPath != "" || opts.DatabaseSnapshot != nil {
-		tempRoot := filepath.Join(os.TempDir(), paths.OrgName)
-		if err := os.MkdirAll(tempRoot, 0o700); err != nil {
-			return nil, nil, fmt.Errorf("create snapshot temp root: %w", err)
-		}
-		snapshotDir, err := os.MkdirTemp(tempRoot, "airports-")
+		snapshotDir, err := paths.CreateTempDir()
 		if err != nil {
 			return nil, nil, fmt.Errorf("create snapshot temp directory: %w", err)
 		}
@@ -818,11 +814,7 @@ func VerifyWithLimits(path string, password string, limits RestoreLimits) error 
 		return fmt.Errorf("verify: %w", err)
 	}
 
-	baseDir := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(baseDir, 0o755); err != nil {
-		return fmt.Errorf("verify: content extraction: create temp base: %w", err)
-	}
-	extractDir, err := os.MkdirTemp(baseDir, "airports-verify-*")
+	extractDir, err := paths.CreateTempDir()
 	if err != nil {
 		return fmt.Errorf("verify: content extraction: create temp dir: %w", err)
 	}

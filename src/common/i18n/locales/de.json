@@ -275,11 +275,13 @@
     "err_geoip_lookup_failed": "GeoIP-Suche für {ip} fehlgeschlagen",
     "err_unsupported_query": "nicht unterstützte Abfrage — unterstützt: airport(code:), nearby(lat:, lon:, radius:), airports(limit:, page:), search(q:, limit:, page:), within(latMin:, latMax:, lonMin:, lonMax:), autocomplete(q:, limit:), countries, states(country:), stats, geoip(ip:)",
     "editor_welcome": "Willkommen bei der Airports-GraphQL-API",
-    "editor_run_hint": "Klicken Sie auf „Ausführen“, um eine Abfrage zu starten"
+    "editor_run_hint": "Klicken Sie auf „Ausführen“, um eine Abfrage zu starten",
+    "editor_label": "GraphQL-Abfrageeditor"
   },
   "swagger": {
     "page_title": "API-Dokumentation",
     "page_description": "Erkunden Sie die Airports-REST-API und führen Sie Anfragen an diesen Server aus.",
+    "server_select_label": "API-Server",
     "info_description": "API für weltweite Flughafenstandortinformationen mit GeoIP-Integration",
     "route_description": "Operation aus den auf diesem Server aktiven Routen generiert.",
     "tag_airports": "Flughafendaten-Endpunkte",
@@ -465,7 +467,7 @@
     "attribution_heading": "Datenquellen-Nennung",
     "license_version": "Lizenz: {license} · Version: {version}",
     "tagline": "Globale Referenzdaten zu Flughäfen.",
-    "description": "Airports ist eine vollständige Go-Webanwendung, die umfassende Informationen zu Flughäfen weltweit bereitstellt. Sie liefert Daten zu mehr als 48.071 Flughäfen — ICAO-/IATA-Codes, Namen, Stadt, Land, Koordinaten, Höhe und Typ — über eine versionierte REST-API, einen GraphQL-Endpunkt und eine serverseitig gerenderte Weboberfläche.",
+    "description": "Airports ist eine vollständige Go-Webanwendung, die umfassende Informationen zu Flughäfen weltweit bereitstellt. Sie liefert Daten zu mehr als 48.069 Flughäfen — ICAO-/IATA-Codes, Namen, Stadt, Land, Koordinaten, Höhe und Typ — über eine versionierte REST-API, einen GraphQL-Endpunkt und eine serverseitig gerenderte Weboberfläche.",
     "feature_rest": "Schreibgeschützte REST-API mit JSON-, CSV- und GeoJSON-Exporten",
     "feature_graphql": "GraphQL-Endpunkt mit interaktivem Playground",
     "feature_swagger": "OpenAPI-/Swagger-Dokumentation",
@@ -475,8 +477,8 @@
     "feature_cli": "CLI-Client (airports-cli) für die Terminalnutzung",
     "feature_binary": "Einzelne eigenständige statische Binärdatei",
     "asn_attribution": "ASN- und Länderdaten werden von iptoasn.com (PDDL) bereitgestellt.",
-    "airport_data_snapshot": "Quelle: OurAirports, Commit a537e082ac8c8fe6ab509df1f128cc6704fe73c1, abgerufen am 2026-11-26. 48.071 kleine, mittlere und große Flughäfen; Hubschrauberlandeplätze, Wasserflugplätze, Ballonhäfen und geschlossene Anlagen sind ausgeschlossen.",
-    "airport_timezone_attribution": "Zeitzonendaten: mwgg/Airports, Commit a89e4e0dda9d9878337e2da190ebe1ef1d6af705, abgerufen am 2026-11-26. Die README nennt TimeZoneDB und TimeAPI; ohne verfügbare Zeitzone wird das Feld ausgelassen."
+    "airport_data_snapshot": "Quelle: OurAirports, Commit a9426f7711df70678dfb745ceaa3d8891bf98328, abgerufen am 2026-11-27. 48.069 kleine, mittlere und große Flughäfen; Hubschrauberlandeplätze, Wasserflugplätze, Ballonhäfen und geschlossene Anlagen sind ausgeschlossen.",
+    "airport_timezone_attribution": "Zeitzonendaten: mwgg/Airports, Commit a89e4e0dda9d9878337e2da190ebe1ef1d6af705, abgerufen am 2026-11-27. Die README nennt TimeZoneDB und TimeAPI; ohne verfügbare Zeitzone wird das Feld ausgelassen."
   },
   "contact": {
     "honeypot_label": "Dieses Feld leer lassen",
@@ -841,7 +843,7 @@
     "research_heading": "Sicherheitsforschung",
     "researchers_heading": "Anerkannte Forscher",
     "security_email_fallback": "Kontaktieren Sie das Projekt über seinen Sicherheitsmeldekanal.",
-    "security_txt_link": "security.txt",
+    "security_txt_link": "Sicherheitskontaktdatei",
     "severity_label": "Schweregrad",
     "status_heading": "Status melden",
     "status_label": "Status",
@@ -867,6 +869,7 @@
     "policy_page_link": "Sicherheitsseite"
   },
   "preferences": {
+    "page_title": "Website-Einstellungen",
     "language": "Sprache",
     "automatic_detected": "Automatisch ({language})",
     "save": "Einstellungen speichern",
@@ -908,6 +911,9 @@
     "rotate": "Rotieren",
     "create_linked": "Verknüpften Token erstellen",
     "name": "Name",
+    "scope": "Zugriff",
+    "scope_read": "Nur lesen",
+    "scope_read_write": "Lesen und schreiben",
     "name_example": "Zum Beispiel: MCP-Client",
     "expiry": "Ablauf",
     "expiry_never": "Nie",

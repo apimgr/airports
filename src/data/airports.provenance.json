@@ -6,11 +6,11 @@
       "airports.csv",
       "regions.csv"
     ],
-    "version": "a537e082ac8c8fe6ab509df1f128cc6704fe73c1",
-    "retrieved_at": "2026-11-26",
+    "version": "a9426f7711df70678dfb745ceaa3d8891bf98328",
+    "retrieved_at": "2026-11-27",
     "license": "Public Domain",
     "sha256": {
-      "airports.csv": "87a8ff07a823702153d4e5d4caa72148633812fb8c9a9cd81fca610ff3c112bf",
+      "airports.csv": "b6ae8329691c9fc7b89d840e386fe65a9986e125c808cf885ae73e1ecb18aea8",
       "regions.csv": "9220d6582b804cfdec8432e5bb21456699c9df8969bf5d8886beb62ff0b1318b"
     }
   },
@@ -19,7 +19,7 @@
     "url": "https://github.com/mwgg/Airports",
     "file": "airports.json",
     "version": "a89e4e0dda9d9878337e2da190ebe1ef1d6af705",
-    "retrieved_at": "2026-11-26",
+    "retrieved_at": "2026-11-27",
     "license": "MIT",
     "sha256": "a7754cbe722ea21f0f9ab1ef07f4f07ee1e85b9cc99191ebde0b49fabb3c149a",
     "upstream_lineage": "mwgg/Airports README says timezone values were initially sourced from TimeZoneDB and updated using TimeAPI."
@@ -37,8 +37,8 @@
       "closed"
     ],
     "timezone_join": "OurAirports ident to mwgg/Airports object key; empty when unmatched",
-    "records": 48071,
-    "timezone_records": 24582,
-    "airport_json_sha256": "8093e6d52f8709252790eb43e17474c5ef4132d65be2755561b36586e4e91cf0"
+    "records": 48069,
+    "timezone_records": 24581,
+    "airport_json_sha256": "e53861563ca165cd38c57613310f133115ed61f638b81f20e3860c7e8966e551"
   }
 }

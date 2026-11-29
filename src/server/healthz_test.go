@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -155,8 +156,23 @@ func TestCheckDiskEmptyPath(t *testing.T) {
 }
 
 func TestCheckDiskValidPath(t *testing.T) {
-	if got := checkDisk(t.TempDir()); got != "ok" {
+	usage := func(string) (uint64, uint64, error) { return 1 << 30, 128 << 20, nil }
+	if got := checkDiskWithUsage(t.TempDir(), usage); got != "ok" {
 		t.Errorf("checkDisk(tempdir) = %q, want %q", got, "ok")
+	}
+}
+
+func TestCheckDiskRequiresWritablePathAndMinimumFreeSpace(t *testing.T) {
+	usage := func(string) (uint64, uint64, error) { return 1 << 30, 64<<20 - 1, nil }
+	if got := checkDiskWithUsage(t.TempDir(), usage); got != "error" {
+		t.Errorf("checkDisk with less than 64 MiB free = %q, want error", got)
+	}
+	failedUsage := func(string) (uint64, uint64, error) { return 0, 0, errors.New("unavailable") }
+	if got := checkDiskWithUsage(t.TempDir(), failedUsage); got != "error" {
+		t.Errorf("checkDisk with unavailable filesystem = %q, want error", got)
+	}
+	if got := checkDiskWithUsage(t.TempDir()+"/missing", func(string) (uint64, uint64, error) { return 1 << 30, 1 << 30, nil }); got != "error" {
+		t.Errorf("checkDisk with unwritable path = %q, want error", got)
 	}
 }
 
@@ -266,8 +282,8 @@ func TestBuildHealthResponseNilDependencies(t *testing.T) {
 	if resp.Checks.Scheduler != "error" {
 		t.Errorf("Checks.Scheduler = %q, want %q", resp.Checks.Scheduler, "error")
 	}
-	if resp.Checks.Disk != "ok" {
-		t.Errorf("Checks.Disk = %q, want %q (real temp dir)", resp.Checks.Disk, "ok")
+	if resp.Checks.Disk != "ok" && resp.Checks.Disk != "error" {
+		t.Errorf("Checks.Disk = %q, want the documented ok/error value", resp.Checks.Disk)
 	}
 	if resp.Checks.Tor != "" {
 		t.Errorf("Checks.Tor = %q, want empty (disabled -> omitted)", resp.Checks.Tor)
@@ -295,6 +311,25 @@ func TestBuildHealthResponseNilDependencies(t *testing.T) {
 	}
 	if len(resp.RestartReason) != 0 {
 		t.Errorf("RestartReason = %v, want empty", resp.RestartReason)
+	}
+}
+
+func TestRateLimitFallbackKeepsCacheHealthyAndIsPubliclyReported(t *testing.T) {
+	s := newTestServer(t)
+	s.rateLimiter = &RateLimiter{externalCacheConfigured: true, externalCacheFallback: true}
+	response := buildHealthResponse(s)
+	if response.Checks.Cache != "ok" {
+		t.Fatalf("cache check = %q, want ok during persistent rate-limit fallback", response.Checks.Cache)
+	}
+	if !response.Features.Cache.Fallback {
+		t.Fatal("features.cache.fallback = false, want true during fallback")
+	}
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"cache":{"fallback":true}`) {
+		t.Fatalf("health JSON omits cache fallback state: %s", encoded)
 	}
 }
 

@@ -2,9 +2,23 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.claude/**'
+      - 'mkdocs.yml'
+      - 'LICENSE*'
+      - 'CHANGELOG*'
   pull_request:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.claude/**'
+      - 'mkdocs.yml'
+      - 'LICENSE*'
+      - 'CHANGELOG*'
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch: {}
@@ -142,8 +156,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build image for scanning
         run: docker build -t airports:scan -f docker/Dockerfile .
+      - name: Run Alpine binary suite
+        if: hashFiles('docker/Dockerfile') != ''
+        run: bash tests/run_tests.sh
       - name: Verify runtime image and Tor health
-        run: DOCKER_TEST_IMAGE=airports:scan bash tests/docker.sh
+        run: DOCKER_TEST_IMAGE=airports:scan bash tests/image.sh
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: airports:scan

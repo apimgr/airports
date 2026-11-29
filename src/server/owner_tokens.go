@@ -45,6 +45,7 @@ const (
 var (
 	errOwnerTokenUnauthorized = errors.New("owner token authorization failed")
 	errOwnerTokenInput        = errors.New("invalid token management input")
+	errOwnerTokenConflict     = errors.New("owner token conflicts with existing state")
 )
 
 // ownerTokenRecord contains the public token metadata returned to the owner.
@@ -52,6 +53,7 @@ type ownerTokenRecord struct {
 	ID             string `json:"id"`
 	Kind           string `json:"kind"`
 	Name           string `json:"name,omitempty"`
+	Scope          string `json:"scope"`
 	Prefix         string `json:"prefix"`
 	CreatedAt      int64  `json:"created_at"`
 	LastUsedAt     *int64 `json:"last_used_at,omitempty"`
@@ -70,6 +72,7 @@ type ownerTokenIdentity struct {
 	ID     string
 	Owner  string
 	Kind   string
+	Scope  string
 	Prefix string
 }
 
@@ -80,15 +83,25 @@ type ownerTokenDB interface {
 }
 
 func (s *Server) ensureOwnerTokenSchema() error {
+	if s.config != nil {
+		return ensureOwnerTokenSchemaWithCookieMaxAge(s.db, s.config.Server.Tokens.CookieMaxAge)
+	}
 	return ensureOwnerTokenSchema(s.db)
 }
 
 // InitializeOwnerTokenSchema prepares owner identity storage during server startup.
-func InitializeOwnerTokenSchema(db dbpkg.Handle) error {
+func InitializeOwnerTokenSchema(db dbpkg.Handle, cookieMaxAge ...string) error {
+	if len(cookieMaxAge) > 0 {
+		return ensureOwnerTokenSchemaWithCookieMaxAge(db, cookieMaxAge[0])
+	}
 	return ensureOwnerTokenSchema(db)
 }
 
 func ensureOwnerTokenSchema(db dbpkg.Handle) error {
+	return ensureOwnerTokenSchemaWithCookieMaxAge(db, config.DefaultApplicationConfig().Server.Tokens.CookieMaxAge)
+}
+
+func ensureOwnerTokenSchemaWithCookieMaxAge(db dbpkg.Handle, cookieMaxAge string) error {
 	if db == nil {
 		return errors.New("owner token database is unavailable")
 	}
@@ -103,6 +116,7 @@ func ensureOwnerTokenSchema(db dbpkg.Handle) error {
 			owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
 			kind TEXT NOT NULL CHECK (kind IN ('primary', 'linked')),
 			name TEXT,
+			scope TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global')),
 			token_hash TEXT NOT NULL UNIQUE,
 			token_prefix TEXT NOT NULL,
 			token_last4 TEXT NOT NULL,
@@ -118,6 +132,11 @@ func ensureOwnerTokenSchema(db dbpkg.Handle) error {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			started_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS server_state (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_primary ON api_tokens(owner_id) WHERE kind = 'primary' AND revoked_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash)`,
 		`CREATE INDEX IF NOT EXISTS idx_api_tokens_prefix ON api_tokens(token_prefix)`,
@@ -130,11 +149,58 @@ func ensureOwnerTokenSchema(db dbpkg.Handle) error {
 			return fmt.Errorf("create owner token schema: %w", err)
 		}
 	}
+	columns, err := db.Query(`PRAGMA table_info(api_tokens)`)
+	if err != nil {
+		return fmt.Errorf("inspect owner token schema: %w", err)
+	}
+	hasScope := false
+	for columns.Next() {
+		var cid, notNull, primaryKey int
+		var name, typeName string
+		var defaultValue any
+		if err := columns.Scan(&cid, &name, &typeName, &notNull, &defaultValue, &primaryKey); err != nil {
+			_ = columns.Close()
+			return fmt.Errorf("read owner token schema: %w", err)
+		}
+		if name == "scope" {
+			hasScope = true
+		}
+	}
+	if err := columns.Err(); err != nil {
+		_ = columns.Close()
+		return fmt.Errorf("read owner token schema: %w", err)
+	}
+	if err := columns.Close(); err != nil {
+		return fmt.Errorf("close owner token schema: %w", err)
+	}
+	if !hasScope {
+		if _, err := db.Exec(`ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))`); err != nil {
+			return fmt.Errorf("add owner token scope: %w", err)
+		}
+		if _, err := db.Exec(`UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`); err != nil {
+			return fmt.Errorf("upgrade primary token scopes: %w", err)
+		}
+	}
 	if _, err := ownerTokenIDColumn(db); err != nil {
 		return fmt.Errorf("migrate owner token identifiers: %w", err)
 	}
-	if _, err := db.Exec(`INSERT INTO owner_cookie_migrations(id, started_at) VALUES(1, ?) ON CONFLICT(id) DO NOTHING`, time.Now().Unix()); err != nil {
+	if _, err := db.Exec(`INSERT INTO owner_cookie_migrations(id, started_at) VALUES(1, ?) ON CONFLICT(id) DO NOTHING`, time.Now().UTC().Unix()); err != nil {
 		return fmt.Errorf("record owner cookie migration start: %w", err)
+	}
+	var startedAt int64
+	if err := db.QueryRow(`SELECT started_at FROM owner_cookie_migrations WHERE id = 1`).Scan(&startedAt); err != nil {
+		return fmt.Errorf("read owner cookie migration start: %w", err)
+	}
+	started := time.Unix(startedAt, 0).UTC()
+	window, err := json.Marshal(struct {
+		StartedAt string `json:"started_at"`
+		ExpiresAt string `json:"expires_at"`
+	}{started.Format(time.RFC3339), started.Add(time.Duration(ownerCookieMaxAge(cookieMaxAge)) * time.Second).Format(time.RFC3339)})
+	if err != nil {
+		return fmt.Errorf("encode owner cookie migration window: %w", err)
+	}
+	if _, err := db.Exec(`INSERT INTO server_state(key, value) VALUES('owner_cookie_legacy_window', ?) ON CONFLICT(key) DO NOTHING`, string(window)); err != nil {
+		return fmt.Errorf("record owner cookie migration window: %w", err)
 	}
 	if _, err := db.Exec(`INSERT INTO owners(id) VALUES('system') ON CONFLICT(id) DO NOTHING`); err != nil {
 		return fmt.Errorf("create system owner: %w", err)
@@ -248,7 +314,7 @@ func validOwnerTokenID(value string) bool {
 	return err == nil && id.Version() == 7 && id.String() == value
 }
 
-func insertOwnerToken(database ownerTokenDB, owner, kind, name, token, ciphertext string, expires any) error {
+func insertOwnerToken(database ownerTokenDB, owner, kind, name, scope, token, ciphertext string, expires any) error {
 	column, err := ownerTokenIDColumn(database)
 	if err != nil {
 		return err
@@ -258,10 +324,10 @@ func insertOwnerToken(database ownerTokenDB, owner, kind, name, token, ciphertex
 		return err
 	}
 	if column == "public_id" {
-		_, err = database.Exec(`INSERT INTO api_tokens (public_id, owner_id, kind, name, token_hash, token_prefix, token_last4, token_enc, expires_at) VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)`, id, owner, kind, name, tokenHash(token), tokenDisplayPrefix(token), tokenDisplaySuffix(token), ciphertext, expires)
+		_, err = database.Exec(`INSERT INTO api_tokens (public_id, owner_id, kind, name, scope, token_hash, token_prefix, token_last4, token_enc, expires_at) VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`, id, owner, kind, name, scope, tokenHash(token), tokenDisplayPrefix(token), tokenDisplaySuffix(token), ciphertext, expires)
 		return err
 	}
-	_, err = database.Exec(`INSERT INTO api_tokens (id, owner_id, kind, name, token_hash, token_prefix, token_last4, token_enc, expires_at) VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)`, id, owner, kind, name, tokenHash(token), tokenDisplayPrefix(token), tokenDisplaySuffix(token), ciphertext, expires)
+	_, err = database.Exec(`INSERT INTO api_tokens (id, owner_id, kind, name, scope, token_hash, token_prefix, token_last4, token_enc, expires_at) VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`, id, owner, kind, name, scope, tokenHash(token), tokenDisplayPrefix(token), tokenDisplaySuffix(token), ciphertext, expires)
 	return err
 }
 
@@ -472,9 +538,9 @@ func (s *Server) validateOwnerToken(raw string) (ownerID string, kind string, ok
 	}
 	var expires sql.NullInt64
 	var revoked sql.NullInt64
-	err = s.db.QueryRow(fmt.Sprintf(`SELECT %s, owner_id, kind, token_prefix, expires_at, revoked_at
+	err = s.db.QueryRow(fmt.Sprintf(`SELECT %s, owner_id, kind, token_prefix, scope, expires_at, revoked_at
 		FROM api_tokens WHERE token_hash = ?`, idColumn), hash).
-		Scan(&identity.ID, &identity.Owner, &identity.Kind, &identity.Prefix, &expires, &revoked)
+		Scan(&identity.ID, &identity.Owner, &identity.Kind, &identity.Prefix, &identity.Scope, &expires, &revoked)
 	if err != nil || revoked.Valid || (expires.Valid && expires.Int64 <= time.Now().Unix()) {
 		return "", "", false
 	}
@@ -502,10 +568,12 @@ func (s *Server) ownerTokenFromBearer(r *http.Request, primaryOnly bool) (*owner
 	if err != nil {
 		return nil, false
 	}
-	if err := s.db.QueryRow(fmt.Sprintf(`SELECT %s, token_prefix FROM api_tokens WHERE token_hash = ?`, idColumn), tokenHash(raw)).Scan(&identity.ID, &identity.Prefix); err != nil {
+	if err := s.db.QueryRow(fmt.Sprintf(`SELECT %s, token_prefix, scope FROM api_tokens WHERE token_hash = ?`, idColumn), tokenHash(raw)).Scan(&identity.ID, &identity.Prefix, &identity.Scope); err != nil {
 		return nil, false
 	}
-	_ = primaryOnly
+	if primaryOnly && identity.Kind != "primary" && identity.Kind != "operator" {
+		return nil, false
+	}
 	return &identity, true
 }
 
@@ -562,7 +630,7 @@ func (s *Server) issueOwnerToken() (ownerResult, tokenResult string, resultErr e
 		if _, err := tx.Exec(`INSERT INTO owners (id) VALUES (?)`, ownerID); err != nil {
 			return err
 		}
-		if err := insertOwnerToken(tx, ownerID, "primary", "", token, ciphertext, nil); err != nil {
+		if err := insertOwnerToken(tx, ownerID, "primary", "", "global", token, ciphertext, nil); err != nil {
 			return err
 		}
 		return nil
@@ -694,8 +762,15 @@ func (s *Server) logOwnerTokenDecryptFailure(id string) {
 	}
 }
 
-func (s *Server) createLinkedOwnerToken(owner string, name, expiry string) (string, error) {
+func (s *Server) createLinkedOwnerToken(owner string, name, scope, expiry string) (string, error) {
 	name = strings.TrimSpace(name)
+	scope = strings.TrimSpace(scope)
+	if scope == "" {
+		scope = "read-write"
+	}
+	if scope != "read" && scope != "read-write" {
+		return "", errOwnerTokenInput
+	}
 	if strings.TrimSpace(expiry) == "custom" {
 		return "", errOwnerTokenInput
 	}
@@ -718,14 +793,14 @@ func (s *Server) createLinkedOwnerToken(owner string, name, expiry string) (stri
 		return "", err
 	}
 	if count >= limit {
-		return "", errOwnerTokenInput
+		return "", errOwnerTokenConflict
 	}
 	var duplicate int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND name = ? AND revoked_at IS NULL`, owner, name).Scan(&duplicate); err != nil {
 		return "", err
 	}
 	if duplicate != 0 {
-		return "", errOwnerTokenInput
+		return "", errOwnerTokenConflict
 	}
 	token, err := newOwnerTokenValue()
 	if err != nil {
@@ -739,7 +814,7 @@ func (s *Server) createLinkedOwnerToken(owner string, name, expiry string) (stri
 	if expiresAt != nil {
 		expires = *expiresAt
 	}
-	if err := insertOwnerToken(s.db, owner, "linked", name, token, ciphertext, expires); err != nil {
+	if err := insertOwnerToken(s.db, owner, "linked", name, scope, token, ciphertext, expires); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -753,7 +828,7 @@ func (s *Server) ownerTokenRecords(owner string) (records []ownerTokenRecord, re
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(fmt.Sprintf(`SELECT %s, kind, COALESCE(name,''), token_prefix, token_last4, created_at, last_used_at, expires_at, revoked_at
+	rows, err := s.db.Query(fmt.Sprintf(`SELECT %s, kind, COALESCE(name,''), scope, token_prefix, token_last4, created_at, last_used_at, expires_at, revoked_at
 		FROM api_tokens WHERE owner_id = ? ORDER BY CASE kind WHEN 'primary' THEN 0 ELSE 1 END, created_at DESC, %s DESC`, idColumn, idColumn), owner)
 	if err != nil {
 		return nil, err
@@ -769,7 +844,7 @@ func (s *Server) ownerTokenRecords(owner string) (records []ownerTokenRecord, re
 		var item ownerTokenRecord
 		var lastUsed, expires, revoked sql.NullInt64
 		var suffix string
-		if err := rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Prefix, &suffix, &item.CreatedAt, &lastUsed, &expires, &revoked); err != nil {
+		if err := rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Scope, &item.Prefix, &suffix, &item.CreatedAt, &lastUsed, &expires, &revoked); err != nil {
 			return nil, err
 		}
 		if lastUsed.Valid {
@@ -1023,11 +1098,18 @@ func (s *Server) legacyOwnerCookieMigrationActive() bool {
 	if s == nil || s.db == nil || s.ensureOwnerTokenSchema() != nil {
 		return false
 	}
-	var startedAt int64
-	if err := s.db.QueryRow(`SELECT started_at FROM owner_cookie_migrations WHERE id = 1`).Scan(&startedAt); err != nil {
+	var value string
+	if err := s.db.QueryRow(`SELECT value FROM server_state WHERE key = 'owner_cookie_legacy_window'`).Scan(&value); err != nil {
 		return false
 	}
-	return time.Now().Unix() <= startedAt+int64(ownerCookieMaxAge(s.config.Server.Tokens.CookieMaxAge))
+	var window struct {
+		ExpiresAt string `json:"expires_at"`
+	}
+	if json.Unmarshal([]byte(value), &window) != nil {
+		return false
+	}
+	expires, err := time.Parse(time.RFC3339, window.ExpiresAt)
+	return err == nil && time.Now().UTC().Before(expires)
 }
 
 func requestHasLegacyOwnerCookie(r *http.Request) bool {
@@ -1118,11 +1200,12 @@ func parseOwnerTokenExpiry(value string) (*int64, error) {
 	case "1y":
 		return int64Pointer(time.Now().Add(365 * 24 * time.Hour).Unix()), nil
 	}
-	parsed, err := time.Parse("2006-01-02", value)
-	if err != nil || parsed.Before(time.Now().Add(-24*time.Hour)) {
+	parsed, err := time.ParseInLocation("2006-01-02", value, time.UTC)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	if err != nil || parsed.Before(today) {
 		return nil, errOwnerTokenInput
 	}
-	return int64Pointer(parsed.Add(24*time.Hour - time.Second).Unix()), nil
+	return int64Pointer(parsed.Add(24 * time.Hour).Unix()), nil
 }
 
 func int64Pointer(value int64) *int64 { return &value }
@@ -1277,7 +1360,9 @@ func decodeOwnerTokenForm(r *http.Request, target interface{}) error {
 		return errOwnerTokenInput
 	}
 	values.Name = r.FormValue("name")
+	values.Scope = r.FormValue("scope")
 	values.Expiry = r.FormValue("expiry")
+	values.Expires = r.FormValue("expires")
 	values.ExpiresOn = r.FormValue("expires_on")
 	values.Token = r.FormValue("token")
 	values.Confirm = r.FormValue("confirm")
@@ -1286,17 +1371,39 @@ func decodeOwnerTokenForm(r *http.Request, target interface{}) error {
 
 type ownerTokenInput struct {
 	Name      string `json:"name"`
-	Expiry    string `json:"expiry"`
+	Scope     string `json:"scope"`
+	Expiry    string `json:"-"`
+	Expires   string `json:"expires"`
 	ExpiresOn string `json:"expires_on"`
 	Token     string `json:"token"`
 	Confirm   string `json:"confirm"`
 }
 
 func (input ownerTokenInput) expiryValue() string {
+	if strings.TrimSpace(input.Expires) != "" {
+		return strings.TrimSpace(input.Expires)
+	}
 	if strings.TrimSpace(input.Expiry) == "custom" {
 		return strings.TrimSpace(input.ExpiresOn)
 	}
-	return input.Expiry
+	if strings.TrimSpace(input.Expiry) != "" {
+		return strings.TrimSpace(input.Expiry)
+	}
+	return strings.TrimSpace(input.ExpiresOn)
+}
+
+func (input ownerTokenInput) hasConflictingExpiryFields() bool {
+	if strings.TrimSpace(input.Expires) != "" && strings.TrimSpace(input.ExpiresOn) != "" {
+		return true
+	}
+	return strings.TrimSpace(input.Expires) != "" && strings.TrimSpace(input.Expiry) != ""
+}
+
+func (input ownerTokenInput) scopeValue() string {
+	if strings.TrimSpace(input.Scope) == "" {
+		return "read-write"
+	}
+	return strings.TrimSpace(input.Scope)
 }
 
 func (s *Server) handleOwnerTokenIssueAPI(w http.ResponseWriter, r *http.Request) {
@@ -1322,7 +1429,7 @@ func (s *Server) handleOwnerTokenIssueAPI(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleOwnerTokenListAPI(w http.ResponseWriter, r *http.Request) {
-	identity, ok := s.ownerTokenFromBearer(r, true)
+	identity, ok := s.ownerTokenFromBearer(r, false)
 	if !ok {
 		if s.enforceOwnerTokenAuthFailure(w, r) {
 			return
@@ -1339,7 +1446,68 @@ func (s *Server) handleOwnerTokenListAPI(w http.ResponseWriter, r *http.Request)
 		s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", i18n.TranslateText(i18n.FromContext(r.Context()), "errors.internal"))
 		return
 	}
-	s.respondItem(w, http.StatusOK, map[string]interface{}{"tokens": items})
+	var primary *ownerTokenAPIItem
+	linked := make([]ownerTokenAPIItem, 0, len(items))
+	for _, item := range items {
+		apiItem := ownerTokenAPIItemFromRecord(item, "")
+		if item.Kind == "primary" {
+			primary = &apiItem
+		} else {
+			linked = append(linked, apiItem)
+		}
+	}
+	if primary == nil {
+		s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Primary owner token metadata is unavailable.")
+		return
+	}
+	maxLinked := s.config.Server.Tokens.MaxLinked
+	if maxLinked < 1 {
+		maxLinked = 25
+	}
+	s.respondItem(w, http.StatusOK, map[string]interface{}{"primary": primary, "linked": linked, "max_linked": maxLinked})
+}
+
+type ownerTokenAPIItem struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name,omitempty"`
+	Kind        string  `json:"kind"`
+	Scope       string  `json:"scope"`
+	TokenMasked string  `json:"token_masked"`
+	CreatedAt   string  `json:"created_at"`
+	LastUsedAt  *string `json:"last_used_at"`
+	ExpiresAt   *string `json:"expires_at"`
+	Status      string  `json:"status"`
+	LinkedToken string  `json:"linked_token,omitempty"`
+}
+
+func ownerTokenAPIItemFromRecord(record ownerTokenRecord, raw string) ownerTokenAPIItem {
+	item := ownerTokenAPIItem{
+		ID: record.ID, Name: record.Name, Kind: record.Kind, Scope: record.Scope,
+		TokenMasked: record.Masked, CreatedAt: time.Unix(record.CreatedAt, 0).UTC().Format(time.RFC3339),
+		Status: record.Status, LinkedToken: raw,
+	}
+	if record.LastUsedAt != nil {
+		value := time.Unix(*record.LastUsedAt, 0).UTC().Format(time.RFC3339)
+		item.LastUsedAt = &value
+	}
+	if record.ExpiresAt != nil {
+		value := time.Unix(*record.ExpiresAt, 0).UTC().Format(time.RFC3339)
+		item.ExpiresAt = &value
+	}
+	return item
+}
+
+func (s *Server) ownerTokenAPIItemByID(owner, id, raw string) (ownerTokenAPIItem, error) {
+	records, err := s.ownerTokenRecords(owner)
+	if err != nil {
+		return ownerTokenAPIItem{}, err
+	}
+	for _, record := range records {
+		if record.ID == id {
+			return ownerTokenAPIItemFromRecord(record, raw), nil
+		}
+	}
+	return ownerTokenAPIItem{}, sql.ErrNoRows
 }
 
 func (s *Server) ownerTokenUnauthorized(w http.ResponseWriter, r *http.Request) {
@@ -1361,14 +1529,14 @@ func (s *Server) ownerTokenForbidden(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ownerTokenBadInput(w http.ResponseWriter, r *http.Request) {
-	s.writeErrorJSON(w, r, http.StatusBadRequest, "INVALID_REQUEST", "The token management request is invalid.")
+	s.writeErrorJSON(w, r, http.StatusBadRequest, "VALIDATION_FAILED", "The token management request is invalid.")
 }
 
 func (s *Server) handleOwnerTokenPrimaryRevealAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.enforceOwnerTokenStrictManagement(w, r) {
 		return
 	}
-	identity, ok := s.ownerTokenFromBearer(r, true)
+	identity, ok := s.ownerTokenFromBearer(r, false)
 	if !ok {
 		if s.enforceOwnerTokenAuthFailure(w, r) {
 			return
@@ -1394,7 +1562,7 @@ func (s *Server) handleOwnerTokenPrimaryRotateAPI(w http.ResponseWriter, r *http
 	if !s.enforceOwnerTokenStrictManagement(w, r) {
 		return
 	}
-	identity, ok := s.ownerTokenFromBearer(r, true)
+	identity, ok := s.ownerTokenFromBearer(r, false)
 	if !ok {
 		if s.enforceOwnerTokenAuthFailure(w, r) {
 			return
@@ -1420,7 +1588,7 @@ func (s *Server) handleOwnerTokenPrimaryRevokeAPI(w http.ResponseWriter, r *http
 	if !s.enforceOwnerTokenStrictManagement(w, r) {
 		return
 	}
-	identity, ok := s.ownerTokenFromBearer(r, true)
+	identity, ok := s.ownerTokenFromBearer(r, false)
 	if !ok {
 		if s.enforceOwnerTokenAuthFailure(w, r) {
 			return
@@ -1456,7 +1624,7 @@ func (s *Server) handleOwnerTokenPrimaryRevokeAPI(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleOwnerTokenCreateLinkedAPI(w http.ResponseWriter, r *http.Request) {
-	identity, ok := s.ownerTokenFromBearer(r, true)
+	identity, ok := s.ownerTokenFromBearer(r, false)
 	if !ok {
 		if s.enforceOwnerTokenAuthFailure(w, r) {
 			return
@@ -1473,8 +1641,16 @@ func (s *Server) handleOwnerTokenCreateLinkedAPI(w http.ResponseWriter, r *http.
 		s.ownerTokenBadInput(w, r)
 		return
 	}
-	token, err := s.createLinkedOwnerToken(identity.Owner, input.Name, input.expiryValue())
+	if input.hasConflictingExpiryFields() {
+		s.ownerTokenBadInput(w, r)
+		return
+	}
+	token, err := s.createLinkedOwnerToken(identity.Owner, input.Name, input.scopeValue(), input.expiryValue())
 	if err != nil {
+		if errors.Is(err, errOwnerTokenConflict) {
+			s.writeErrorJSON(w, r, http.StatusConflict, "CONFLICT", "The token name is already in use or the linked-token limit has been reached.")
+			return
+		}
 		if errors.Is(err, errOwnerTokenInput) {
 			s.ownerTokenBadInput(w, r)
 			return
@@ -1484,7 +1660,23 @@ func (s *Server) handleOwnerTokenCreateLinkedAPI(w http.ResponseWriter, r *http.
 	}
 	s.logOwnerTokenEvent("created", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r))
 	w.Header().Set("Cache-Control", "no-store")
-	s.respondItem(w, http.StatusCreated, map[string]string{"owner_token": token})
+	id, err := s.ownerTokenIDByRaw(token)
+	if err != nil {
+		s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Unable to load linked token metadata.")
+		return
+	}
+	records, err := s.ownerTokenRecords(identity.Owner)
+	if err != nil {
+		s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Unable to load linked token metadata.")
+		return
+	}
+	for _, record := range records {
+		if record.ID == id {
+			s.respondItem(w, http.StatusCreated, ownerTokenAPIItemFromRecord(record, token))
+			return
+		}
+	}
+	s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Linked token metadata is unavailable.")
 }
 
 func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.Request) {
@@ -1493,7 +1685,7 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 			return
 		}
 	}
-	identity, ok := s.ownerTokenFromBearer(r, true)
+	identity, ok := s.ownerTokenFromBearer(r, false)
 	if !ok {
 		if s.enforceOwnerTokenAuthFailure(w, r) {
 			return
@@ -1518,6 +1710,10 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 				s.ownerTokenBadInput(w, r)
 				return
 			}
+			if input.Scope != "" || input.hasConflictingExpiryFields() {
+				s.ownerTokenBadInput(w, r)
+				return
+			}
 		}
 	}
 	switch {
@@ -1529,7 +1725,12 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 		}
 		s.logOwnerTokenEvent("revealed", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r))
 		w.Header().Set("Cache-Control", "no-store")
-		s.respondItem(w, http.StatusOK, map[string]string{"owner_token": token})
+		item, err := s.ownerTokenAPIItemByID(identity.Owner, id, token)
+		if err != nil {
+			s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Unable to load linked token metadata.")
+			return
+		}
+		s.respondItem(w, http.StatusOK, item)
 	case strings.HasSuffix(r.URL.Path, "/rotate"):
 		token, err := s.rotateOwnerToken(identity.Owner, id, "linked")
 		if err != nil {
@@ -1538,7 +1739,12 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 		}
 		s.logOwnerTokenEvent("rotated", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r))
 		w.Header().Set("Cache-Control", "no-store")
-		s.respondItem(w, http.StatusOK, map[string]string{"owner_token": token})
+		item, err := s.ownerTokenAPIItemByID(identity.Owner, id, token)
+		if err != nil {
+			s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Unable to load linked token metadata.")
+			return
+		}
+		s.respondItem(w, http.StatusOK, item)
 	case r.Method == http.MethodPatch || strings.HasSuffix(r.URL.Path, "/update"):
 		if err := s.updateLinkedOwnerToken(identity.Owner, id, input.Name, input.expiryValue()); err != nil {
 			if errors.Is(err, errOwnerTokenInput) {
@@ -1548,7 +1754,12 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 			s.writeErrorJSON(w, r, http.StatusNotFound, "NOT_FOUND", "Token not found.")
 			return
 		}
-		s.respondItem(w, http.StatusOK, map[string]bool{"updated": true})
+		item, err := s.ownerTokenAPIItemByID(identity.Owner, id, "")
+		if err != nil {
+			s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Unable to load linked token metadata.")
+			return
+		}
+		s.respondItem(w, http.StatusOK, item)
 	case r.Method == http.MethodDelete || strings.HasSuffix(r.URL.Path, "/revoke"):
 		prefix, err := s.revokeLinkedOwnerToken(identity.Owner, id)
 		if err != nil {
@@ -1556,7 +1767,7 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 			return
 		}
 		writeOwnerTokenAuditEntry(s.auditLogger, "revoked", identity.Owner, prefix, "token", 1, 0, "api", auditActor("api", identity.Owner), realIP(r))
-		s.respondItem(w, http.StatusOK, map[string]bool{"revoked": true})
+		s.respondItem(w, http.StatusOK, map[string]string{"id": id, "status": "revoked"})
 	default:
 		s.writeErrorJSON(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Unsupported token action.")
 	}
@@ -1734,8 +1945,12 @@ func (s *Server) handleOwnerTokenCreateLinkedWeb(w http.ResponseWriter, r *http.
 		s.renderErrorPage(w, r, http.StatusBadRequest)
 		return
 	}
-	token, err := s.createLinkedOwnerToken(identity.Owner, input.Name, input.expiryValue())
+	token, err := s.createLinkedOwnerToken(identity.Owner, input.Name, input.scopeValue(), input.expiryValue())
 	if err != nil {
+		if errors.Is(err, errOwnerTokenConflict) {
+			s.renderErrorPage(w, r, http.StatusConflict)
+			return
+		}
 		if errors.Is(err, errOwnerTokenInput) {
 			s.renderErrorPage(w, r, http.StatusBadRequest)
 			return

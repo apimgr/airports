@@ -8,30 +8,6 @@ import (
 	"testing"
 )
 
-// TestHandler verifies the Swagger UI HTML page renders with the correct
-// content type and embeds the supplied spec path / assets prefix.
-func TestHandler(t *testing.T) {
-	h := Handler("/api/swagger", "/static/vendor/swagger-ui/")
-	req := httptest.NewRequest(http.MethodGet, "/server/docs/swagger", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	ct := rec.Header().Get("Content-Type")
-	if !strings.Contains(ct, "text/html") {
-		t.Errorf("Content-Type = %q, want text/html", ct)
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "/api/swagger") {
-		t.Error("body missing spec path")
-	}
-	if !strings.Contains(body, "/static/vendor/swagger-ui/swagger-ui.css") {
-		t.Error("body missing static vendor stylesheet link")
-	}
-}
-
 // TestSpecHandler covers the OpenAPI JSON endpoint: content type, valid
 // JSON body, version substitution, and the empty-version fallback to "dev".
 func TestSpecHandler(t *testing.T) {

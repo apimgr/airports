@@ -302,23 +302,23 @@ end
 local class_count, class_weight, class_reset = load_counter(KEYS[1], class_window, class_limit)
 local global_count, global_weight, global_reset = load_counter(KEYS[2], global_window, global_limit)
 local allowed = 0
-if class_weight < class_limit and global_weight < global_limit then
-  class_count = class_count + 1
-  global_count = global_count + 1
-  redis.call('HSET', KEYS[1], 'count', class_count)
-  redis.call('HSET', KEYS[2], 'count', global_count)
-  class_weight = class_weight + 1
-  global_weight = global_weight + 1
+if class_weight + 1 <= class_limit and global_weight + 1 <= global_limit then
   allowed = 1
 end
+class_count = class_count + 1
+global_count = global_count + 1
+redis.call('HSET', KEYS[1], 'count', class_count)
+redis.call('HSET', KEYS[2], 'count', global_count)
+class_weight = class_weight + 1
+global_weight = global_weight + 1
 return {allowed, math.ceil(class_weight), math.ceil(global_weight), class_reset, global_reset}
 `
 
 // AllowRateLimit atomically enforces weighted current/previous windows in Redis.
-// Keys contain only a SHA-256 identity pseudonym.
-func (c *redisCache) AllowRateLimit(ctx context.Context, identity, class string, now time.Time, classWindow, globalWindow time.Duration, classLimit, globalLimit int) (bool, int, int, time.Time, time.Time, error) {
-	classKey := c.fullKey("ratelimit:{" + identity + "}:" + class)
-	globalKey := c.fullKey("ratelimit:{" + identity + "}:global")
+// Keys contain only installation-secret-keyed HMAC-SHA-256 digests.
+func (c *redisCache) AllowRateLimit(ctx context.Context, classDigest, globalDigest string, now time.Time, classWindow, globalWindow time.Duration, classLimit, globalLimit int) (bool, int, int, time.Time, time.Time, error) {
+	classKey := c.fullKey("ratelimit:{" + globalDigest + "}:" + classDigest)
+	globalKey := c.fullKey("ratelimit:{" + globalDigest + "}:" + globalDigest)
 	nowMillis := now.UnixMilli()
 	values, err := c.client.Eval(ctx, rateLimitScript, []string{classKey, globalKey}, nowMillis, classWindow.Milliseconds(), globalWindow.Milliseconds(), classLimit, globalLimit).Int64Slice()
 	if err != nil {
@@ -334,6 +334,79 @@ func (c *redisCache) AllowRateLimit(ctx context.Context, identity, class string,
 		return time.UnixMilli(value)
 	}
 	return values[0] == 1, int(values[1]), int(values[2]), reset(values[3]), reset(values[4]), nil
+}
+
+const reportRateLimitScript = `
+local now = tonumber(ARGV[1])
+local minute_window = tonumber(ARGV[2])
+local burst_window = tonumber(ARGV[3])
+local minute_limit = tonumber(ARGV[4])
+local burst_limit = tonumber(ARGV[5])
+local global_window = tonumber(ARGV[6])
+local global_limit = tonumber(ARGV[7])
+local function load_counter(key, window, limit)
+  local values = redis.call('HMGET', key, 'count', 'prev_count', 'window_start')
+  local count = tonumber(values[1]) or 0
+  local previous = tonumber(values[2]) or 0
+  local start = tonumber(values[3]) or now
+  local elapsed = now - start
+  if elapsed >= window then
+    local periods = math.floor(elapsed / window)
+    if periods == 1 then previous = count else previous = 0 end
+    count = 0
+    start = start + periods * window
+  end
+  local elapsed_window = now - start
+  local weighted = previous * (1 - elapsed_window / window) + count
+  local reset = start + window + 1
+  if count < limit and previous > 0 then
+    local needed = window * (1 - (limit - count) / previous)
+    if needed <= elapsed_window then reset = now + 1
+    elseif needed < window then reset = start + needed + 1 end
+  elseif count >= limit and count > 0 then
+    reset = start + window + window * (1 - limit / count) + 1
+  end
+  redis.call('HSET', key, 'count', count, 'prev_count', previous, 'window_start', start)
+  redis.call('PEXPIRE', key, math.max(window * 3, 60000))
+  return count, weighted, reset
+end
+local minute_count, minute_weight, minute_reset = load_counter(KEYS[1], minute_window, minute_limit)
+local burst_count, burst_weight, burst_reset = load_counter(KEYS[2], burst_window, burst_limit)
+local global_count, global_weight, global_reset = load_counter(KEYS[3], global_window, global_limit)
+local allowed = 0
+if minute_weight + 1 <= minute_limit and burst_weight + 1 <= burst_limit and global_weight + 1 <= global_limit then allowed = 1 end
+minute_count = minute_count + 1
+burst_count = burst_count + 1
+global_count = global_count + 1
+redis.call('HSET', KEYS[1], 'count', minute_count)
+redis.call('HSET', KEYS[2], 'count', burst_count)
+redis.call('HSET', KEYS[3], 'count', global_count)
+minute_weight = minute_weight + 1
+burst_weight = burst_weight + 1
+global_weight = global_weight + 1
+return {allowed, math.ceil(minute_weight), math.ceil(burst_weight), math.ceil(global_weight), minute_reset, burst_reset, global_reset}
+`
+
+// AllowReportRateLimit atomically consumes both report windows on every
+// attempt, including a request rejected by either ceiling.
+func (c *redisCache) AllowReportRateLimit(ctx context.Context, minuteDigest, burstDigest, globalDigest string, now time.Time, minuteWindow, burstWindow, globalWindow time.Duration, minuteLimit, burstLimit, globalLimit int) (bool, int, int, int, time.Time, time.Time, time.Time, error) {
+	minuteKey := c.fullKey("ratelimit:{" + globalDigest + "}:" + minuteDigest)
+	burstKey := c.fullKey("ratelimit:{" + globalDigest + "}:" + burstDigest)
+	globalKey := c.fullKey("ratelimit:{" + globalDigest + "}:" + globalDigest)
+	values, err := c.client.Eval(ctx, reportRateLimitScript, []string{minuteKey, burstKey, globalKey}, now.UnixMilli(), minuteWindow.Milliseconds(), burstWindow.Milliseconds(), minuteLimit, burstLimit, globalWindow.Milliseconds(), globalLimit).Int64Slice()
+	if err != nil {
+		return false, 0, 0, 0, time.Time{}, time.Time{}, time.Time{}, err
+	}
+	if len(values) != 7 {
+		return false, 0, 0, 0, time.Time{}, time.Time{}, time.Time{}, fmt.Errorf("cache: unexpected report rate-limit script result")
+	}
+	reset := func(value int64) time.Time {
+		if value == 0 {
+			return time.Time{}
+		}
+		return time.UnixMilli(value)
+	}
+	return values[0] == 1, int(values[1]), int(values[2]), int(values[3]), reset(values[4]), reset(values[5]), reset(values[6]), nil
 }
 
 const rateLimitStatusScript = `
@@ -367,8 +440,8 @@ return {math.floor(weighted), reset}
 `
 
 // CheckRateLimit reads the weighted window without adding an attempt.
-func (c *redisCache) CheckRateLimit(ctx context.Context, identity, class string, now time.Time, window time.Duration, limit int) (int, time.Time, error) {
-	key := c.fullKey("ratelimit:{" + identity + "}:" + class)
+func (c *redisCache) CheckRateLimit(ctx context.Context, classDigest, globalDigest string, now time.Time, window time.Duration, limit int) (int, time.Time, error) {
+	key := c.fullKey("ratelimit:{" + globalDigest + "}:" + classDigest)
 	values, err := c.client.Eval(ctx, rateLimitStatusScript, []string{key}, now.UnixMilli(), window.Milliseconds(), limit).Int64Slice()
 	if err != nil {
 		return 0, time.Time{}, err

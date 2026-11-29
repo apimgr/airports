@@ -1,4 +1,4 @@
-name: airports-dev
+name: airports
 
 # Development Docker Compose Configuration
 # HUMAN USE ONLY — AI/automated tooling must NOT run this file.
@@ -33,9 +33,9 @@ services:
       retries: 3
       start_period: 90s
     networks:
-      - airports-dev
+      - airports
 
 networks:
-  airports-dev:
-    name: airports-dev
+  airports:
+    name: airports
     external: false

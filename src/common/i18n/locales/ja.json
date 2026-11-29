@@ -275,11 +275,13 @@
     "err_geoip_lookup_failed": "{ip} のGeoIP検索に失敗しました",
     "err_unsupported_query": "サポートされていないクエリです — 対応: airport(code:), nearby(lat:, lon:, radius:), airports(limit:, page:), search(q:, limit:, page:), within(latMin:, latMax:, lonMin:, lonMax:), autocomplete(q:, limit:), countries, states(country:), stats, geoip(ip:)",
     "editor_welcome": "Airports GraphQL API へようこそ",
-    "editor_run_hint": "実行ボタンを押してクエリを実行してください"
+    "editor_run_hint": "実行ボタンを押してクエリを実行してください",
+    "editor_label": "GraphQL クエリエディター"
   },
   "swagger": {
     "page_title": "API ドキュメント",
     "page_description": "Airports REST API を確認し、このサーバーにリクエストを実行できます。",
+    "server_select_label": "APIサーバー",
     "info_description": "GeoIP統合を備えた世界の空港位置情報API",
     "route_description": "このサーバーで有効なルートから生成された操作です。",
     "tag_airports": "空港データエンドポイント",
@@ -465,7 +467,7 @@
     "attribution_heading": "データ帰属表示",
     "license_version": "ライセンス：{license} · バージョン：{version}",
     "tagline": "世界の空港リファレンスデータ。",
-    "description": "Airports は、世界中の空港情報を包括的に提供するフルスタックの Go 製ウェブアプリケーションです。バージョン管理された REST API、GraphQL エンドポイント、サーバーサイドレンダリングの Web UI を通じて、48,071 以上の空港のデータ（ICAO/IATA コード、名称、都市、国、座標、標高、種別）を提供します。",
+    "description": "Airports は、世界中の空港情報を包括的に提供するフルスタックの Go 製ウェブアプリケーションです。バージョン管理された REST API、GraphQL エンドポイント、サーバーサイドレンダリングの Web UI を通じて、48,069 以上の空港のデータ（ICAO/IATA コード、名称、都市、国、座標、標高、種別）を提供します。",
     "feature_rest": "JSON、CSV、GeoJSON エクスポートに対応した読み取り専用 REST API",
     "feature_graphql": "インタラクティブなプレイグラウンド付き GraphQL エンドポイント",
     "feature_swagger": "OpenAPI / Swagger ドキュメント",
@@ -475,8 +477,8 @@
     "feature_cli": "端末で使用する CLI クライアント（airports-cli）",
     "feature_binary": "単一の自己完結型静的バイナリ",
     "asn_attribution": "ASN と国のデータは iptoasn.com (PDDL) によって提供されています。",
-    "airport_data_snapshot": "出典: OurAirports、コミット a537e082ac8c8fe6ab509df1f128cc6704fe73c1、取得日 2026-11-26。小型・中型・大型空港の48,071件を収録し、ヘリポート、水上飛行場、気球港、閉鎖施設は除外しています。",
-    "airport_timezone_attribution": "タイムゾーン値: mwgg/Airports、コミット a89e4e0dda9d9878337e2da190ebe1ef1d6af705、取得日 2026-11-26。README は TimeZoneDB と TimeAPI を出典として記載しています。値がない場合、タイムゾーン欄は省略されます。"
+    "airport_data_snapshot": "出典: OurAirports、コミット a9426f7711df70678dfb745ceaa3d8891bf98328、取得日 2026-11-27。小型・中型・大型空港の48,069件を収録し、ヘリポート、水上飛行場、気球港、閉鎖施設は除外しています。",
+    "airport_timezone_attribution": "タイムゾーン値: mwgg/Airports、コミット a89e4e0dda9d9878337e2da190ebe1ef1d6af705、取得日 2026-11-27。README は TimeZoneDB と TimeAPI を出典として記載しています。値がない場合、タイムゾーン欄は省略されます。"
   },
   "contact": {
     "honeypot_label": "この欄は空白のままにしてください",
@@ -841,7 +843,7 @@
     "research_heading": "セキュリティ調査",
     "researchers_heading": "認められた研究者",
     "security_email_fallback": "セキュリティ報告チャネルを通じてプロジェクトに連絡してください。",
-    "security_txt_link": "セキュリティ.txt",
+    "security_txt_link": "セキュリティ連絡先ファイル",
     "severity_label": "重大度",
     "status_heading": "レポートステータス",
     "status_label": "ステータス",
@@ -867,6 +869,7 @@
     "policy_page_link": "セキュリティページ"
   },
   "preferences": {
+    "page_title": "サイトの設定",
     "language": "言語",
     "automatic_detected": "自動（{language}）",
     "save": "設定を保存",
@@ -908,6 +911,9 @@
     "rotate": "更新",
     "create_linked": "リンク済みトークンを作成",
     "name": "名前",
+    "scope": "アクセス権",
+    "scope_read": "読み取り専用",
+    "scope_read_write": "読み取りと書き込み",
     "name_example": "例：MCP クライアント",
     "expiry": "有効期限",
     "expiry_never": "なし",

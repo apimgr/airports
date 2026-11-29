@@ -1,11 +1,45 @@
 package service
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
+
+	"github.com/apimgr/airports/src/paths"
 )
+
+func TestFirstAvailableAccountCommand(t *testing.T) {
+	candidates := [][]string{{"groupadd", "-g", "899"}, {"addgroup", "-S", "-g", "899"}}
+	tests := []struct {
+		name      string
+		available map[string]bool
+		want      []string
+		wantErr   bool
+	}{
+		{name: "prefer shadow tools", available: map[string]bool{"groupadd": true, "addgroup": true}, want: candidates[0]},
+		{name: "fall back to BusyBox", available: map[string]bool{"addgroup": true}, want: candidates[1]},
+		{name: "no account tools", available: map[string]bool{}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := firstAvailableAccountCommand(func(name string) (string, error) {
+				if tt.available[name] {
+					return "/usr/sbin/" + name, nil
+				}
+				return "", errors.New("not installed")
+			}, candidates...)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("firstAvailableAccountCommand() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("firstAvailableAccountCommand() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestEscapeSystemdExecPath(t *testing.T) {
 	got := escapeSystemdExecPath("/home/example/Airports % \"quoted\"\tbin")
@@ -120,14 +154,10 @@ func TestConfirmUninstallEmptyStdin(t *testing.T) {
 }
 
 // newServiceTestDir creates an isolated temp directory under
-// /tmp/apimgr/airports-XXXXXX/ per project testing rules, cleaned up
-// automatically when the test completes.
+// project-scoped OS temp directory, cleaned up automatically after the test.
 func newServiceTestDir(t *testing.T) string {
 	t.Helper()
-	if err := os.MkdirAll("/tmp/apimgr", 0o755); err != nil {
-		t.Fatalf("MkdirAll /tmp/apimgr: %v", err)
-	}
-	dir, err := os.MkdirTemp("/tmp/apimgr", "airports-service-*")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}

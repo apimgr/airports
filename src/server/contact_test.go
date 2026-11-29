@@ -248,3 +248,46 @@ func TestSecurityWebhookFallsBackToAdminPerTransport(t *testing.T) {
 		t.Fatalf("security fallback targets = %#v", seen)
 	}
 }
+
+func TestSecurityReportNotificationSummary(t *testing.T) {
+	got := securityReportOperatorSummary("sec_0123456789abcdef", "critical", "API")
+	for _, want := range []string{
+		"Report severity: critical",
+		"Tracking ID: sec_0123456789abcdef",
+		"Component: API",
+		"airports --maintenance security show sec_0123456789abcdef",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("security report summary %q missing %q", got, want)
+		}
+	}
+	for _, reportContent := range []string{"report body", "researcher@example.net", "AES-256-GCM ciphertext"} {
+		if strings.Contains(got, reportContent) {
+			t.Errorf("security report summary leaked %q", reportContent)
+		}
+	}
+	webhook := securityReportWebhookMessage("Airports", "1.0.0", "https://airports.example", "sec_0123456789abcdef", "critical", "API")
+	if webhook.Body != got || webhook.Severity != "critical" || webhook.Component != "API" {
+		t.Fatalf("security webhook summary = %#v", webhook)
+	}
+	for _, forbidden := range []string{"report body", "researcher@example.net", "ciphertext"} {
+		if strings.Contains(webhook.Body, forbidden) {
+			t.Errorf("security webhook summary contains forbidden content %q", forbidden)
+		}
+	}
+
+	for _, test := range []struct {
+		reportSeverity string
+		want           string
+	}{
+		{reportSeverity: "critical", want: "critical"},
+		{reportSeverity: "high", want: "critical"},
+		{reportSeverity: "medium", want: "warning"},
+		{reportSeverity: "low", want: "info"},
+		{reportSeverity: "informational", want: "info"},
+	} {
+		if got := securityReportNotificationSeverity(test.reportSeverity); got != test.want {
+			t.Errorf("securityReportNotificationSeverity(%q) = %q, want %q", test.reportSeverity, got, test.want)
+		}
+	}
+}

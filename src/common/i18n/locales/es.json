@@ -275,11 +275,13 @@
     "err_geoip_lookup_failed": "la búsqueda GeoIP falló para {ip}",
     "err_unsupported_query": "consulta no admitida — admitidas: airport(code:), nearby(lat:, lon:, radius:), airports(limit:, page:), search(q:, limit:, page:), within(latMin:, latMax:, lonMin:, lonMax:), autocomplete(q:, limit:), countries, states(country:), stats, geoip(ip:)",
     "editor_welcome": "Te damos la bienvenida a la API GraphQL de Airports",
-    "editor_run_hint": "Pulsa el botón Ejecutar para realizar una consulta"
+    "editor_run_hint": "Pulsa el botón Ejecutar para realizar una consulta",
+    "editor_label": "Editor de consultas GraphQL"
   },
   "swagger": {
     "page_title": "Documentación de la API",
     "page_description": "Explora la API REST de Airports y ejecuta solicitudes en este servidor.",
+    "server_select_label": "Servidor de API",
     "info_description": "API de información de ubicación de aeropuertos a nivel mundial con integración GeoIP",
     "route_description": "Operación generada a partir de las rutas activas en este servidor.",
     "tag_airports": "Endpoints de datos de aeropuertos",
@@ -465,7 +467,7 @@
     "attribution_heading": "Atribución de datos",
     "license_version": "Licencia: {license} · Versión: {version}",
     "tagline": "Datos de referencia mundial de aeropuertos.",
-    "description": "Airports es una aplicación web Go de pila completa que proporciona información integral sobre aeropuertos de todo el mundo. Ofrece datos de más de 48.071 aeropuertos —códigos ICAO/IATA, nombres, ciudad, país, coordenadas, elevación y tipo— a través de una API REST versionada, un endpoint GraphQL y una interfaz web renderizada en el servidor.",
+    "description": "Airports es una aplicación web Go de pila completa que proporciona información integral sobre aeropuertos de todo el mundo. Ofrece datos de más de 48.069 aeropuertos —códigos ICAO/IATA, nombres, ciudad, país, coordenadas, elevación y tipo— a través de una API REST versionada, un endpoint GraphQL y una interfaz web renderizada en el servidor.",
     "feature_rest": "API REST de solo lectura con exportaciones JSON, CSV y GeoJSON",
     "feature_graphql": "Endpoint GraphQL con playground interactivo",
     "feature_swagger": "Documentación OpenAPI / Swagger",
@@ -475,8 +477,8 @@
     "feature_cli": "Cliente CLI (airports-cli) para uso en terminal",
     "feature_binary": "Binario estático autónomo único",
     "asn_attribution": "iptoasn.com (PDDL) proporciona los datos de ASN y país.",
-    "airport_data_snapshot": "Fuente: OurAirports, commit a537e082ac8c8fe6ab509df1f128cc6704fe73c1, consultado el 2026-11-26. 48.071 registros de aeropuertos pequeños, medianos y grandes; se excluyen helipuertos, bases de hidroaviones, aeropuertos de globos y recintos cerrados.",
-    "airport_timezone_attribution": "Zonas horarias: mwgg/Airports, commit a89e4e0dda9d9878337e2da190ebe1ef1d6af705, consultado el 2026-11-26. Su README cita TimeZoneDB y TimeAPI; se omite la zona horaria cuando no está disponible."
+    "airport_data_snapshot": "Fuente: OurAirports, commit a9426f7711df70678dfb745ceaa3d8891bf98328, consultado el 2026-11-27. 48.069 registros de aeropuertos pequeños, medianos y grandes; se excluyen helipuertos, bases de hidroaviones, aeropuertos de globos y recintos cerrados.",
+    "airport_timezone_attribution": "Zonas horarias: mwgg/Airports, commit a89e4e0dda9d9878337e2da190ebe1ef1d6af705, consultado el 2026-11-27. Su README cita TimeZoneDB y TimeAPI; se omite la zona horaria cuando no está disponible."
   },
   "contact": {
     "honeypot_label": "Deja este campo vacío",
@@ -841,7 +843,7 @@
     "research_heading": "Investigación de seguridad",
     "researchers_heading": "Investigadores reconocidos",
     "security_email_fallback": "Contacte con el proyecto a través de su canal de informes de seguridad.",
-    "security_txt_link": "seguridad.txt",
+    "security_txt_link": "Archivo de contacto de seguridad",
     "severity_label": "Gravedad",
     "status_heading": "Estado del informe",
     "status_label": "Estado",
@@ -867,6 +869,7 @@
     "policy_page_link": "página de seguridad"
   },
   "preferences": {
+    "page_title": "Preferencias del sitio",
     "language": "Idioma",
     "automatic_detected": "Automático ({language})",
     "save": "Guardar preferencias",
@@ -908,6 +911,9 @@
     "rotate": "Renovar",
     "create_linked": "Crear token vinculado",
     "name": "Nombre",
+    "scope": "Acceso",
+    "scope_read": "Solo lectura",
+    "scope_read_write": "Lectura y escritura",
     "name_example": "Por ejemplo: cliente MCP",
     "expiry": "Caducidad",
     "expiry_never": "Nunca",

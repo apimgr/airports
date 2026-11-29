@@ -275,11 +275,13 @@
     "err_geoip_lookup_failed": "فشل بحث GeoIP عن {ip}",
     "err_unsupported_query": "استعلام غير مدعوم — المدعوم: airport(code:), nearby(lat:, lon:, radius:), airports(limit:, page:), search(q:, limit:, page:), within(latMin:, latMax:, lonMin:, lonMax:), autocomplete(q:, limit:), countries, states(country:), stats, geoip(ip:)",
     "editor_welcome": "مرحبًا بك في واجهة GraphQL الخاصة بـ Airports",
-    "editor_run_hint": "اضغط على زر التشغيل لتنفيذ استعلام"
+    "editor_run_hint": "اضغط على زر التشغيل لتنفيذ استعلام",
+    "editor_label": "محرر استعلامات GraphQL"
   },
   "swagger": {
     "page_title": "توثيق واجهة برمجة التطبيقات",
     "page_description": "استكشف واجهة Airports REST API ونفّذ الطلبات على هذا الخادم.",
+    "server_select_label": "خادم واجهة البرمجة",
     "info_description": "واجهة برمجة تطبيقات معلومات مواقع المطارات العالمية مع تكامل GeoIP",
     "route_description": "عملية مُنشأة من المسارات النشطة على هذا الخادم.",
     "tag_airports": "نقاط بيانات المطارات",
@@ -465,7 +467,7 @@
     "attribution_heading": "إسناد البيانات",
     "license_version": "الترخيص: {license} · الإصدار: {version}",
     "tagline": "بيانات مرجعية للمطارات حول العالم.",
-    "description": "Airports هو تطبيق ويب متكامل مبني بلغة Go يوفر معلومات شاملة عن المطارات حول العالم. يقدم بيانات لأكثر من 48,071 مطار — رموز ICAO/IATA، الأسماء، المدينة، البلد، الإحداثيات، الارتفاع، والنوع — عبر واجهة REST API مرقمة بالإصدارات، ونقطة نهاية GraphQL، وواجهة ويب تُعرض من جانب الخادم.",
+    "description": "Airports هو تطبيق ويب متكامل مبني بلغة Go يوفر معلومات شاملة عن المطارات حول العالم. يقدم بيانات لأكثر من 48,069 مطار — رموز ICAO/IATA، الأسماء، المدينة، البلد، الإحداثيات، الارتفاع، والنوع — عبر واجهة REST API مرقمة بالإصدارات، ونقطة نهاية GraphQL، وواجهة ويب تُعرض من جانب الخادم.",
     "feature_rest": "واجهة REST API للقراءة فقط مع تصدير بصيغ JSON وCSV وGeoJSON",
     "feature_graphql": "نقطة نهاية GraphQL مع بيئة تجريبية تفاعلية",
     "feature_swagger": "توثيق OpenAPI / Swagger",
@@ -475,8 +477,8 @@
     "feature_cli": "عميل سطر أوامر (airports-cli) للاستخدام في الطرفية",
     "feature_binary": "ملف ثنائي ثابت مستقل واحد",
     "asn_attribution": "يوفر iptoasn.com (PDDL) بيانات رقم النظام المستقل والبلد.",
-    "airport_data_snapshot": "المصدر: OurAirports، الالتزام a537e082ac8c8fe6ab509df1f128cc6704fe73c1، تم الاسترجاع 2026-11-26. 48,071 سجلًا للمطارات الصغيرة والمتوسطة والكبيرة؛ استُبعدت مهابط الطائرات المروحية والقواعد البحرية ومهابط المناطيد والمنشآت المغلقة.",
-    "airport_timezone_attribution": "بيانات المنطقة الزمنية: mwgg/Airports، الالتزام a89e4e0dda9d9878337e2da190ebe1ef1d6af705، تم الاسترجاع 2026-11-26. يشير ملف README إلى TimeZoneDB وTimeAPI؛ تُحذف المنطقة الزمنية عند عدم توفرها."
+    "airport_data_snapshot": "المصدر: OurAirports، الالتزام a9426f7711df70678dfb745ceaa3d8891bf98328، تم الاسترجاع 2026-11-27. 48,069 سجلًا للمطارات الصغيرة والمتوسطة والكبيرة؛ استُبعدت مهابط الطائرات المروحية والقواعد البحرية ومهابط المناطيد والمنشآت المغلقة.",
+    "airport_timezone_attribution": "بيانات المنطقة الزمنية: mwgg/Airports، الالتزام a89e4e0dda9d9878337e2da190ebe1ef1d6af705، تم الاسترجاع 2026-11-27. يشير ملف README إلى TimeZoneDB وTimeAPI؛ تُحذف المنطقة الزمنية عند عدم توفرها."
   },
   "contact": {
     "honeypot_label": "اترك هذا الحقل فارغًا",
@@ -841,7 +843,7 @@
     "research_heading": "البحث الأمني",
     "researchers_heading": "الباحثون المعترف بهم",
     "security_email_fallback": "اتصل بالمشروع من خلال قناة إعداد التقارير الأمنية الخاصة به.",
-    "security_txt_link": "ملف الأمان.txt",
+    "security_txt_link": "ملف الاتصال الأمني",
     "severity_label": "الخطورة",
     "status_heading": "تقرير الحالة",
     "status_label": "الحالة",
@@ -867,6 +869,7 @@
     "policy_page_link": "صفحة الأمان"
   },
   "preferences": {
+    "page_title": "تفضيلات الموقع",
     "language": "اللغة",
     "automatic_detected": "تلقائي ({language})",
     "save": "حفظ التفضيلات",
@@ -908,6 +911,9 @@
     "rotate": "تدوير",
     "create_linked": "إنشاء رمز مرتبط",
     "name": "الاسم",
+    "scope": "الوصول",
+    "scope_read": "للقراءة فقط",
+    "scope_read_write": "للقراءة والكتابة",
     "name_example": "مثال: عميل MCP",
     "expiry": "انتهاء الصلاحية",
     "expiry_never": "أبدًا",

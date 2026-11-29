@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,19 +26,27 @@ import (
 )
 
 // ApplicationConfig represents the complete server configuration
-type ApplicationConfig struct {
-	Server               ServerConfig `yaml:"server"`
-	Web                  WebConfig    `yaml:"web"`
-	Data                 DataConfig   `yaml:"data,omitempty"`
-	CLI                  CLIConfig    `yaml:"cli,omitempty"`
-	Output               OutputConfig `yaml:"output,omitempty"`
+type ServerConfig struct {
+	Server               ServerSettings `yaml:"server"`
+	Web                  WebConfig      `yaml:"web"`
+	Data                 DataConfig     `yaml:"data,omitempty"`
+	CLI                  CLIConfig      `yaml:"cli,omitempty"`
+	Output               OutputConfig   `yaml:"output,omitempty"`
+	Launch               LaunchConfig   `yaml:"-"`
+	Version              string         `yaml:"-"`
+	CommitID             string         `yaml:"-"`
+	BuildEpoch           string         `yaml:"-"`
+	OfficialSite         string         `yaml:"-"`
 	generatedSecretPaths []string
 }
+
+// ApplicationConfig is the full file-backed configuration and runtime config.
+type ApplicationConfig = ServerConfig
 
 // GeneratedSecretPaths returns the names of secrets generated during this
 // load. Callers use the names to write config.secret_generated audit events;
 // secret values are never returned.
-func (cfg *ApplicationConfig) GeneratedSecretPaths() []string {
+func (cfg *ServerConfig) GeneratedSecretPaths() []string {
 	if cfg == nil {
 		return nil
 	}
@@ -66,8 +76,8 @@ type OutputConfig struct {
 	Emoji *bool `yaml:"emoji,omitempty"`
 }
 
-// ServerConfig contains server-related settings
-type ServerConfig struct {
+// ServerSettings contains the YAML-backed server settings.
+type ServerSettings struct {
 	Port    string `yaml:"port"`    // Single port (HTTP) or dual (8090,64453)
 	FQDN    string `yaml:"fqdn"`    // Fully qualified domain name
 	Address string `yaml:"address"` // Listen address
@@ -324,8 +334,12 @@ type DatabaseErrorConfig struct {
 // NotifyWebUIConfig controls the public WebUI toast notification corner and
 // auto-dismiss duration per AI.md PART 17 "Sane Defaults".
 type NotifyWebUIConfig struct {
-	Position string `yaml:"position"` // top-right, top-left, bottom-right, bottom-left
-	Duration int    `yaml:"duration"` // Seconds (0 = manual dismiss)
+	// Position is top-right, top-left, bottom-right or bottom-left.
+	Position string `yaml:"position"`
+	// Duration is the success/info lifetime in seconds; 0 means manual dismiss.
+	Duration int `yaml:"duration"`
+	// WarningDuration is the warning lifetime in seconds; 0 means manual dismiss.
+	WarningDuration int `yaml:"warning_duration"`
 }
 
 // NotifyEmailConfig controls operator email delivery per AI.md PART 17
@@ -691,6 +705,17 @@ type DatabaseConfig struct {
 	URL    string             `yaml:"url"`             // Connection URL (auto-created path for sqlite)
 	Token  string             `yaml:"token,omitempty"` // libsql authentication token; stored in secrets.yml
 	Pool   DatabasePoolConfig `yaml:"pool"`            // Connection pool tuning (AI.md PART 10 "Connection Pooling")
+	// Cache enables an optional local SQLite read replica for remote libSQL.
+	Cache DatabaseCacheConfig `yaml:"cache"`
+}
+
+// DatabaseCacheConfig controls the optional SQLite read replica for libSQL.
+type DatabaseCacheConfig struct {
+	Enabled      bool   `yaml:"enabled"`
+	Path         string `yaml:"path,omitempty"`
+	SyncInterval string `yaml:"sync_interval,omitempty"`
+	OfflineMode  *bool  `yaml:"offline_mode,omitempty"`
+	MaxAge       string `yaml:"max_age,omitempty"`
 }
 
 // DatabasePoolConfig contains connection pool tuning settings (AI.md PART 10
@@ -856,9 +881,16 @@ type WebConfig struct {
 	UI            WebUIConfig         `yaml:"ui"`
 	Robots        WebRobotsConfig     `yaml:"robots"`
 	LLMS          WebLLMSConfig       `yaml:"llms"`
+	Reports       WebReportsConfig    `yaml:"reports"`
 	Security      WebSecurityConfig   `yaml:"security"`
 	Announcements AnnouncementsConfig `yaml:"announcements"` // Site banner announcements (PART 16 "Site Banner")
 	APIContact    string              `yaml:"api_contact"`
+}
+
+// WebReportsConfig controls public browser-report intake limits.
+type WebReportsConfig struct {
+	RateLimitPerMinute  int `yaml:"rate_limit_per_minute"`
+	RateLimitPerIPBurst int `yaml:"rate_limit_per_ip_burst"`
 }
 
 // WebLLMSConfig controls the generated AI-agent discovery document.
@@ -1203,9 +1235,10 @@ type UpdateConfig struct {
 }
 
 var (
-	current    *ApplicationConfig
-	mu         sync.RWMutex
-	configPath string
+	current               *ApplicationConfig
+	mu                    sync.RWMutex
+	configPath            string
+	errInvalidSecretsFile = errors.New("invalid secrets configuration")
 )
 
 func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
@@ -1230,8 +1263,9 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		applySMTPEnvOverrides(cfg)
 		applyCacheEnvOverrides(cfg)
 		applyI2PEnvOverrides(cfg)
-		if _, err := loadSecrets(filepath.Join(filepath.Dir(path), "secrets.yml"), cfg); err != nil {
-			return nil, err
+		secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+		if _, err := loadSecrets(secretsPath, cfg); err != nil {
+			log.Printf("Warning: ignoring secrets file %s: %v", secretsPath, err)
 		}
 		cfg.Server.CVE = cfg.Data.CVE
 		generated := make([]string, 0, 8)
@@ -1297,9 +1331,8 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	cfg.Server.CVE = cfg.Data.CVE
 	fileSecrets := secretConfigValues(cfg)
 	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
-	_, err = loadSecrets(secretPath, cfg)
-	if err != nil {
-		return nil, err
+	if _, err := loadSecrets(secretPath, cfg); err != nil {
+		log.Printf("Warning: ignoring secrets file %s: %v", secretPath, err)
 	}
 	cfg.Server.CVE = cfg.Data.CVE
 	originalUpdateBranch := cfg.Server.Update.Branch
@@ -1359,7 +1392,11 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 			persistErr = saveSecrets(filepath.Join(filepath.Dir(path), "secrets.yml"), cfg)
 		}
 		if persistErr != nil {
-			return nil, fmt.Errorf("failed to persist generated server secrets: %w", persistErr)
+			if errors.Is(persistErr, errInvalidSecretsFile) {
+				log.Printf("Warning: generated server secrets remain in memory because %s is invalid", secretPath)
+			} else {
+				return nil, fmt.Errorf("failed to persist generated server secrets: %w", persistErr)
+			}
 		}
 	}
 	applyDatabaseEnvOverrides(cfg)
@@ -1424,6 +1461,11 @@ func applyConfigYAML(cfg *ApplicationConfig, data []byte, source string) error {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return err
+	}
+	if len(document.Content) > 0 {
+		if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool)); err != nil {
+			return fmt.Errorf("%s: %w", source, err)
+		}
 	}
 	invalid := make([]invalidYAMLValue, 0)
 	var sanitize func(*yaml.Node, []string)
@@ -1542,6 +1584,102 @@ func applyConfigYAML(cfg *ApplicationConfig, data []byte, source string) error {
 		}
 	}
 	return fmt.Errorf("too many invalid configuration values in %s", source)
+}
+
+func validateKnownConfigKeys(node *yaml.Node, target reflect.Type, parent []string, seen map[*yaml.Node]bool) error {
+	if node == nil || seen[node] {
+		return nil
+	}
+	seen[node] = true
+	if node.Kind == yaml.AliasNode {
+		return validateKnownConfigKeys(node.Alias, target, parent, seen)
+	}
+	for target.Kind() == reflect.Pointer {
+		target = target.Elem()
+	}
+	switch node.Kind {
+	case yaml.MappingNode:
+		if target.Kind() != reflect.Struct && target.Kind() != reflect.Map {
+			return nil
+		}
+		fields := map[string]reflect.Type{}
+		if target.Kind() == reflect.Struct {
+			fields = yamlConfigFieldTypes(target)
+		}
+		for index := 0; index+1 < len(node.Content); index += 2 {
+			key, value := node.Content[index], node.Content[index+1]
+			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+				continue
+			}
+			childType := reflect.Type(nil)
+			if target.Kind() == reflect.Map {
+				childType = target.Elem()
+			} else {
+				for name, fieldType := range fields {
+					if strings.EqualFold(name, key.Value) {
+						childType = fieldType
+						break
+					}
+				}
+				if childType == nil {
+					path := append(append([]string(nil), parent...), key.Value)
+					return fmt.Errorf("unknown config key %q at line %d", strings.Join(path, "."), key.Line)
+				}
+			}
+			path := append(append([]string(nil), parent...), key.Value)
+			if err := validateKnownConfigKeys(value, childType, path, seen); err != nil {
+				return err
+			}
+		}
+	case yaml.SequenceNode:
+		if target.Kind() == reflect.Slice || target.Kind() == reflect.Array {
+			for _, child := range node.Content {
+				if err := validateKnownConfigKeys(child, target.Elem(), parent, seen); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func yamlConfigFieldTypes(target reflect.Type) map[string]reflect.Type {
+	fields := make(map[string]reflect.Type)
+	for index := 0; index < target.NumField(); index++ {
+		field := target.Field(index)
+		if !field.IsExported() {
+			continue
+		}
+		tag := field.Tag.Get("yaml")
+		parts := strings.Split(tag, ",")
+		name := parts[0]
+		inline := false
+		for _, option := range parts[1:] {
+			if option == "inline" {
+				inline = true
+			}
+		}
+		if name == "-" {
+			continue
+		}
+		if inline {
+			typeOfField := field.Type
+			for typeOfField.Kind() == reflect.Pointer {
+				typeOfField = typeOfField.Elem()
+			}
+			if typeOfField.Kind() == reflect.Struct {
+				for nestedName, nestedType := range yamlConfigFieldTypes(typeOfField) {
+					fields[nestedName] = nestedType
+				}
+			}
+			continue
+		}
+		if name == "" {
+			name = strings.ToLower(field.Name)
+		}
+		fields[name] = field.Type
+	}
+	return fields
 }
 
 func yamlErrorLine(value string) int {
@@ -2236,6 +2374,9 @@ func applyDatabaseEnvOverrides(cfg *ApplicationConfig) {
 	if value := os.Getenv("DATABASE_URL"); value != "" {
 		cfg.Server.Database.URL = value
 	}
+	defaults := DefaultApplicationConfig()
+	validateDatabaseDriver(&cfg.Server.Database, defaults.Server.Database.Driver)
+	validateDatabaseCache(&cfg.Server.Database.Cache, cfg.Server.Database.Driver, defaults.Server.Database.Cache)
 }
 
 // ensureEncryptionKey generates and assigns a random AES-256-GCM key
@@ -2644,8 +2785,13 @@ func saveInitialApplicationConfig(cfg *ApplicationConfig, path string) error {
 	if err := secureConfigDirectory(dir); err != nil {
 		return err
 	}
-	if err := saveSecrets(filepath.Join(dir, "secrets.yml"), cfg); err != nil {
-		return fmt.Errorf("failed to save secrets: %w", err)
+	secretsPath := filepath.Join(dir, "secrets.yml")
+	if err := saveSecrets(secretsPath, cfg); err != nil {
+		if errors.Is(err, errInvalidSecretsFile) {
+			log.Printf("Warning: generated server secrets remain in memory because %s is invalid", secretsPath)
+		} else {
+			return fmt.Errorf("failed to save secrets: %w", err)
+		}
 	}
 	return writePrivateConfigFile(path, []byte(generateInitialConfigYAML(cfg)))
 }
@@ -3092,6 +3238,13 @@ server:
   database:
     driver: "%s"
     url: "%s"
+    cache:
+      # Local SQLite read replica for remote libSQL; disabled by default
+      enabled: %t
+      path: %s
+      sync_interval: %s
+      offline_mode: %t
+      max_age: %s
 
   # CORS
   cors:
@@ -3297,6 +3450,8 @@ server:
       position: "%s"
       # seconds (0 = manual dismiss)
       duration: %d
+      # warning seconds (0 = manual dismiss)
+      warning_duration: %d
     email:
       # Auto-managed: true only when SMTP is detected/configured and
       # verified working. Not a manual operator toggle.
@@ -3390,6 +3545,11 @@ server:
 
 %s
 web:
+  reports:
+    # Maximum accepted reports per minute from one IP.
+    rate_limit_per_minute: %d
+    # Allow short bursts up to this per-IP count.
+    rate_limit_per_ip_burst: %d
   ui:
     notifications:
       enabled: %t
@@ -3527,6 +3687,11 @@ data:
 		cfg.Server.RateLimit.GlobalBurst,
 		cfg.Server.Database.Driver,
 		cfg.Server.Database.URL,
+		cfg.Server.Database.Cache.Enabled,
+		strconv.Quote(cfg.Server.Database.Cache.Path),
+		strconv.Quote(cfg.Server.Database.Cache.SyncInterval),
+		cfg.Server.Database.Cache.OfflineMode == nil || *cfg.Server.Database.Cache.OfflineMode,
+		strconv.Quote(cfg.Server.Database.Cache.MaxAge),
 		formatStringSlice(cfg.Server.CORS.AllowedOrigins),
 		formatStringSlice(cfg.Server.TrustedProxies.Additional),
 		cfg.Server.Maintenance.SelfHealing.RetryInterval,
@@ -3603,6 +3768,7 @@ data:
 		cfg.Server.Backup.Retention.MaxTotalSize,
 		cfg.Server.Notifications.WebUI.Position,
 		cfg.Server.Notifications.WebUI.Duration,
+		cfg.Server.Notifications.WebUI.WarningDuration,
 		cfg.Server.Notifications.Email.Enabled,
 		cfg.Server.Notifications.Email.SMTP.Host,
 		cfg.Server.Notifications.Email.SMTP.Port,
@@ -3633,6 +3799,8 @@ data:
 		cfg.Server.Tor.NumIntroPoints,
 		cfg.Server.Tor.VirtualPort,
 		formatServerPublicSettings(cfg.Server.Contact, cfg.Server.Pages.Contact, cfg.Server.Pages.Help, cfg.Server.Tracking, cfg.Server.Privacy),
+		cfg.Web.Reports.RateLimitPerMinute,
+		cfg.Web.Reports.RateLimitPerIPBurst,
 		cfg.Web.UI.Notifications.Enabled,
 		cfg.Web.Announcements.Enabled,
 		formatAnnouncementMessages(cfg.Web.Announcements.Messages),
@@ -3698,12 +3866,17 @@ func nodeConfigYAML(content string, includeBranding bool) string {
 	root.Content = []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "server"}, serverNode}
 	root.HeadComment, root.FootComment, root.LineComment = "", "", ""
 	document.HeadComment, document.FootComment, document.LineComment = "", "", ""
-	body, err := yaml.Marshal(&document)
-	if err != nil {
+	var body bytes.Buffer
+	encoder := yaml.NewEncoder(&body)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(&document); err != nil {
+		return content
+	}
+	if err := encoder.Close(); err != nil {
 		return content
 	}
 	header := "# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml.\n"
-	return header + string(body)
+	return header + body.String()
 }
 
 func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
@@ -3717,9 +3890,25 @@ func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		return false, fmt.Errorf("failed to secure secrets file: %w", err)
 	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		log.Printf("Warning: ignoring invalid secrets file %s: failed to parse YAML", path)
+		return false, nil
+	}
+	if len(document.Content) > 0 {
+		if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool)); err != nil {
+			log.Printf("Warning: ignoring invalid secrets file %s: %v", path, err)
+			return false, nil
+		}
+	}
 	var raw map[string]interface{}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return false, fmt.Errorf("failed to parse secrets file: %w", err)
+		log.Printf("Warning: ignoring invalid secrets file %s: invalid or duplicate YAML keys", path)
+		return false, nil
+	}
+	if key := firstNonSecretConfigPath(raw, ""); key != "" {
+		log.Printf("Warning: ignoring invalid secrets file %s: non-secret key %s", path, key)
+		return false, nil
 	}
 	filtered := filterSecretValues(raw, "")
 	if len(filtered) == 0 {
@@ -3735,12 +3924,40 @@ func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
 	return true, nil
 }
 
+func firstNonSecretConfigPath(values map[string]interface{}, prefix string) string {
+	for key, value := range values {
+		path := key
+		if prefix != "" {
+			path = prefix + "." + key
+		}
+		if nested, ok := value.(map[string]interface{}); ok {
+			if invalid := firstNonSecretConfigPath(nested, path); invalid != "" {
+				return invalid
+			}
+			continue
+		}
+		if !secretPathAllowed(path) {
+			return path
+		}
+	}
+	return ""
+}
+
 func saveSecrets(path string, cfg *ApplicationConfig) error {
 	secrets := make(map[string]interface{})
 	if data, err := os.ReadFile(path); err == nil {
+		var document yaml.Node
+		if err := yaml.Unmarshal(data, &document); err != nil {
+			return fmt.Errorf("%w: YAML parse failed", errInvalidSecretsFile)
+		}
+		if len(document.Content) > 0 {
+			if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool)); err != nil {
+				return fmt.Errorf("%w: %v", errInvalidSecretsFile, err)
+			}
+		}
 		var existing map[string]interface{}
 		if err := yaml.Unmarshal(data, &existing); err != nil {
-			return fmt.Errorf("parse existing secrets file: %w", err)
+			return fmt.Errorf("%w: invalid or duplicate YAML keys", errInvalidSecretsFile)
 		}
 		secrets = filterSecretValues(existing, "")
 	} else if !os.IsNotExist(err) {

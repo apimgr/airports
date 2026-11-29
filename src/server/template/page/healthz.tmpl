@@ -44,7 +44,7 @@
         <h2 id="health-version-heading">{{t "health.version"}}</h2>
         <dl class="info-list">
             <dt>{{t "health.version"}}</dt><dd>{{$h.Version}}</dd>
-            <dt>{{t "health.go_version"}}</dt><dd>{{$h.GoVersion}}</dd>
+            <dt>{{t "health.go_version"}}</dt><dd>{{.GoVersionDisplay}}</dd>
             <dt>{{t "health.build"}}</dt><dd class="code-block">{{$h.Build.Commit}}{{if .BuildTimestamp}} · {{.BuildTimestamp}}{{end}}</dd>
             <dt>{{t "health.uptime"}}</dt><dd>{{.Uptime}}</dd>
             <dt>{{t "health.mode"}}</dt><dd>{{$h.Mode}}</dd>
@@ -84,15 +84,15 @@
         <div class="table-wrapper">
             <table class="data-table">
                 <caption>{{t "health.component_status"}}</caption>
-                <thead><tr><th scope="col">{{t "health.component"}}</th><th scope="col">{{t "health.status"}}</th></tr></thead>
+                <thead><tr><th class="data-table-heading" scope="col">{{t "health.component"}}</th><th class="data-table-heading" scope="col">{{t "health.status"}}</th></tr></thead>
                 <tbody>
-                    <tr><td>{{t "health.database"}}</td><td><span class="status-{{if eq $h.Checks.Database "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Database "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
-                    <tr><td>{{t "health.cache"}}</td><td><span class="status-{{if eq $h.Checks.Cache "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Cache "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
-                    <tr><td>{{t "health.disk"}}</td><td><span class="status-{{if eq $h.Checks.Disk "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Disk "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
-                    <tr><td>{{t "health.scheduler"}}</td><td><span class="status-{{if eq $h.Checks.Scheduler "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Scheduler "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
-                    {{if $h.Checks.Tor}}<tr><td>{{t "health.tor"}}</td><td><span class="status-{{if eq $h.Checks.Tor "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Tor "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
-                    {{if $h.Checks.I2P}}<tr><td>I2P</td><td><span class="status-{{if eq $h.Checks.I2P "ok"}}ok{{else if eq $h.Checks.I2P "degraded"}}warning{{else}}error{{end}}">{{if eq $h.Checks.I2P "ok"}}{{t "health.ok"}}{{else if eq $h.Checks.I2P "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
-                    {{range $h.Checks.Datasets}}<tr><td>{{healthCheckLabel .Key}}</td><td><span class="status-{{if eq .Status "ok"}}ok{{else if eq .Status "degraded"}}warning{{else}}error{{end}}">{{if eq .Status "ok"}}{{t "health.ok"}}{{else if eq .Status "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
+                    <tr><td class="data-table-cell">{{t "health.database"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Database "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Database "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
+                    <tr><td class="data-table-cell">{{t "health.cache"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Cache "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Cache "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
+                    <tr><td class="data-table-cell">{{t "health.disk"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Disk "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Disk "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
+                    <tr><td class="data-table-cell">{{t "health.scheduler"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Scheduler "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Scheduler "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
+                    {{if $h.Checks.Tor}}<tr><td class="data-table-cell">{{t "health.tor"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Tor "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Tor "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
+                    {{if $h.Checks.I2P}}<tr><td class="data-table-cell">I2P</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.I2P "ok"}}ok{{else if eq $h.Checks.I2P "degraded"}}warning{{else}}error{{end}}">{{if eq $h.Checks.I2P "ok"}}{{t "health.ok"}}{{else if eq $h.Checks.I2P "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
+                    {{range $h.Checks.Datasets}}<tr><td class="data-table-cell">{{healthCheckLabel .Key}}</td><td class="data-table-cell"><span class="status-{{if eq .Status "ok"}}ok{{else if eq .Status "degraded"}}warning{{else}}error{{end}}">{{if eq .Status "ok"}}{{t "health.ok"}}{{else if eq .Status "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
                 </tbody>
             </table>
         </div>

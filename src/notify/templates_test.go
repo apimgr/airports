@@ -10,16 +10,13 @@ import (
 
 	"github.com/apimgr/airports/src/common/i18n"
 	"github.com/apimgr/airports/src/config"
+	"github.com/apimgr/airports/src/paths"
 )
 
-// testTempDir creates an isolated temp dir under /tmp/apimgr/airports-XXXXXX
-// per project convention, and returns it plus automatic cleanup.
+// testTempDir creates a private directory in the project-scoped OS temp tree.
 func testTempDir(t *testing.T) string {
 	t.Helper()
-	if err := os.MkdirAll("/tmp/apimgr", 0o755); err != nil {
-		t.Fatalf("MkdirAll base: %v", err)
-	}
-	dir, err := os.MkdirTemp("/tmp/apimgr", "airports-notify-*")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}

@@ -26,7 +26,7 @@
             {{end}}
             <input type="hidden" name="step" value="confirm">
             <input type="hidden" name="review_token" value="{{.ReviewToken}}">
-            <label class="form-group"><input name="confirmed" type="checkbox" value="true" required> {{t "contact.confirm_statement"}}</label>
+            <label class="check"><input class="check-box" name="confirmed" type="checkbox" value="true" required><span class="check-label">{{t "contact.confirm_statement"}}</span></label>
             <button class="btn btn-primary" type="submit">{{t "contact.confirm"}}</button>
         </form>
         <form method="post" action="{{path .FormAction}}">
@@ -60,50 +60,50 @@
     {{else}}
     <section class="section-card" aria-labelledby="contact-form-heading">
         <h2 id="contact-form-heading">{{t .FormTitle}}</h2>
-        {{if .ValidationMessage}}<p class="alert alert-danger" role="alert">{{.ValidationMessage}}</p>{{end}}
+        {{if .ValidationMessage}}<p class="alert alert-error" role="alert">{{.ValidationMessage}}</p>{{end}}
         <form method="post" action="{{path .FormAction}}" data-captcha="{{.CaptchaType}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="type" value="{{.FormType}}">
             <input type="hidden" name="step" value="submit">
             <input type="hidden" name="form_token" value="{{.FormToken}}">
             {{if .SecurityMode}}<input type="hidden" name="security_id" value="{{.SecurityID}}">{{end}}
-            <div class="honeypot" aria-hidden="true"><label for="contact-website">{{t "contact.honeypot_label"}}</label><input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+            <div class="visually-hidden" aria-hidden="true"><label for="contact-website">{{t "contact.honeypot_label"}}</label><input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 
             {{range .FormFields}}
             <div class="form-group">
                 {{$field := .}}
-                <label for="contact-{{.name}}">{{t .label}} <span>{{if .required}}{{t "contact.required"}}{{else}}{{t "contact.optional"}}{{end}}</span></label>
-                {{if eq .name "reported_url"}}<p class="form-help">{{tf "contact.reported_url_help" "fqdn" $.FQDN}}</p>{{end}}
+                <label class="form-group-label" for="contact-{{.name}}">{{t .label}} <span>{{if .required}}{{t "contact.required"}}{{else}}{{t "contact.optional"}}{{end}}</span></label>
+                {{if eq .name "reported_url"}}<p class="form-group-help">{{tf "contact.reported_url_help" "fqdn" $.FQDN}}</p>{{end}}
                 {{if eq .type "select"}}
-                <select class="form-input" id="contact-{{.name}}" name="{{.name}}" {{if .required}}required{{end}}>
+                <select class="input" id="contact-{{.name}}" name="{{.name}}" {{if .required}}required{{end}}>
                     <option value="">{{t "contact.choose_option"}}</option>
                     {{range .options}}<option value="{{.}}">{{t (printf "contact.%s_%s" $field.name .)}}</option>{{end}}
                 </select>
                 {{else if eq .type "textarea"}}
-                <textarea class="form-input" id="contact-{{.name}}" name="{{.name}}" {{if gt .max_length 0}}maxlength="{{.max_length}}"{{end}} {{if .required}}required{{end}}>{{.value}}</textarea>
+                <textarea class="input" id="contact-{{.name}}" name="{{.name}}" {{if gt .max_length 0}}maxlength="{{.max_length}}"{{end}} {{if .required}}required{{end}}>{{.value}}</textarea>
                 {{else if eq .type "checkbox"}}
                 <input id="contact-{{.name}}" name="{{.name}}" type="checkbox" value="true" {{if eq .value "true"}}checked{{end}} {{if .required}}required{{end}}>
                 {{else}}
-                <input class="form-input" id="contact-{{.name}}" name="{{.name}}" type="{{.type}}" value="{{.value}}" {{if gt .max_length 0}}maxlength="{{.max_length}}"{{end}} {{if .required}}required{{end}}>
+                <input class="input" id="contact-{{.name}}" name="{{.name}}" type="{{.type}}" value="{{.value}}" {{if gt .max_length 0}}maxlength="{{.max_length}}"{{end}} {{if .required}}required{{end}}>
                 {{end}}
             </div>
             {{end}}
 
             {{if eq .CaptchaType "simple"}}
             <div class="form-group">
-                <label for="contact-captcha">{{t "contact.captcha"}}</label>
+                <label class="form-group-label" for="contact-captcha">{{t "contact.captcha"}}</label>
                 <p id="contact-captcha-question">{{.CaptchaQuestion}}</p>
                 <input type="hidden" name="captcha_id" value="{{.CaptchaID}}">
-                <input class="form-input" id="contact-captcha" name="captcha_answer" type="text" inputmode="numeric" required>
+                <input class="input" id="contact-captcha" name="captcha_answer" type="text" inputmode="numeric" required>
             </div>
             {{else}}
             {{if eq .CaptchaType "recaptcha"}}<div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div><script src="https://www.google.com/recaptcha/api.js" defer></script>{{end}}
             {{if eq .CaptchaType "hcaptcha"}}<div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div><script src="https://js.hcaptcha.com/1/api.js" defer></script>{{end}}
             <noscript>
                 <div class="form-group">
-                    <label for="contact-captcha-fallback">{{t "contact.captcha_fallback"}}: {{.CaptchaQuestion}}</label>
+                    <label class="form-group-label" for="contact-captcha-fallback">{{t "contact.captcha_fallback"}}: {{.CaptchaQuestion}}</label>
                     <input type="hidden" name="captcha_id" value="{{.CaptchaID}}">
-                    <input class="form-input" id="contact-captcha-fallback" name="captcha_answer" type="text" inputmode="numeric" required>
+                    <input class="input" id="contact-captcha-fallback" name="captcha_answer" type="text" inputmode="numeric" required>
                 </div>
             </noscript>
             {{end}}

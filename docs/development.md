@@ -95,8 +95,11 @@ The Go integration tests live under `tests/integration/` and end-to-end tests
 under `tests/e2e/`. The browser E2E suite is run separately on demand; it is
 not part of `make test` or `tests/run_tests.sh`.
 
-The process entry point in `src/main.go` delegates to the testable application
-package under `src/app/`. Domain packages and app-level tests live below `src/`.
+The thin process entry point in `src/main.go` loads command-line options with
+`config.Load`, copies build metadata from `src/version.go`, and calls the
+testable `app.Run` function under `src/app/`. `app.Run` loads the file-backed
+configuration during startup. Domain packages and app-level tests live below
+`src/`.
 
 The browser E2E script copies `docker/docker-compose.test.yml` into a
 project-scoped OS temp directory and uses a unique Compose project and test

@@ -108,6 +108,24 @@ func TestBuildSpecWithRoutesAddsRequestSchemas(t *testing.T) {
 	}
 }
 
+func TestReportEndpointDocumentsPublicMediaTypesAndNoContent(t *testing.T) {
+	spec := BuildSpecWithRoutes("dev", "v1", "en", []OpenAPIRoute{{Method: "POST", Path: "/server/reports/{name}", Summary: "POST /server/reports/{name}"}})
+	paths := spec["paths"].(map[string]interface{})
+	operation := paths["/server/reports/{name}"].(map[string]interface{})["post"].(map[string]interface{})
+	body := operation["requestBody"].(map[string]interface{})
+	content := body["content"].(map[string]interface{})
+	if _, ok := content["application/csp-report"]; !ok {
+		t.Fatal("report request schema omits application/csp-report")
+	}
+	if _, ok := content["application/reports+json"]; !ok {
+		t.Fatal("report request schema omits application/reports+json")
+	}
+	responses := operation["responses"].(map[string]interface{})
+	if _, ok := responses["204"]; !ok {
+		t.Fatalf("report responses = %#v, want 204 No Content", responses)
+	}
+}
+
 func TestBuildSpecAuthCheckDocumentsBearerAndUnauthorizedResponse(t *testing.T) {
 	spec := BuildSpecWithRoutes("dev", "v1", "en", []OpenAPIRoute{{Method: "GET", Path: "/server/auth/check", Auth: true}})
 	paths := spec["paths"].(map[string]interface{})

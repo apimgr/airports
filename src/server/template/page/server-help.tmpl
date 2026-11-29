@@ -39,24 +39,24 @@ curl -q -LSsf "{{.APIBaseURL}}/airports.geojson"</code></pre><button class="copy
     <section class="section-card" aria-labelledby="help-endpoints">
     <h2 id="help-endpoints">{{t "help.rest_endpoints_heading"}}</h2>
     <div class="table-wrapper"><table class="data-table">
-        <thead><tr><th scope="col">{{t "help.table_method"}}</th><th scope="col">{{t "help.table_path"}}</th><th scope="col">{{t "help.table_description"}}</th></tr></thead>
+        <thead><tr><th class="data-table-heading" scope="col">{{t "help.table_method"}}</th><th class="data-table-heading" scope="col">{{t "help.table_path"}}</th><th class="data-table-heading" scope="col">{{t "help.table_description"}}</th></tr></thead>
         <tbody>
-            <tr><td>GET</td><td>{{.APIBase}}/airports</td><td>{{t "help.ep_list_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/airports.json|.csv|.geojson</td><td>{{t "help.ep_export_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/airports/{ident}</td><td>{{t "help.ep_single_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/airports/search?q=...</td><td>{{t "help.ep_search_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/airports/nearby?lat=&amp;lon=&amp;radius=</td><td>{{t "help.ep_nearby_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/airports/within?minLat=&amp;maxLat=&amp;minLon=&amp;maxLon=</td><td>{{t "help.ep_bbox_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/airports/autocomplete?q=...</td><td>{{t "help.ep_autocomplete_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/countries</td><td>{{t "help.ep_countries_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/states/{country}</td><td>{{t "help.ep_states_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/stats</td><td>{{t "help.ep_stats_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/geoip</td><td>{{t "help.ep_geoip_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/geoip/{ip}</td><td>{{t "help.ep_geoip_ip_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/server/healthz</td><td>{{t "help.ep_healthz_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/server/swagger</td><td>{{t "help.ep_swagger_desc"}}</td></tr>
-            <tr><td>POST</td><td>{{.APIBase}}/server/graphql</td><td>{{t "help.ep_graphql_desc"}}</td></tr>
-            <tr><td>GET</td><td>{{.APIBase}}/server/graphql?query=...</td><td>{{t "help.ep_graphql_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/airports</td><td class="data-table-cell">{{t "help.ep_list_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/airports.json|.csv|.geojson</td><td class="data-table-cell">{{t "help.ep_export_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/airports/{ident}</td><td class="data-table-cell">{{t "help.ep_single_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/airports/search?q=...</td><td class="data-table-cell">{{t "help.ep_search_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/airports/nearby?lat=&amp;lon=&amp;radius=</td><td class="data-table-cell">{{t "help.ep_nearby_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/airports/within?minLat=&amp;maxLat=&amp;minLon=&amp;maxLon=</td><td class="data-table-cell">{{t "help.ep_bbox_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/airports/autocomplete?q=...</td><td class="data-table-cell">{{t "help.ep_autocomplete_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/countries</td><td class="data-table-cell">{{t "help.ep_countries_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/states/{country}</td><td class="data-table-cell">{{t "help.ep_states_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/stats</td><td class="data-table-cell">{{t "help.ep_stats_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/geoip</td><td class="data-table-cell">{{t "help.ep_geoip_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/geoip/{ip}</td><td class="data-table-cell">{{t "help.ep_geoip_ip_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/server/healthz</td><td class="data-table-cell">{{t "help.ep_healthz_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/server/swagger</td><td class="data-table-cell">{{t "help.ep_swagger_desc"}}</td></tr>
+            <tr><td class="data-table-cell">POST</td><td class="data-table-cell">{{.APIBase}}/server/graphql</td><td class="data-table-cell">{{t "help.ep_graphql_desc"}}</td></tr>
+            <tr><td class="data-table-cell">GET</td><td class="data-table-cell">{{.APIBase}}/server/graphql?query=...</td><td class="data-table-cell">{{t "help.ep_graphql_desc"}}</td></tr>
         </tbody>
     </table></div>
     </section>

@@ -72,13 +72,16 @@ function showBootRecoveryError() {
         : Promise.resolve(defaults);
     strings.then(function(value) {
         const panel = document.createElement('main');
-        panel.className = 'app-recovery-panel';
+        panel.className = 'container container-sm empty-state section-card';
         panel.setAttribute('role', 'alert');
         const headingElement = document.createElement('h1');
+        headingElement.className = 'empty-state-title';
         headingElement.textContent = value.heading || defaults.heading;
         const messageElement = document.createElement('p');
+        messageElement.className = 'empty-state-message';
         messageElement.textContent = value.message || defaults.message;
         const reload = document.createElement('a');
+        reload.className = 'btn btn-primary';
         reload.href = window.location.href;
         reload.textContent = value.reload || 'Reload';
         panel.append(headingElement, messageElement, reload);
@@ -92,7 +95,7 @@ function showConnectionBanner() {
     if (banner) return;
     banner = document.createElement('div');
     banner.id = 'connection-status-banner';
-    banner.className = 'app-status-banner';
+    banner.className = 'status-banner status-warning';
     banner.setAttribute('role', 'status');
     banner.setAttribute('aria-live', 'polite');
     banner.textContent = metaText('connection-reconnecting', 'Reconnecting to the server…');
@@ -108,7 +111,7 @@ window.addEventListener('offline', function() {
     if (!banner) {
         banner = document.createElement('div');
         banner.id = 'connection-status-banner';
-        banner.className = 'app-status-banner';
+        banner.className = 'status-banner status-warning';
         banner.setAttribute('role', 'status');
         banner.setAttribute('aria-live', 'polite');
         document.body.appendChild(banner);
@@ -121,12 +124,12 @@ function showUpdateNotification() {
     if (document.getElementById('app-update-banner')) return;
     const banner = document.createElement('div');
     banner.id = 'app-update-banner';
-    banner.className = 'app-status-banner';
+    banner.className = 'status-banner status-warning';
     banner.setAttribute('role', 'status');
     const label = document.createElement('span');
     label.textContent = metaText('app-update-available', 'A new version is available');
     const actions = document.createElement('div');
-    actions.className = 'app-status-actions';
+    actions.className = 'cluster';
     const update = document.createElement('button');
     update.type = 'button';
     update.className = 'btn btn-primary';
@@ -286,10 +289,18 @@ function initNavigation() {
 
 initNavigation();
 
-// Toast Notifications (AI.md PART 16 "Toast/Notification Requirements": max 5
-// stacked, success/info 3s, warning 5s, error never auto-dismisses, click or
-// X to dismiss, pause-on-hover, progress bar, slide-in/fade-out).
-const TOAST_DURATIONS = { success: 3000, info: 3000, warning: 5000, error: 0 };
+// Toast durations come from the server-rendered body attributes; errors never auto-dismiss.
+const bodyData = document.body.dataset;
+const toastSeconds = (value, fallback) => {
+    const parsed = Number.parseFloat(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+};
+const TOAST_DURATIONS = {
+    success: toastSeconds(bodyData.toastDuration, 3) * 1000,
+    info: toastSeconds(bodyData.toastDuration, 3) * 1000,
+    warning: toastSeconds(bodyData.toastWarningDuration, 5) * 1000,
+    error: 0
+};
 const TOAST_ICONS = { success: '✓', error: '✗', warning: '⚠', info: 'ℹ' };
 const TOAST_MAX_VISIBLE = 5;
 
@@ -333,9 +344,6 @@ function showToast(message, type) {
 
     function startTimer() {
         startedAt = Date.now();
-        if (progress) {
-            progress.style.animationPlayState = 'running';
-        }
         timerId = setTimeout(dismiss, remaining);
     }
 
@@ -346,16 +354,12 @@ function showToast(message, type) {
         clearTimeout(timerId);
         timerId = null;
         remaining -= Date.now() - startedAt;
-        if (progress) {
-            progress.style.animationPlayState = 'paused';
-        }
     }
 
     // duration 0 = no auto-dismiss (errors stay until clicked).
     if (duration > 0) {
         progress = document.createElement('div');
         progress.className = 'toast-progress';
-        progress.style.animationDuration = duration + 'ms';
         toast.appendChild(progress);
 
         toast.addEventListener('mouseenter', pauseTimer);
@@ -371,10 +375,25 @@ function showToast(message, type) {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('input[data-indeterminate="true"]').forEach(function(input) {
+        input.indeterminate = true;
+    });
+
     const notice = document.getElementById('owner-token-notice');
     if (!notice) return;
     showToast(notice.textContent.trim(), 'success');
     notice.hidden = true;
+});
+
+document.addEventListener('DOMContentLoaded', function() {
+    const trigger = document.querySelector('[data-js-gallery-modal-open]');
+    const dialog = document.querySelector('dialog[aria-labelledby="gallery-modal-title"]');
+    if (!trigger || !dialog || typeof dialog.showModal !== 'function') return;
+
+    trigger.addEventListener('click', function() { dialog.showModal(); });
+    dialog.addEventListener('click', function(event) {
+        if (event.target === dialog) dialog.close();
+    });
 });
 
 // Modal Functions
@@ -563,16 +582,16 @@ function quickSearch(event) {
                 const list = (data.data && Array.isArray(data.data)) ? data.data : [];
                 if (list.length > 0) {
                     const html = list.map(function(a) {
-                        return '<div class="quick-result-item" data-action="view-airport" data-code="' + a.icao + '">' +
-                            '<strong>' + a.icao + (a.iata ? ' / ' + a.iata : '') + '</strong>' +
-                            '<span>' + a.name + '</span>' +
-                            '<span class="result-location">' + a.city + ', ' + a.country + '</span>' +
-                            '</div>';
+                        return '<a class="quick-result-item" href="' + escapeHtml(appPath('/airports/' + encodeURIComponent(a.icao))) + '">' +
+                            '<strong class="airport-header-title">' + escapeHtml(a.icao + (a.iata ? ' / ' + a.iata : '')) + '</strong>' +
+                            '<span class="airport-name">' + escapeHtml(a.name) + '</span>' +
+                            '<span class="result-location">' + escapeHtml(a.city + ', ' + a.country) + '</span>' +
+                            '</a>';
                     }).join('');
                     document.getElementById('quick-results').innerHTML = html;
                 } else {
                     document.getElementById('quick-results').innerHTML =
-                        '<div class="no-results">' + escapeHtml(translate('ui.search_no_results')) + '</div>';
+                        '<div class="empty-state"><p class="empty-state-message">' + escapeHtml(translate('ui.search_no_results')) + '</p></div>';
                 }
             });
     }, 300);
@@ -705,15 +724,15 @@ function lookupIP(event) {
 
     const result = document.getElementById('geoip-result');
     const errBox = document.getElementById('geoip-error');
-    result.classList.add('hidden');
-    errBox.classList.add('hidden');
+    result.hidden = true;
+    errBox.hidden = true;
 
     fetch(API_BASE + '/geoip/' + encodeURIComponent(ip))
         .then(function(r) { return r.json(); })
         .then(function(data) {
             if (data.ok === false) {
                 document.getElementById('error-message').textContent = data.message || translate('ui.lookup_failed');
-                errBox.classList.remove('hidden');
+                errBox.hidden = false;
                 return;
             }
             const loc = document.getElementById('location-data');
@@ -727,7 +746,7 @@ function lookupIP(event) {
                 '<dt>' + escapeHtml(translate('geoip.asn_label')) + '</dt><dd>' + escapeHtml(data.asn || '-') + '</dd>' +
                 '<dt>' + escapeHtml(translate('geoip.isp_label')) + '</dt><dd>' + escapeHtml(data.isp || '-') + '</dd>' +
                 '</dl>';
-            result.classList.remove('hidden');
+            result.hidden = false;
 
             if (data.lat && data.lon) {
                 fetch(API_BASE + '/geoip/airports/nearby?ip=' + encodeURIComponent(ip))
@@ -754,7 +773,7 @@ function lookupIP(event) {
         })
         .catch(function(err) {
             document.getElementById('error-message').textContent = translate('ui.request_failed');
-            errBox.classList.remove('hidden');
+            errBox.hidden = false;
         });
 }
 
@@ -879,6 +898,7 @@ function initAirportMaps() {
         points = points.filter(function(p) { return Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)); });
         if (!canvasHost || points.length === 0) return;
         const canvas = document.createElement('canvas');
+        canvas.className = 'map-canvas-content';
         const ctx = canvas.getContext('2d');
         const markerLayer = document.createElement('div');
         markerLayer.className = 'map-marker-layer';
@@ -931,7 +951,7 @@ function initAirportMaps() {
                 button.textContent = String(point.code || '•');
                 button.setAttribute('aria-label', String(point.name || point.code || translate('ui.airport_label')));
                 const screenX = pos.x - center.x + width / 2, screenY = pos.y - center.y + height / 2;
-                button.style.left = screenX + 'px'; button.style.top = screenY + 'px';
+                button.style.insetInlineStart = screenX + 'px'; button.style.insetBlockStart = screenY + 'px';
                 button.addEventListener('click', function() {
                     if (point.code) window.location.href = appPath('/airports/' + encodeURIComponent(point.code));
                 });
@@ -1074,32 +1094,3 @@ document.addEventListener('DOMContentLoaded', initAirportMaps);
         break;
     }
 }());
-
-document.addEventListener('DOMContentLoaded', function() {
-    const swaggerEl = document.getElementById('swagger-ui');
-    if (!swaggerEl || typeof SwaggerUIBundle === 'undefined') return;
-    window.ui = SwaggerUIBundle({
-        url: swaggerEl.getAttribute('data-spec-url'),
-        dom_id: '#swagger-ui',
-        deepLinking: true,
-        presets: [
-            SwaggerUIBundle.presets.apis,
-            SwaggerUIStandalonePreset
-        ],
-        plugins: [
-            SwaggerUIBundle.plugins.DownloadUrl
-        ],
-        layout: 'StandaloneLayout'
-    });
-});
-
-document.addEventListener('DOMContentLoaded', function() {
-    const graphiqlEl = document.getElementById('graphiql');
-    if (!graphiqlEl || typeof GraphiQL === 'undefined') return;
-    const fetcher = GraphiQL.createFetcher({ url: graphiqlEl.getAttribute('data-endpoint-url') });
-    const defaultQuery = '# ' + translate('graphql.editor_welcome') + '\n# ' + translate('graphql.editor_run_hint') + '\n\n' +
-        'query GetAirport {\n  airport(code: "KJFK") {\n    icao\n    iata\n    name\n    city\n    country\n    coordinates { lat lon }\n  }\n}\n\n' +
-        'query SearchNearby {\n  nearby(lat: 40.6398, lon: -73.7789, radius: 50) {\n    icao\n    name\n    distance\n  }\n}\n';
-    ReactDOM.createRoot(graphiqlEl)
-        .render(React.createElement(GraphiQL, { fetcher: fetcher, defaultQuery: defaultQuery }));
-});

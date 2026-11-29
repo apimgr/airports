@@ -142,6 +142,9 @@ vendor/
 # The documentation UI vendor releases are first-party static assets, not Go dependencies.
 !src/server/static/vendor/
 !src/server/static/vendor/**
+# AI.md pins axe-core as a browser-test accessibility asset.
+!tests/e2e/vendor/
+!tests/e2e/vendor/**
 
 # Go workspace file (Go 1.18+)
 go.work

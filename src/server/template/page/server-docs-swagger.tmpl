@@ -1,5 +1,5 @@
 {{define "content"}}
-<div class="container container-lg docs-ui">
+<div class="container container-lg">
     <header class="page-header">
         <h1 class="page-title">{{t "swagger.page_title"}}</h1>
         <p class="page-lead">{{t "swagger.page_description"}}</p>
@@ -7,7 +7,7 @@
     <section class="section-card" aria-labelledby="swagger-explorer-heading">
         <h2 id="swagger-explorer-heading">{{t "common.swagger_explorer"}}</h2>
         <div id="swagger-container">
-            <div id="swagger-ui" data-spec-url="{{.SwaggerURL}}"></div>
+            <div id="swagger-ui" data-spec-url="{{.SwaggerURL}}" data-server-select-label="{{t "swagger.server_select_label"}}"></div>
         </div>
     </section>
     <noscript>
@@ -19,4 +19,5 @@
 </div>
 <script src="{{.BaseURL}}/static/vendor/swagger-ui/swagger-ui-bundle.js?v={{.AssetStamp}}"></script>
 <script src="{{.BaseURL}}/static/vendor/swagger-ui/swagger-ui-standalone-preset.js?v={{.AssetStamp}}"></script>
+<script src="{{.BaseURL}}/static/js/docs-swagger.js?v={{.AssetStamp}}"></script>
 {{end}}

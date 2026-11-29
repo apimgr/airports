@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,11 +19,30 @@ func TestDebugRoutesRequireOperatorTokenAndHaveNoAPIAliases(t *testing.T) {
 
 	server := contactTestServer(t)
 	server.config.Server.Token = "adm_test-token"
+	server.config.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
 	server.config.Server.Debug.Pprof = false
 	server.config.Server.Debug.RuntimeEndpoints = false
 	server.setupRouter()
 
-	for _, path := range []string{"/debug/config"} {
+	ownerID, primaryToken, err := server.issueOwnerToken()
+	if err != nil {
+		t.Fatalf("issue primary owner token: %v", err)
+	}
+	linkedToken, err := server.createLinkedOwnerToken(ownerID, "debug-access-test", "read-write", "")
+	if err != nil {
+		t.Fatalf("issue linked owner token: %v", err)
+	}
+	for _, token := range []string{primaryToken, linkedToken} {
+		request := httptest.NewRequest(http.MethodGet, "/debug/cache", nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		server.router.ServeHTTP(response, request)
+		if response.Code != http.StatusForbidden {
+			t.Errorf("owner token status = %d, want %d; body=%s", response.Code, http.StatusForbidden, response.Body.String())
+		}
+	}
+
+	for _, path := range []string{"/debug/config", "/debug/components"} {
 		path := path
 		t.Run(path, func(t *testing.T) {
 			unauthorized := httptest.NewRecorder()
@@ -32,12 +53,38 @@ func TestDebugRoutesRequireOperatorTokenAndHaveNoAPIAliases(t *testing.T) {
 
 			request := httptest.NewRequest(http.MethodGet, path, nil)
 			request.Header.Set("Authorization", "Bearer adm_test-token")
+			if path == "/debug/components" {
+				request.Header.Set("Accept", "text/html")
+			}
 			response := httptest.NewRecorder()
 			server.router.ServeHTTP(response, request)
 			if response.Code != http.StatusOK {
 				t.Fatalf("authenticated status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
 			}
+			if path == "/debug/components" {
+				for _, component := range []string{"btn-primary", "input", "toggle-track", "badge-warning", "alert-error", "toast-success", "data-table", "airport-card", "map-canvas", "dialog"} {
+					if !strings.Contains(response.Body.String(), component) {
+						t.Errorf("component gallery is missing %q", component)
+					}
+				}
+			}
 		})
+	}
+	for _, test := range []struct {
+		query string
+		want  string
+	}{
+		{query: "?theme=light&dir=rtl", want: `<html lang="en" dir="rtl" class="theme-light"`},
+		{query: "?theme=dark&dir=ltr", want: `<html lang="en" dir="ltr" class="theme-dark"`},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/debug/components"+test.query, nil)
+		request.Header.Set("Accept", "text/html")
+		request.Header.Set("Authorization", "Bearer adm_test-token")
+		response := httptest.NewRecorder()
+		server.router.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), test.want) {
+			t.Errorf("gallery query %q returned (%d), missing %q", test.query, response.Code, test.want)
+		}
 	}
 	for _, path := range []string{"/api/v1/debug/config", "/api/debug/config"} {
 		response := httptest.NewRecorder()

@@ -1,7 +1,7 @@
 {{define "site-banner"}}
 {{range .Announcements}}
 <div class="site-banner site-banner-{{.Type}}" role="{{.Role}}" data-announcement-id="{{.ID}}">
-    <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
+    <span class="icon" aria-hidden="true">{{.Icon}}</span>
     <span class="site-banner-text"><strong>{{.Title}}</strong>{{if .Title}} - {{end}}{{.Message}}</span>
     {{if .Dismissible}}
     <form method="post" action="{{.BaseURL}}/announcements/dismiss" class="site-banner-dismiss" data-action="dismiss-announcement">

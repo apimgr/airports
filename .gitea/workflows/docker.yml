@@ -4,6 +4,13 @@ on:
   push:
     # main only: branches are local and temporary, never pushed
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.claude/**'
+      - 'mkdocs.yml'
+      - 'LICENSE*'
+      - 'CHANGELOG*'
     tags:
       - 'v*'
       - '*.*.*'
@@ -24,7 +31,7 @@ env:
 jobs:
   build-standard:
     runs-on: ubuntu-26.04
-    if: gitea.event_name != 'schedule'
+    if: gitea.event_name != 'schedule' && (gitea.event_name != 'workflow_dispatch' || gitea.ref == 'refs/heads/main')
     permissions:
       contents: read
       packages: write
@@ -144,7 +151,7 @@ jobs:
       - name: Verify standard image and Tor health
         run: |
           docker pull "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}"
-          DOCKER_TEST_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}" bash tests/docker.sh
+          DOCKER_TEST_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.COMMIT_ID }}" bash tests/image.sh
 
   build-devel:
     runs-on: ubuntu-26.04
@@ -233,4 +240,4 @@ jobs:
       - name: Verify devel image and Tor health
         run: |
           docker pull "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel"
-          DOCKER_TEST_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel" bash tests/docker.sh
+          DOCKER_TEST_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel" bash tests/image.sh

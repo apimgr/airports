@@ -33,8 +33,9 @@ func runMaintenanceSecret(configDir, logsDir, rawArgs string) error {
 	if len(args) != 2 || args[0] != "rotate" || args[1] != "installation_secret" && args[1] != "encryption_key" {
 		return errors.New("usage: --maintenance secret rotate {installation_secret|encryption_key}")
 	}
-	defaultConfigDir, _, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
+	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
 	configDir = firstNonEmpty(configDir, os.Getenv("CONFIG_DIR"), defaultConfigDir)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
 	logsDir = firstNonEmpty(logsDir, os.Getenv("LOG_DIR"), defaultLogsDir)
 	cfg, err := config.LoadApplicationConfig(filepath.Join(configDir, "server.yml"))
 	if err != nil {
@@ -52,7 +53,7 @@ func runMaintenanceSecret(configDir, logsDir, rawArgs string) error {
 	if err := confirmPGPAction("ROTATE " + strings.ToUpper(args[1])); err != nil {
 		return err
 	}
-	database, err := db.OpenStore(cfg.Server.Database, ProjectName)
+	database, err := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if err != nil {
 		return fmt.Errorf("open server database: %w", err)
 	}

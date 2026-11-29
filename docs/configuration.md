@@ -92,6 +92,19 @@ Learning is bounded by `sample_window` and
 `min_samples`; `live_reload` controls whether an observed trusted hostname is used
 immediately, and `log_changes` controls domain/protocol change logs.
 
+`web.reports` sets two simultaneous public browser-report limits per client IP:
+60 reports in a 60-second weighted sliding window and 10 reports in a 10-second
+weighted sliding window by default. Every attempt counts against both windows,
+including requests rejected for exceeding either limit. All report types share
+the counters.
+
+```yaml
+web:
+  reports:
+    rate_limit_per_minute: 60
+    rate_limit_per_ip_burst: 10
+```
+
 Owner-token policy is stored in `yaml.d/security.yml`. Primary and linked
 tokens are encrypted at rest with `server.security.encryption_key`; the
 owner-token cookie name is fixed per project. The default cookie lifetime is

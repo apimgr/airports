@@ -161,7 +161,7 @@ func (s *Server) handleServerPreferencesImport(w http.ResponseWriter, r *http.Re
 	values := parsePreferenceImport(r.URL.Query(), r.URL.Query().Get("code"))
 	applied, ignored := s.applyPreferenceValues(w, r, values)
 	if acceptsJSON(r) {
-		writePreferenceJSON(w, map[string]interface{}{"applied": applied, "ignored": ignored})
+		writePreferenceJSON(w, preferenceResponseAfterApply(s, r, values, applied, ignored))
 		return
 	}
 	s.preferenceRedirect(w, r, "/")

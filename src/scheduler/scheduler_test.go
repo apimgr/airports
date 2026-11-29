@@ -136,6 +136,22 @@ func TestNewWithLocation(t *testing.T) {
 			t.Errorf("NextRun location = %s, want America/New_York", next.Location())
 		}
 	})
+
+	t.Run("task-specific location overrides scheduler timezone", func(t *testing.T) {
+		loc, err := time.LoadLocation("UTC")
+		if err != nil {
+			t.Skipf("UTC tzdata unavailable: %v", err)
+		}
+		s := NewSchedulerWithLocation(nil, time.Hour, time.FixedZone("offset", -5*60*60))
+		if err := s.RegisterTaskWithLocation("utc-task", "UTC Task", "0 0 * * *", true, false, 0, loc, func() error { return nil }); err != nil {
+			t.Fatalf("RegisterTaskWithLocation: %v", err)
+		}
+		if next := s.NextRun("utc-task"); next.IsZero() {
+			t.Fatal("NextRun is zero, want a computed next-run time")
+		} else if next.Location() != time.UTC {
+			t.Errorf("NextRun location = %s, want UTC", next.Location())
+		}
+	})
 }
 
 func TestRegisterTask_ValidScheduleRuns(t *testing.T) {

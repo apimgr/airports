@@ -1,63 +1,103 @@
 #!/usr/bin/env bash
-# @@License : WTFPL
+# @@License : MIT
 # On-demand, Docker-only browser E2E suite. This is intentionally outside make test.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-PROJECT_ORG="apimgr"
-INTERNAL_NAME="airports"
+PROJECT_NAME="$(basename "$REPO_ROOT")"
+PROJECT_ORG="$(sed -nE 's/^project_org:[[:space:]]*//p' "$REPO_ROOT/IDEA.md" | head -n1 | tr -d '[:space:]')"
+INTERNAL_NAME="$(sed -nE 's/^internal_name:[[:space:]]*//p' "$REPO_ROOT/IDEA.md" | head -n1 | tr -d '[:space:]')"
+PROJECT_ORG="${PROJECT_ORG:-$(basename "$(dirname "$REPO_ROOT")")}"
+INTERNAL_NAME="${INTERNAL_NAME:-$PROJECT_NAME}"
 DOCKER_MEM="${DOCKER_MEM:-4g}"
 DOCKER_CPUS="${DOCKER_CPUS:-2}"
 DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
 DOCKER_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
 TEMP_DIR=""
 RUNNER_IMAGE=""
+E2E_OPERATOR_TOKEN=""
+COMPOSE_START_ATTEMPTED=0
 CLEANED_UP=0
 KEEP_TEMP=0
 
 random_suffix() {
-    head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8
+  head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8
 }
 
 __cleanup() {
-    [[ $CLEANED_UP -eq 1 ]] && return
-    CLEANED_UP=1
-    if [[ -n "$TEMP_DIR" && -d "$TEMP_DIR" ]]; then
-        (cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml down --rmi local --volumes --remove-orphans) >/dev/null 2>&1 || true
-        if [[ $KEEP_TEMP -eq 0 ]]; then
-            rm -rf -- "$TEMP_DIR"
-        fi
+  [[ $CLEANED_UP -eq 1 ]] && return
+  CLEANED_UP=1
+  if [[ $COMPOSE_START_ATTEMPTED -eq 1 && -n "$TEMP_DIR" && -d "$TEMP_DIR" ]]; then
+    (cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml down --rmi local --volumes --remove-orphans) >/dev/null 2>&1 || true
+    if [[ $KEEP_TEMP -eq 0 ]]; then
+      rm -rf -- "$TEMP_DIR"
     fi
-    if [[ -n "$RUNNER_IMAGE" ]]; then
-        docker image rm "$RUNNER_IMAGE" >/dev/null 2>&1 || true
-    fi
+  fi
+  if [[ -n "$RUNNER_IMAGE" ]]; then
+    docker image rm "$RUNNER_IMAGE" >/dev/null 2>&1 || true
+  fi
 }
 trap __cleanup EXIT INT TERM
 
-command -v docker >/dev/null 2>&1 || { echo "ERROR: docker is required" >&2; exit 69; }
-docker info >/dev/null 2>&1 || { echo "ERROR: Docker daemon is not reachable" >&2; exit 69; }
-docker compose version >/dev/null 2>&1 || { echo "ERROR: Docker Compose plugin is not available" >&2; exit 69; }
+command -v docker >/dev/null 2>&1 || {
+  echo "ERROR: docker is required" >&2
+  exit 69
+}
+docker info >/dev/null 2>&1 || {
+  echo "ERROR: Docker daemon is not reachable" >&2
+  exit 69
+}
+docker compose version >/dev/null 2>&1 || {
+  echo "ERROR: Docker Compose plugin is not available" >&2
+  exit 69
+}
 
 COMPOSE_SRC="$REPO_ROOT/docker/docker-compose.test.yml"
-[[ -f "$COMPOSE_SRC" ]] || { echo "ERROR: $COMPOSE_SRC not found" >&2; exit 1; }
-COMPOSE_PROJECT_NAME="airports-e2e-$(random_suffix)"
+[[ -f "$COMPOSE_SRC" ]] || {
+  echo "ERROR: $COMPOSE_SRC not found" >&2
+  exit 1
+}
 port_seed="$(random_suffix)"
 TEST_PORT="$((64000 + 16#${port_seed:0:3} % 1000))"
-HOST_BIND_ADDRESS="127.0.0.1"
-export COMPOSE_PROJECT_NAME HOST_BIND_ADDRESS TEST_PORT
+HOST_BIND_ADDRESS="172.17.0.1"
+export HOST_BIND_ADDRESS TEST_PORT
+for container_name in airports-app airports-cache; do
+  if docker container inspect "$container_name" >/dev/null 2>&1; then
+    echo "ERROR: refusing to run the E2E stack because container $container_name already exists" >&2
+    exit 1
+  fi
+done
+if docker network inspect airports >/dev/null 2>&1; then
+  echo 'ERROR: refusing to run the E2E stack because network airports already exists' >&2
+  exit 1
+fi
 mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
 TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")"
+chmod 0700 "$TEMP_DIR"
+TEMP_NAME="$(basename "$TEMP_DIR")"
 mkdir -p "$TEMP_DIR/volumes/config/airports" "$TEMP_DIR/volumes/data"
+chmod 0700 "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
+chmod 0711 "$TEMP_DIR/volumes/config"
 chown -R 1000:1000 "$TEMP_DIR/volumes/config" "$TEMP_DIR/volumes/data"
-cp "$COMPOSE_SRC" "$TEMP_DIR/docker-compose.yml"
+sed '\|      - ./volumes/data:/data:z|d' "$COMPOSE_SRC" >"$TEMP_DIR/docker-compose.yml"
 cat >"$TEMP_DIR/volumes/config/airports/server.yml" <<'EOF'
 server:
   mode: development
+  healthz:
+    root:
+      enabled: true
 EOF
 chmod 600 "$TEMP_DIR/volumes/config/airports/server.yml"
 chown 1000:1000 "$TEMP_DIR/volumes/config/airports/server.yml"
+E2E_OPERATOR_TOKEN="adm_$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+cat >"$TEMP_DIR/volumes/config/airports/secrets.yml" <<EOF
+server:
+  token: "$E2E_OPERATOR_TOKEN"
+EOF
+chmod 0600 "$TEMP_DIR/volumes/config/airports/secrets.yml"
+chown 1000:1000 "$TEMP_DIR/volumes/config/airports/secrets.yml"
 mkdir -p "$TEMP_DIR/volumes/config/airports/yaml.d"
 chmod 700 "$TEMP_DIR/volumes/config/airports/yaml.d"
 chown 1000:1000 "$TEMP_DIR/volumes/config/airports/yaml.d"
@@ -94,11 +134,16 @@ services:
   airports:
     image: airports-e2e-local
     pull_policy: build
+    environment:
+      DATA_DIR: /tmp/${PROJECT_ORG}/${TEMP_NAME}/data
     build:
       context: "$REPO_ROOT"
       dockerfile: docker/Dockerfile
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /data:size=512m,mode=1777
 networks:
-  airports-test:
+  airports:
     internal: true
 EOF
 cat >"$TEMP_DIR/Dockerfile.e2e" <<'EOF'
@@ -111,7 +156,7 @@ RUN --mount=type=cache,target=/usr/local/share/go/pkg/mod \
     go mod download
 COPY tests/e2e ./tests/e2e
 ENV CHROME_BIN=/usr/bin/chromium-browser
-ENV E2E_BASE_URL=http://airports-test
+ENV E2E_BASE_URL=http://airports
 RUN --mount=type=cache,target=/usr/local/share/go/pkg/mod \
     --mount=type=cache,target=/usr/local/share/go/cache \
     go test -c -mod=mod -tags=e2e -o /usr/local/bin/airports-e2e.test ./tests/e2e/...
@@ -120,47 +165,75 @@ EOF
 mkdir -p "$TEMP_DIR/runner/tests/e2e"
 cp "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum" "$TEMP_DIR/runner/"
 cp "$REPO_ROOT/tests/e2e/"*.go "$TEMP_DIR/runner/tests/e2e/"
+cp -R "$REPO_ROOT/tests/e2e/vendor" "$TEMP_DIR/runner/tests/e2e/"
 
 echo ">> Starting isolated Airports test server"
+COMPOSE_START_ATTEMPTED=1
 (cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build)
 echo ">> Waiting for server readiness"
-deadline=$(( $(date +%s) + 120 ))
+deadline=$(($(date +%s) + 120))
 until [[ $(date +%s) -ge $deadline ]]; do
-    AIRPORTS_CONTAINER="$(cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml ps -q airports)"
-    if [[ -n "$AIRPORTS_CONTAINER" && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$AIRPORTS_CONTAINER" 2>/dev/null || true)" == healthy ]]; then
-        break
-    fi
-    sleep 2
+  AIRPORTS_CONTAINER="$(cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml ps -q airports)"
+  if [[ -n "$AIRPORTS_CONTAINER" && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$AIRPORTS_CONTAINER" 2>/dev/null || true)" == healthy ]]; then
+    break
+  fi
+  sleep 2
 done
 if [[ -z "$AIRPORTS_CONTAINER" || "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$AIRPORTS_CONTAINER" 2>/dev/null || true)" != healthy ]]; then
-    echo "ERROR: Airports test server did not become healthy" >&2
-    (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-    exit 1
+  echo "ERROR: Airports test server did not become healthy" >&2
+  (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
+  exit 1
 fi
 E2E_SERVER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$AIRPORTS_CONTAINER" 2>/dev/null || true)"
 E2E_NETWORK="$(docker inspect --format '{{range $name, $config := .NetworkSettings.Networks}}{{$name}}{{end}}' "$AIRPORTS_CONTAINER" 2>/dev/null || true)"
 if [[ -z "$E2E_SERVER_IP" || -z "$E2E_NETWORK" ]]; then
-    echo "ERROR: could not determine the Airports test server network address" >&2
-    (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
-    exit 1
+  echo "ERROR: could not determine the Airports test server network address" >&2
+  (cd "$TEMP_DIR" && docker compose logs --tail=200) || true
+  exit 1
 fi
 
 echo ">> Running SSR, no-JS browser, and full-JS browser scenarios in Docker"
+if [[ -n "${E2E_TEST_RUN:-}" ]]; then
+  echo ">> Restricting this diagnostic run to: $E2E_TEST_RUN"
+fi
 mkdir -p "$TEMP_DIR/artifacts"
 chmod 700 "$TEMP_DIR/artifacts"
 RUNNER_IMAGE="airports-e2e-$(random_suffix)"
 docker build --progress=plain --tag "$RUNNER_IMAGE" --file "$TEMP_DIR/Dockerfile.e2e" "$TEMP_DIR/runner"
+# The single-quoted body intentionally defers variable expansion to Docker's shell.
+# shellcheck disable=SC2016
 if timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
-    --name "airports-$(random_suffix)" --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
-    --network "$E2E_NETWORK" \
-    -e "E2E_BASE_URL=http://${E2E_SERVER_IP}" \
-    -e E2E_ARTIFACT_DIR=/artifacts -v "$TEMP_DIR/artifacts:/artifacts" "$RUNNER_IMAGE" >"$TEMP_DIR/e2e.log" 2>&1; then
-    cat "$TEMP_DIR/e2e.log"
+  --name "airports-$(random_suffix)" --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
+  --network "$E2E_NETWORK" \
+  -e "E2E_BASE_URL=http://${E2E_SERVER_IP}" \
+  -e "E2E_OPERATOR_TOKEN=$E2E_OPERATOR_TOKEN" \
+  -e "E2E_TEST_RUN=${E2E_TEST_RUN:-}" -e "E2E_TEST_VERBOSE=${E2E_TEST_VERBOSE:-0}" \
+  -e E2E_TEMP_ORG="$PROJECT_ORG" -e E2E_TEMP_NAME="$INTERNAL_NAME" \
+  -e E2E_ARTIFACT_DIR=/artifacts -v "$TEMP_DIR/artifacts:/artifacts" \
+  --entrypoint sh "$RUNNER_IMAGE" -c '
+    set -eu
+    temp_parent="${TMPDIR:-/tmp}/${E2E_TEMP_ORG}"
+    mkdir -p "$temp_parent"
+    temp_dir="$(mktemp -d "$temp_parent/${E2E_TEMP_NAME}-XXXXXX")"
+    chmod 0700 "$temp_dir"
+    export TMPDIR="$temp_dir"
+    set -- -test.count=1 -test.timeout=8m
+    if [ -n "${E2E_TEST_RUN:-}" ]; then set -- "$@" -test.run "$E2E_TEST_RUN"; fi
+    if [ "${E2E_TEST_VERBOSE:-0}" = 1 ]; then set -- "$@" -test.v; fi
+    if /usr/local/bin/airports-e2e.test "$@"; then
+      result=0
+    else
+      result=$?
+    fi
+    rm -rf -- "$temp_dir"
+    exit "$result"
+  ' >"$TEMP_DIR/e2e.log" 2>&1; then
+  cat "$TEMP_DIR/e2e.log"
 else
-    run_status=$?
-    cat "$TEMP_DIR/e2e.log"
-    (cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml logs --tail=200 >"$TEMP_DIR/server.log") || true
-    KEEP_TEMP=1
-    echo "ERROR: E2E failed; logs and browser artifacts retained in $TEMP_DIR" >&2
-    exit "$run_status"
+  run_status=$?
+  cat "$TEMP_DIR/e2e.log"
+  (cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml logs --tail=200 >"$TEMP_DIR/server.log") || true
+  KEEP_TEMP=1
+  echo "ERROR: E2E failed; logs and browser artifacts retained in $TEMP_DIR" >&2
+  exit "$run_status"
 fi

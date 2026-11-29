@@ -42,11 +42,7 @@ func TestManagerInitialLifecycleState(t *testing.T) {
 }
 
 func TestManagerStartReturnsBeforeProviderResolution(t *testing.T) {
-	base := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		t.Fatalf("create temp base: %v", err)
-	}
-	dir, err := os.MkdirTemp(base, "airports-i2p-")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatalf("create temp dir: %v", err)
 	}

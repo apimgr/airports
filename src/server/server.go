@@ -37,9 +37,9 @@ import (
 
 // Build info (set from main)
 var (
-	Version   = "dev"
-	CommitID  = "unknown"
-	BuildDate = "unknown"
+	Version   = "devel"
+	CommitID  = "N/A"
+	BuildDate = "N/A"
 )
 
 // Server holds application dependencies
@@ -1301,12 +1301,12 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		}, ", "))
 
 		// Reporting API (AI.md PART 11 §"Reporting API (Modern + Legacy)"):
-		// modern Reporting-Endpoints plus the legacy Report-To/NEL headers,
-		// both pointing at the same default report group.
+		// NEL has its own report group; all other reports use default.
 		reportURL := s.publicBaseURL(r) + s.APIBasePath() + "/server/reports/default"
-		h.Set("Reporting-Endpoints", `default="`+reportURL+`"`)
-		h.Set("Report-To", `{"group":"default","max_age":10886400,"endpoints":[{"url":"`+reportURL+`"}]}`)
-		h.Set("NEL", `{"report_to":"default","max_age":2592000,"include_subdomains":true}`)
+		nelURL := s.publicBaseURL(r) + s.APIBasePath() + "/server/reports/nel"
+		h.Set("Reporting-Endpoints", `default="`+reportURL+`", nel="`+nelURL+`"`)
+		h.Set("Report-To", `{"group":"default","max_age":10886400,"endpoints":[{"url":"`+reportURL+`"}]}, {"group":"nel","max_age":10886400,"endpoints":[{"url":"`+nelURL+`"}]}`)
+		h.Set("NEL", `{"report_to":"nel","max_age":2592000,"include_subdomains":true}`)
 
 		// Content-Security-Policy (AI.md PART 11 §"Content Security Policy",
 		// default per-directive policy). script-src is 'self' only — all JS

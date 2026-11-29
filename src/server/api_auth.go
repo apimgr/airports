@@ -30,6 +30,36 @@ func (s *Server) validAPIBearer(r *http.Request) bool {
 	return ok
 }
 
+func (s *Server) withAPITokenScope(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		identity, ok := s.ownerTokenFromBearer(r, false)
+		if ok && identity.Kind == "linked" && !tokenScopeAllowsRequest(identity.Scope, r.Method, r.URL.Path) {
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+			s.writeErrorJSON(w, r, http.StatusForbidden, "INSUFFICIENT_SCOPE", "This token does not allow this operation.")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func tokenScopeAllowsRequest(scope, method, path string) bool {
+	if scope == "read" && method == http.MethodPost && isMCPAPIPath(path) {
+		return true
+	}
+	return tokenScopeAllows(scope, method)
+}
+
+func isMCPAPIPath(path string) bool {
+	return path == "/mcp" || path == "/api/mcp" || strings.HasPrefix(path, "/api/") && strings.HasSuffix(path, "/server/mcp")
+}
+
+func tokenScopeAllows(scope, method string) bool {
+	if scope == "read-write" || scope == "global" {
+		return true
+	}
+	return scope == "read" && (method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions)
+}
+
 func (s *Server) handleAPITokenCheck(w http.ResponseWriter, r *http.Request) {
 	provided := bearerCredential(r)
 	if provided == "" {

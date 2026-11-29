@@ -114,30 +114,6 @@ func newFakeGeoIPSource() *fakeGeoIPSource {
 	}
 }
 
-// TestUIHandler verifies the GraphiQL HTML page renders with the correct
-// content type and embeds the supplied endpoint/asset prefix values.
-func TestUIHandler(t *testing.T) {
-	h := UIHandler("/api/graphql", "/static/vendor/graphiql/")
-	req := httptest.NewRequest(http.MethodGet, "/server/docs/graphql", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	ct := rec.Header().Get("Content-Type")
-	if !strings.Contains(ct, "text/html") {
-		t.Errorf("Content-Type = %q, want text/html", ct)
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "/api/graphql") {
-		t.Error("body missing endpoint path")
-	}
-	if !strings.Contains(body, "/static/vendor/graphiql/graphiql.min.css") {
-		t.Error("body missing static vendor stylesheet link")
-	}
-}
-
 // TestQueryHandler_AirportQuery covers the `airport(code:)` resolver path,
 // both found and not-found cases.
 func TestQueryHandler_AirportQuery(t *testing.T) {

@@ -58,6 +58,9 @@ func GetFrontendResponseFormat(r *http.Request) string {
 		return "text"
 	}
 	accept := r.Header.Get("Accept")
+	if strings.Contains(accept, "application/json") {
+		return "json"
+	}
 	if strings.Contains(accept, "text/html") {
 		return "html"
 	}

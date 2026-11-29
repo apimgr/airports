@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1621,31 +1620,21 @@ func (s *Server) submitSecurityReport(w http.ResponseWriter, r *http.Request, na
 			slog.Error("security log write failed", "tracking_id", trackingID, "error", err)
 		}
 	}
-	if notify.CanSend(s.config) {
-		if recipient := s.config.Server.Contact.ResolveEmail("security"); recipient != "" {
-			if err := notify.SendEncryptedSecurityReport(s.config, recipient, bodyAlgorithm, ciphertext); err != nil {
-				slog.Error("security report notification failed", "tracking_id", trackingID, "error", err)
-			}
+	contact := s.config.Server.Contact
+	securityRecipient := contact.ResolveEmail("security")
+	if notify.CanSend(s.config) && securityRecipient != "" {
+		if notifyErr := notify.SendEncryptedSecurityReport(s.config, securityRecipient, bodyAlgorithm, ciphertext); notifyErr != nil {
+			slog.Error("security report notification failed", "tracking_id", trackingID, "error", notifyErr)
 		}
 	}
 	securityWebhookTargets := s.contactWebhookTargets("security")
 	if len(securityWebhookTargets) > 0 {
-		message := notify.WebhookMessage{
-			Event: "security.report_received", Subject: "[" + s.config.Server.Branding.Title + " security] Report received",
-			Body:     "Encrypted security report (" + bodyAlgorithm + "): " + base64.StdEncoding.EncodeToString(ciphertext),
-			Severity: severity, Timestamp: time.Now().UTC(), ProjectName: s.config.Server.Branding.Title,
-			ProjectVersion: Version, AppURL: strings.TrimSuffix(RequestBaseURL(r), "/"), TrackingID: trackingID, Component: "security",
-		}
+		message := securityReportWebhookMessage(s.config.Server.Branding.Title, Version, strings.TrimSuffix(RequestBaseURL(r), "/"), trackingID, severity, component)
 		s.dispatchContactWebhooks(r, securityWebhookTargets, message)
 	}
 	adminWebhookTargets := s.contactWebhookTargetsForRole("admin", s.config.Server.Contact.Admin)
 	if len(adminWebhookTargets) > 0 {
-		message := notify.WebhookMessage{
-			Event: "security.report_received", Subject: "[" + s.config.Server.Branding.Title + " security] Report received",
-			Body:     "A security report was received. Tracking ID: " + trackingID + "\nSeverity: " + severity,
-			Severity: severity, Timestamp: time.Now().UTC(), ProjectName: s.config.Server.Branding.Title,
-			ProjectVersion: Version, AppURL: strings.TrimSuffix(RequestBaseURL(r), "/"), TrackingID: trackingID, Component: "security",
-		}
+		message := securityReportWebhookMessage(s.config.Server.Branding.Title, Version, strings.TrimSuffix(RequestBaseURL(r), "/"), trackingID, severity, component)
 		s.dispatchContactWebhooks(r, adminWebhookTargets, message)
 	}
 	acknowledgmentSent := false
@@ -1673,4 +1662,29 @@ func (s *Server) submitSecurityReport(w http.ResponseWriter, r *http.Request, na
 	}
 	s.respondItem(w, http.StatusOK, map[string]string{"tracking_id": trackingID, "message": message})
 	return nil
+}
+
+func securityReportOperatorSummary(trackingID, reportSeverity, component string) string {
+	return fmt.Sprintf("A security report was received.\nReport severity: %s\nTracking ID: %s\nComponent: %s\nRead the report with: airports --maintenance security show %s",
+		reportSeverity, trackingID, component, trackingID)
+}
+
+func securityReportNotificationSeverity(reportSeverity string) string {
+	switch strings.ToLower(strings.TrimSpace(reportSeverity)) {
+	case "critical", "high":
+		return "critical"
+	case "medium":
+		return "warning"
+	default:
+		return "info"
+	}
+}
+
+func securityReportWebhookMessage(projectName, projectVersion, appURL, trackingID, reportSeverity, component string) notify.WebhookMessage {
+	return notify.WebhookMessage{
+		Event: "security.report_received", Subject: "[" + projectName + " security] Report received",
+		Body:     securityReportOperatorSummary(trackingID, reportSeverity, component),
+		Severity: securityReportNotificationSeverity(reportSeverity), Timestamp: time.Now().UTC(), ProjectName: projectName,
+		ProjectVersion: projectVersion, AppURL: appURL, TrackingID: trackingID, Component: component,
+	}
 }

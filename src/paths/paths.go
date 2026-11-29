@@ -16,7 +16,26 @@ import (
 const (
 	// Organization name for directory structure
 	OrgName = "apimgr"
+	// InternalName is the stable on-disk name from IDEA.md.
+	InternalName = defaultProjectName
 )
+
+// CreateTempDir creates an owner-only temporary directory in the project's
+// OS temp namespace.
+func CreateTempDir() (string, error) {
+	base := filepath.Join(os.TempDir(), OrgName)
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", fmt.Errorf("create project temp namespace: %w", err)
+	}
+	if err := os.Chmod(base, 0o700); err != nil {
+		return "", fmt.Errorf("secure project temp namespace: %w", err)
+	}
+	dir, err := os.MkdirTemp(base, InternalName+"-")
+	if err != nil {
+		return "", fmt.Errorf("create project temp directory: %w", err)
+	}
+	return dir, nil
+}
 
 // goosFunc returns the OS target for every Get*Dir branch below, held in a
 // package-level variable (defaulting to runtime.GOOS) so tests can force

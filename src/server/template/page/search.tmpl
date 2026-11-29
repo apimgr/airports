@@ -6,19 +6,19 @@
 
 <form method="get" action="{{.BaseURL}}/airports/search" class="search-container" data-action="submit-search">
     <div class="search-box">
-        <label for="search-input">{{t "search.title"}}</label>
-        <input type="text" id="search-input" name="q" placeholder="{{t "search.placeholder"}}"
+        <label class="form-group-label" for="search-input">{{t "search.title"}}</label>
+        <input class="input search-box-input" type="text" id="search-input" name="q" placeholder="{{t "search.placeholder"}}"
                value="{{.Query}}">
-        <button type="submit">{{t "common.search"}}</button>
+        <button class="btn btn-primary search-box-submit" type="submit">{{t "common.search"}}</button>
     </div>
 
     <div class="search-filters">
-        <label>
-            <input type="checkbox" id="filter-iata" checked> {{t "search.filter_iata"}}
+        <label class="check">
+            <input class="check-box" type="checkbox" id="filter-iata" checked> <span class="check-label">{{t "search.filter_iata"}}</span>
         </label>
-        <label>
+        <label class="form-group-label" for="limit">
             {{t "search.results_per_page"}}
-            <select id="limit" name="limit" data-action="limit-change">
+            <select class="input search-filter-input" id="limit" name="limit" data-action="limit-change">
                 <option value="10" {{if eq .Limit 10}}selected{{end}}>10</option>
                 <option value="25" {{if or (eq .Limit 25) (not .Limit)}}selected{{end}}>25</option>
                 <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>
@@ -36,10 +36,10 @@
 
         <section class="airport-map" hidden data-map-points="{{.MapJSON}}" data-map-error="{{t "airport.map_unavailable"}}" aria-label="{{t "airport.map_heading"}}">
             <div class="map-toolbar">
-                <h3>{{t "airport.map_heading"}}</h3>
+                <h3 class="map-heading">{{t "airport.map_heading"}}</h3>
                 <div class="map-zoom-controls">
-                    <button type="button" data-map-zoom="1" aria-label="{{t "airport.zoom_in"}}">+</button>
-                    <button type="button" data-map-zoom="-1" aria-label="{{t "airport.zoom_out"}}">−</button>
+                    <button class="btn btn-secondary map-control" type="button" data-map-zoom="1" aria-label="{{t "airport.zoom_in"}}">+</button>
+                    <button class="btn btn-secondary map-control" type="button" data-map-zoom="-1" aria-label="{{t "airport.zoom_out"}}">−</button>
                 </div>
             </div>
             <div class="map-canvas" role="region" aria-label="{{t "airport.map_heading"}}"></div>
@@ -47,20 +47,25 @@
         </section>
         <div class="results-grid">
             {{range .Results}}
-            <div class="airport-card" data-action="view-airport" data-code="{{.ICAO}}">
+            <div class="airport-card">
                 <div class="airport-header">
-                    <h3>{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</h3>
-                    <span class="country-badge">{{.Country}}</span>
+                    <h3 class="airport-header-title"><a href="{{$.BaseURL}}/airports/{{.ICAO}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3>
+                    <span class="badge badge-neutral">{{.Country}}</span>
                 </div>
                 <div class="airport-name">{{.Name}}</div>
-                <div class="airport-type">{{t "airport.type_label"}}: {{.Type}}</div>
+                <div class="text-muted">{{t "airport.type_label"}}: {{.Type}}</div>
                 <div class="airport-location">
                     📍 {{.City}}{{if .State}}, {{.State}}{{end}}
                 </div>
                 <div class="airport-details">
                     <span>{{.Elevation}} ft</span>
-                    <span>{{printf "%.4f" .Lat}}, {{printf "%.4f" .Lon}}</span>
                     <a href="https://www.openstreetmap.org/?mlat={{.Lat}}&mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a>
+                </div>
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead><tr><th class="data-table-heading" scope="col">{{t "geoip.latitude_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.longitude_label"}}</th></tr></thead>
+                        <tbody><tr><td class="data-table-cell">{{printf "%.4f" .Lat}}</td><td class="data-table-cell">{{printf "%.4f" .Lon}}</td></tr></tbody>
+                    </table>
                 </div>
             </div>
             {{end}}

@@ -10,7 +10,7 @@ import (
 // DefaultApplicationConfig returns the default configuration
 func DefaultApplicationConfig() *ApplicationConfig {
 	cfg := &ApplicationConfig{
-		Server: ServerConfig{
+		Server: ServerSettings{
 			Port:    "", // Will be set to random 64xxx port
 			FQDN:    "",
 			Address: "[::]",
@@ -95,6 +95,10 @@ func DefaultApplicationConfig() *ApplicationConfig {
 			Database: DatabaseConfig{
 				Driver: "sqlite",
 				URL:    "",
+				Cache: DatabaseCacheConfig{
+					SyncInterval: "30s",
+					MaxAge:       "1h",
+				},
 				Pool: DatabasePoolConfig{
 					MaxOpen:     4,
 					MaxIdle:     4,
@@ -403,8 +407,9 @@ When the configured sold-data option is enabled, the operator may share or sell 
 			}(),
 			Notifications: ServerNotificationsConfig{
 				WebUI: NotifyWebUIConfig{
-					Position: "top-right",
-					Duration: 5,
+					Position:        "top-right",
+					Duration:        3,
+					WarningDuration: 5,
 				},
 				Email: NotifyEmailConfig{
 					Enabled: false,
@@ -446,6 +451,7 @@ When the configured sold-data option is enabled, the operator may share or sell 
 		},
 		Data: DataConfig{CVE: CVEConfig{}},
 		Web: WebConfig{
+			Reports: WebReportsConfig{RateLimitPerMinute: 60, RateLimitPerIPBurst: 10},
 			UI: WebUIConfig{
 				Theme:   "dark",
 				Accent:  "",

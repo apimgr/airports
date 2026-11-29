@@ -194,6 +194,30 @@ func TestSendDeliversToFakeServer(t *testing.T) {
 	}
 }
 
+func TestSendSecurityReportSummaryUsesSummaryOnlyEmail(t *testing.T) {
+	host, port, srv := startFakeSMTPServer(t)
+	cfg := testConfigWithSMTP(host, port)
+	details := "Tracking ID: sec_0123456789abcdef\nSeverity: critical\nComponent: API\nRead with: airports --maintenance security show sec_0123456789abcdef"
+	if err := SendSecurityReportSummary(cfg, "", "security@example.com", details); err != nil {
+		t.Fatalf("SendSecurityReportSummary: %v", err)
+	}
+	select {
+	case transcript := <-srv.received:
+		for _, expected := range []string{"security@example.com", "A security report was received.", details} {
+			if !strings.Contains(transcript, expected) {
+				t.Errorf("summary email missing %q: %q", expected, transcript)
+			}
+		}
+		for _, forbidden := range []string{"submitter@example.com", "Encrypted security report is attached", "ciphertext"} {
+			if strings.Contains(transcript, forbidden) {
+				t.Errorf("summary email contains forbidden content %q", forbidden)
+			}
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for summary email")
+	}
+}
+
 func TestSendWithReplyToKeepsContactEmailOutOfMessageBody(t *testing.T) {
 	host, port, srv := startFakeSMTPServer(t)
 	cfg := testConfigWithSMTP(host, port)

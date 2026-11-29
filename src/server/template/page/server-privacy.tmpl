@@ -3,7 +3,7 @@
     <header class="page-header">
         <h1 class="page-title">{{t "privacy.title"}}</h1>
         <p class="page-lead">{{t "privacy.intro"}}</p>
-        {{if ne .BuildDate "unknown"}}<p class="form-help">{{tf "common.last_updated" "datetime" .BuildDate}}</p>{{end}}
+        {{if ne .BuildDate "N/A"}}<p class="text-muted">{{tf "common.last_updated" "datetime" .BuildDate}}</p>{{end}}
     </header>
 
     <section id="summary" class="section-card" aria-labelledby="privacy-summary">
@@ -23,7 +23,6 @@
     <section class="section-card" aria-labelledby="privacy-cookies">
         <h2 id="privacy-cookies">{{t "privacy.cookies_heading"}}</h2>
         <p>{{.PrivacyText.ConsentMessage}}</p>
-        <h3>{{t "privacy.cookie_categories"}}</h3>
         <ul>
             <li><strong>{{t "privacy.essential_label"}}:</strong> {{.PrivacyText.EssentialCookieDescription}}</li>
             <li><strong>{{t "privacy.preferences_label"}}:</strong> {{.PrivacyText.PreferencesCookieDescription}}</li>
@@ -92,10 +91,10 @@
         <div class="table-wrapper">
             <table class="data-table">
                 <caption>{{t "privacy.third_party_heading"}}</caption>
-                <thead><tr><th scope="col">{{t "privacy.service_label"}}</th><th scope="col">{{t "privacy.purpose_label"}}</th><th scope="col">{{t "privacy.data_sent_label"}}</th><th scope="col">{{t "privacy.policy_label"}}</th></tr></thead>
+                <thead><tr><th class="data-table-heading" scope="col">{{t "privacy.service_label"}}</th><th class="data-table-heading" scope="col">{{t "privacy.purpose_label"}}</th><th class="data-table-heading" scope="col">{{t "privacy.data_sent_label"}}</th><th class="data-table-heading" scope="col">{{t "privacy.policy_label"}}</th></tr></thead>
                 <tbody>
                     {{range .ThirdPartyServices}}
-                    <tr><td>{{.Name}}</td><td>{{.Purpose}}</td><td>{{.DataSent}}</td><td>{{if .PolicyURL}}<a href="{{.PolicyURL}}" rel="noopener noreferrer">{{t "privacy.view_policy"}}</a>{{else}}{{t "privacy.policy_not_provided"}}{{end}}</td></tr>
+                    <tr><td class="data-table-cell">{{.Name}}</td><td class="data-table-cell">{{.Purpose}}</td><td class="data-table-cell">{{.DataSent}}</td><td class="data-table-cell">{{if .PolicyURL}}<a href="{{.PolicyURL}}" rel="noopener noreferrer">{{t "privacy.view_policy"}}</a>{{else}}{{t "privacy.policy_not_provided"}}{{end}}</td></tr>
                     {{end}}
                 </tbody>
             </table>

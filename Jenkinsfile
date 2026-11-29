@@ -2,8 +2,7 @@ pipeline {
     agent none
 
     triggers {
-        // Devel build at 3am UTC (matches GitHub Actions devel.yml) and
-        // devel devel image rebuild at 4am UTC (matches docker.yml build-devel job)
+        // Devel binary build at 3am UTC and Dockerfile.dev image rebuild at 4am UTC.
         cron('0 3 * * *\n0 4 * * *')
     }
 
@@ -49,6 +48,28 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 script {
+                    def timerTriggered = currentBuild.getBuildCauses().any { (it._class ?: '').contains('TimerTriggerCause') }
+                    env.SOURCE_CODE_CHANGED = 'true'
+                    if (!env.TAG_NAME && !timerTriggered) {
+                        def diffOutput = sh(script: '''
+                            set -u
+                            if [ -n "${GIT_PREVIOUS_SUCCESSFUL_COMMIT:-}" ]; then
+                                git diff --name-only "$GIT_PREVIOUS_SUCCESSFUL_COMMIT" "$GIT_COMMIT" || echo __DIFF_FAILED__
+                            else
+                                git diff --name-only HEAD^ HEAD || echo __DIFF_FAILED__
+                            fi
+                        ''', returnStdout: true).trim()
+                        if (!diffOutput.contains('__DIFF_FAILED__')) {
+                            def changedFiles = diffOutput.split('\\r?\\n').findAll { it }
+                            def docsOnly = changedFiles.every { path ->
+                                path.endsWith('.md') || path.startsWith('docs/') ||
+                                    path == 'mkdocs.yml' || path.startsWith('LICENSE') || path.startsWith('CHANGELOG')
+                            }
+                            if (docsOnly) {
+                                env.SOURCE_CODE_CHANGED = 'false'
+                            }
+                        }
+                    }
                     // Determine build type and version
                     if (env.TAG_NAME) {
                         // Release build (tag push) - matches release.yml
@@ -58,8 +79,8 @@ pipeline {
                         // Beta build - matches beta.yml
                         env.BUILD_TYPE = 'beta'
                         env.VERSION = sh(script: 'date -u +"%Y%m%d%H%M%S"', returnStdout: true).trim() + '-beta'
-                    } else if (env.BRANCH_NAME == 'main' || env.BRANCH_NAME == 'master') {
-                        // Devel build - matches devel.yml
+                    } else if (env.BRANCH_NAME == 'main') {
+                        // Devel build on the sole long-lived branch.
                         // Devel identity is the commit being built, not a timestamp
                         env.BUILD_TYPE = 'devel'
                         env.VERSION = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
@@ -74,12 +95,16 @@ pipeline {
                     // OFFICIAL_SITE (optional): site.txt wins; otherwise use Jenkins credentials or leave empty
                     // Never guess or assume - must be explicitly defined by user
                     env.OFFICIAL_SITE = sh(script: '[ -f site.txt ] && cat site.txt || echo "${OFFICIAL_SITE:-}"', returnStdout: true).trim()
-                    env.LDFLAGS = "-s -w -X 'github.com/apimgr/airports/src/app.Version=${env.VERSION}' -X 'github.com/apimgr/airports/src/app.CommitID=${env.COMMIT_ID}' -X 'github.com/apimgr/airports/src/app.BuildEpoch=${env.BUILD_EPOCH}' -X 'github.com/apimgr/airports/src/app.OfficialSite=${env.OFFICIAL_SITE}'"
+                    env.LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
                     env.CLI_LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
                     env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
                 }
                 sh 'mkdir -p ${BINDIR} ${RELDIR}'
                 sh '''
+                    if [ "${SOURCE_CODE_CHANGED}" = "false" ]; then
+                        echo "Documentation-only change; skipping generated OpenAPI build"
+                        exit 0
+                    fi
                     docker run --rm \
                         --name "${PROJECT_NAME}-openapi-gen" \
                         -v ${WORKSPACE}:/app \
@@ -97,6 +122,7 @@ pipeline {
         }
 
         stage('Build') {
+            when { expression { env.SOURCE_CODE_CHANGED != 'false' } }
             parallel {
                 // Linux
                 stage('Linux AMD64') {
@@ -252,7 +278,10 @@ pipeline {
         // CLI builds - only if src/client/ exists (matches GitHub Actions)
         stage('Build CLI') {
             when {
-                expression { env.HAS_CLI == 'true' }
+                allOf {
+                    expression { env.SOURCE_CODE_CHANGED != 'false' }
+                    expression { env.HAS_CLI == 'true' }
+                }
             }
             parallel {
                 stage('CLI Linux AMD64') {
@@ -404,7 +433,12 @@ pipeline {
 
         // GUI binaries use runtime-loaded platform graphics libraries and remain separate from static CLI builds.
         stage('Build GUI CLI') {
-            when { expression { fileExists('src/client/gui') } }
+            when {
+                allOf {
+                    expression { env.SOURCE_CODE_CHANGED != 'false' }
+                    expression { fileExists('src/client/gui') }
+                }
+            }
             agent { label 'amd64' }
             steps {
                 sh '''
@@ -429,6 +463,7 @@ pipeline {
         }
 
         stage('Test') {
+            when { expression { env.SOURCE_CODE_CHANGED != 'false' } }
             agent { label 'amd64' }
             steps {
                 sh '''
@@ -451,6 +486,7 @@ pipeline {
         }
 
         stage('Security') {
+            when { expression { env.SOURCE_CODE_CHANGED != 'false' } }
             agent { label 'amd64' }
             steps {
                 sh '''
@@ -477,7 +513,10 @@ pipeline {
         stage('Release: Stable') {
             agent { label 'amd64' }
             when {
-                expression { env.BUILD_TYPE == 'release' }
+                allOf {
+                    expression { env.SOURCE_CODE_CHANGED != 'false' }
+                    expression { env.BUILD_TYPE == 'release' }
+                }
             }
             steps {
                 sh '''
@@ -505,9 +544,9 @@ pipeline {
                 '''
                 sh '''
                     cd ${RELDIR}
-                    FILES="$(ls)"
-                    sha256sum $FILES > sha256.txt
-                    sha512sum $FILES > sha512.txt
+                    FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+                    printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+                    printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
                 '''
                 archiveArtifacts artifacts: 'releases/*', fingerprint: true
             }
@@ -517,7 +556,10 @@ pipeline {
         stage('Release: Beta') {
             agent { label 'amd64' }
             when {
-                expression { env.BUILD_TYPE == 'beta' }
+                allOf {
+                    expression { env.SOURCE_CODE_CHANGED != 'false' }
+                    expression { env.BUILD_TYPE == 'beta' }
+                }
             }
             steps {
                 sh '''
@@ -545,19 +587,22 @@ pipeline {
                 '''
                 sh '''
                     cd ${RELDIR}
-                    FILES="$(ls)"
-                    sha256sum $FILES > sha256.txt
-                    sha512sum $FILES > sha512.txt
+                    FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+                    printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+                    printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
                 '''
                 archiveArtifacts artifacts: 'releases/*', fingerprint: true
             }
         }
 
-        // Devel Release - matches devel.yml (main/master + scheduled)
+        // Devel release - main builds and the daily scheduled run
         stage('Release: Devel') {
             agent { label 'amd64' }
             when {
-                expression { env.BUILD_TYPE == 'devel' }
+                allOf {
+                    expression { env.SOURCE_CODE_CHANGED != 'false' }
+                    expression { env.BUILD_TYPE == 'devel' }
+                }
             }
             steps {
                 sh '''
@@ -585,9 +630,9 @@ pipeline {
                 '''
                 sh '''
                     cd ${RELDIR}
-                    FILES="$(ls)"
-                    sha256sum $FILES > sha256.txt
-                    sha512sum $FILES > sha512.txt
+                    FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
+                    printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
+                    printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
                 '''
                 archiveArtifacts artifacts: 'releases/*', fingerprint: true
             }
@@ -595,6 +640,7 @@ pipeline {
 
         // Docker - matches docker.yml (ALL branches and tags)
         stage('Docker') {
+            when { expression { env.SOURCE_CODE_CHANGED != 'false' } }
             agent { label 'amd64' }
             steps {
                 script {
@@ -661,22 +707,26 @@ pipeline {
                     """
 
                     sh """
+                        bash tests/run_tests.sh
                         docker pull ${REGISTRY}:${COMMIT_ID}
-                        DOCKER_TEST_IMAGE=${REGISTRY}:${COMMIT_ID} bash tests/docker.sh
+                        DOCKER_TEST_IMAGE=${REGISTRY}:${COMMIT_ID} bash tests/image.sh
                     """
                 }
             }
         }
 
-        // Docker Devel - matches docker.yml build-devel job (main/master push + daily cron, never the main Docker stage)
+        // Docker Devel - matches docker.yml build-devel job (main push + daily cron, never the main Docker stage)
         stage('Docker: Devel') {
             agent { label 'amd64' }
             when {
-                anyOf { branch 'main'; branch 'master' }
+                allOf {
+                    branch 'main'
+                    expression { env.SOURCE_CODE_CHANGED != 'false' }
+                }
             }
             steps {
                 script {
-                    // Runs on every push to main/master (this pipeline's global cron trigger above
+                    // Runs on every push to main (this pipeline's global cron trigger above
                     // also fires it devel) and always builds Dockerfile.dev with a
                     // single static :devel tag - MODE=development is baked into
                     // Dockerfile.dev via ENV, no extra build-arg needed here.
@@ -722,7 +772,7 @@ pipeline {
 
                     sh """
                         docker pull ${REGISTRY}:devel
-                        DOCKER_TEST_IMAGE=${REGISTRY}:devel bash tests/docker.sh
+                        DOCKER_TEST_IMAGE=${REGISTRY}:devel bash tests/image.sh
                     """
                 }
             }

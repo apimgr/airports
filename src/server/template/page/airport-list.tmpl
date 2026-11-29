@@ -1,4 +1,5 @@
 {{define "content"}}
+<div class="container container-lg">
 <div class="page-header">
     <h1 class="page-title">{{t "airport_list.title"}}</h1>
     <p>{{t "airport_list.description"}}</p>
@@ -10,8 +11,8 @@
     {{range .Airports}}
     <article class="airport-card">
         <div class="airport-header">
-            <h2><a href="{{$.BaseURL}}/airports/{{.ICAO}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h2>
-            <span class="country-badge">{{.Country}}</span>
+            <h2 class="airport-header-title"><a href="{{$.BaseURL}}/airports/{{.ICAO}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h2>
+            <span class="badge badge-neutral">{{.Country}}</span>
         </div>
         <p class="airport-name">{{.Name}}</p>
         <p class="airport-location">{{.City}}{{if .State}}, {{.State}}{{end}}</p>
@@ -27,4 +28,5 @@
 {{else}}
 <div class="empty-state"><p>{{t "airport_list.empty"}}</p></div>
 {{end}}
+</div>
 {{end}}

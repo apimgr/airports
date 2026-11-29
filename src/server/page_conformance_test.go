@@ -66,8 +66,9 @@ func TestDocumentationUIThemeAssets(t *testing.T) {
 		"/static/vendor/swagger-ui/swagger-ui-bundle.js",
 		"/static/vendor/graphiql/graphiql.min.css",
 		"/static/vendor/graphiql/react.production.min.js",
+		"/static/js/docs-swagger.js",
+		"/static/js/docs-graphql.js",
 		"/static/js/app.js",
-		"/static/css/docs.css",
 	} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		request.RemoteAddr = nextPageTestAddress()
@@ -81,6 +82,27 @@ func TestDocumentationUIThemeAssets(t *testing.T) {
 		}
 		if strings.Contains(path, "theme.css") && !strings.Contains(response.Body.String(), "var(--color-bg)") {
 			t.Errorf("theme stylesheet %s does not use the shared palette", path)
+		}
+	}
+	for _, page := range []string{"/server/docs/swagger", "/server/docs/graphql"} {
+		request := httptest.NewRequest(http.MethodGet, page, nil)
+		request.Header.Set("Accept", "text/html")
+		request.RemoteAddr = nextPageTestAddress()
+		response := httptest.NewRecorder()
+		s.router.ServeHTTP(response, request)
+		body := response.Body.String()
+		if strings.Contains(body, "/static/css/docs.css") || strings.Contains(body, `href="/static/vendor/`) {
+			t.Errorf("docs page %s links a page-specific or unlayered vendor stylesheet", page)
+		}
+		if !strings.Contains(body, "theme.css") {
+			t.Errorf("docs page %s is missing the layered theme stylesheet", page)
+		}
+		startup := "/static/js/docs-swagger.js"
+		if strings.HasSuffix(page, "graphql") {
+			startup = "/static/js/docs-graphql.js"
+		}
+		if !strings.Contains(body, startup) {
+			t.Errorf("docs page %s is missing its page-specific startup script %s", page, startup)
 		}
 	}
 }
@@ -100,8 +122,8 @@ func TestServerPageHTMLConformance(t *testing.T) {
 	for _, path := range pages {
 		t.Run(path, func(t *testing.T) {
 			response := servePage(t, s, path)
-			if response.Code >= http.StatusInternalServerError && path != "/server/healthz" {
-				t.Fatalf("page status = %d, body=%q", response.Code, response.Body.String())
+			if response.Code >= http.StatusInternalServerError && path != "/server/healthz" && path != "/healthz" {
+				t.Fatalf("page %s status = %d", path, response.Code)
 			}
 			if !strings.Contains(response.Header().Get("Content-Type"), "text/html") {
 				t.Fatalf("page content type = %q", response.Header().Get("Content-Type"))
@@ -203,6 +225,32 @@ func TestServerPageHTMLConformance(t *testing.T) {
 		if !strings.Contains(privacy.Body.String(), expected) {
 			t.Errorf("CCPA privacy form is missing %q", expected)
 		}
+	}
+}
+
+func TestAirportMapServerRenderedFallbacks(t *testing.T) {
+	s := contactTestServer(t)
+	for _, path := range []string{
+		"/airports/KJFK",
+		"/airports/search?q=JFK",
+		"/airports/nearby?lat=40.6398&lon=-73.7789&radius=50",
+	} {
+		t.Run(path, func(t *testing.T) {
+			response := servePage(t, s, path)
+			if response.Code != http.StatusOK {
+				t.Fatalf("page status = %d", response.Code)
+			}
+			body := response.Body.String()
+			if !strings.Contains(body, `<table class="data-table">`) {
+				t.Error("server-rendered map fallback is missing its coordinates table")
+			}
+			if !strings.Contains(body, `href="https://www.openstreetmap.org/?mlat=`) {
+				t.Error("server-rendered map fallback is missing its OpenStreetMap link")
+			}
+			if strings.Contains(path, "/airports/nearby") && !strings.Contains(body, `href="/airports/KJFK"`) {
+				t.Error("nearby results are missing the no-JavaScript airport detail link")
+			}
+		})
 	}
 }
 

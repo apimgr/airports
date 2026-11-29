@@ -37,20 +37,6 @@ type GeoIPSource interface {
 	LookupString(ipStr string) (*geoip.GeoLocation, error)
 }
 
-// UIHandler serves the GraphiQL page that loads the embedded assets and
-// points at the GraphQL endpoint at endpointPath.
-func UIHandler(endpointPath, assetsPrefix string, baseURLResolver ...func(*http.Request) string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		baseURL := ""
-		if len(baseURLResolver) > 0 {
-			baseURL = baseURLResolver[0](r)
-		}
-		page := renderGraphiQLHTML(baseURL+endpointPath, baseURL+assetsPrefix, baseURL)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(page))
-	}
-}
-
 // request is the standard GraphQL-over-HTTP request shape
 // (https://graphql.org/learn/serving-over-http/#post-request).
 type request struct {

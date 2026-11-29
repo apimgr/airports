@@ -287,7 +287,13 @@ func (s *Server) mcpRouteAvailable(route Route, request *http.Request) bool {
 		return s.validAPIBearer(request)
 	case "owner":
 		identity, ok := s.ownerTokenFromBearer(request, false)
-		return ok && identity.Kind != "operator"
+		if !ok || identity.Kind == "operator" || !tokenScopeAllows(identity.Scope, route.Method) {
+			return false
+		}
+		if strings.Contains(route.Path, "/server/preferences/tokens") && identity.Kind != "primary" {
+			return false
+		}
+		return true
 	case "operator":
 		identity, ok := s.ownerTokenFromBearer(request, false)
 		return ok && identity.Kind == "operator"

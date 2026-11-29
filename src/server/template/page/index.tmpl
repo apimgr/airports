@@ -1,12 +1,13 @@
 {{define "content"}}
+<div class="container container-lg">
 <div class="hero">
     <h1 class="page-title">✈️ {{t "home.title"}}</h1>
     <p class="hero-subtitle">{{t "home.subtitle"}}</p>
 
     <div class="search-hero">
-        <input type="text" id="quick-search" aria-label="{{t "home.search_placeholder"}}" placeholder="{{t "home.search_placeholder"}}"
+        <input class="input search-hero-input" type="text" id="quick-search" aria-label="{{t "home.search_placeholder"}}" placeholder="{{t "home.search_placeholder"}}"
                data-action="quick-search">
-        <button data-action="perform-search">{{t "common.search"}}</button>
+        <button class="btn btn-primary search-hero-submit" data-action="perform-search">{{t "common.search"}}</button>
     </div>
     <div id="quick-results" class="quick-results"></div>
 </div>
@@ -14,26 +15,26 @@
 <div class="features-grid">
     <a class="feature-card" href="{{.BaseURL}}/airports/search">
         <div class="feature-icon">🔍</div>
-        <h3>{{t "home.feature_search_title"}}</h3>
-        <p>{{t "home.feature_search_desc"}}</p>
+        <h3 class="feature-card-title">{{t "home.feature_search_title"}}</h3>
+        <p class="feature-card-copy">{{t "home.feature_search_desc"}}</p>
     </a>
 
     <a class="feature-card" href="{{.BaseURL}}/airports/nearby">
         <div class="feature-icon">📍</div>
-        <h3>{{t "home.feature_nearby_title"}}</h3>
-        <p>{{t "home.feature_nearby_desc"}}</p>
+        <h3 class="feature-card-title">{{t "home.feature_nearby_title"}}</h3>
+        <p class="feature-card-copy">{{t "home.feature_nearby_desc"}}</p>
     </a>
 
     <button type="button" class="feature-card" data-action="detect-location">
-        <div class="feature-icon">🌍</div>
-        <h3>{{t "home.feature_geoip_title"}}</h3>
-        <p>{{t "home.feature_geoip_desc"}}</p>
+        <span class="feature-icon" aria-hidden="true">🌍</span>
+        <span class="feature-card-title">{{t "home.feature_geoip_title"}}</span>
+        <span class="feature-card-copy">{{t "home.feature_geoip_desc"}}</span>
     </button>
 
     <a class="feature-card" href="{{.BaseURL}}/stats">
         <div class="feature-icon">📊</div>
-        <h3>{{t "home.feature_stats_title"}}</h3>
-        <p>{{t "home.feature_stats_desc"}}</p>
+        <h3 class="feature-card-title">{{t "home.feature_stats_title"}}</h3>
+        <p class="feature-card-copy">{{t "home.feature_stats_desc"}}</p>
     </a>
 </div>
 
@@ -42,35 +43,36 @@
     <div class="endpoint-list">
         <div class="endpoint-item">
             <span class="http-method get">GET</span>
-            <code>{{.APIBase}}/airports</code>
+            <code class="endpoint-code">{{.APIBase}}/airports</code>
             <span class="endpoint-desc">{{t "home.endpoint_list_desc"}}</span>
         </div>
         <div class="endpoint-item">
             <span class="http-method get">GET</span>
-            <code>{{.APIBase}}/airports/{code}</code>
+            <code class="endpoint-code">{{.APIBase}}/airports/{code}</code>
             <span class="endpoint-desc">{{t "home.endpoint_get_desc"}}</span>
         </div>
         <div class="endpoint-item">
             <span class="http-method get">GET</span>
-            <code>{{.APIBase}}/airports/search?q=query</code>
+            <code class="endpoint-code">{{.APIBase}}/airports/search?q=query</code>
             <span class="endpoint-desc">{{t "home.endpoint_search_desc"}}</span>
         </div>
         <div class="endpoint-item">
             <span class="http-method get">GET</span>
-            <code>{{.APIBase}}/airports/nearby?lat=&lon=&radius=</code>
+            <code class="endpoint-code">{{.APIBase}}/airports/nearby?lat=&lon=&radius=</code>
             <span class="endpoint-desc">{{t "home.endpoint_nearby_desc"}}</span>
         </div>
         <div class="endpoint-item">
             <span class="http-method get">GET</span>
-            <code>{{.APIBase}}/geoip/{ip}</code>
+            <code class="endpoint-code">{{.APIBase}}/geoip/{ip}</code>
             <span class="endpoint-desc">{{t "home.endpoint_geoip_desc"}}</span>
         </div>
         <div class="endpoint-item">
             <span class="http-method get">GET</span>
-            <code>{{.APIBase}}/geoip/airports/nearby</code>
+            <code class="endpoint-code">{{.APIBase}}/geoip/airports/nearby</code>
             <span class="endpoint-desc">{{t "home.endpoint_geoip_nearby_desc"}}</span>
         </div>
     </div>
 </div>
 
+</div>
 {{end}}

@@ -123,6 +123,12 @@ func TestSecurityHeadersTorHTTPSemantics(t *testing.T) {
 	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, "http://exampleexample") {
 		t.Errorf("Reporting-Endpoints = %q, want the HTTP onion origin", got)
 	}
+	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, `nel="http://exampleexample`) {
+		t.Errorf("Reporting-Endpoints = %q, want a dedicated NEL endpoint", got)
+	}
+	if got := w.Header().Get("NEL"); !strings.Contains(got, `"report_to":"nel"`) {
+		t.Errorf("NEL = %q, want report_to=nel", got)
+	}
 }
 
 func TestOnionLocationOnlyOnClearnetHTMLPages(t *testing.T) {

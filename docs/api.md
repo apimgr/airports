@@ -21,6 +21,22 @@ alias is disabled unless `server.healthz.root.enabled` is true.
 - **Swagger UI**: `/server/docs/swagger`
 - **GraphiQL**: `/server/docs/graphql`
 
+## Browser reporting
+
+Browsers submit CSP, network error, and default reports to
+`POST /api/{api_version}/server/reports/{name}` using the `csp`, `nel`, or
+`default` name. The `csp` route accepts `application/csp-report`; `nel` and
+`default` accept `application/reports+json`. The routes require no
+authentication and return `204 No Content` without echoing report data. See
+[Security](security.md) for the report privacy behavior and headers.
+
+Both per-IP ceilings apply simultaneously to every report type: 60 attempts in
+60 seconds and 10 attempts in 10 seconds by default. Accepted and rejected
+attempts both count toward both windows and the global request ceiling. A
+limited request returns `429 Too Many Requests` with `Retry-After`; an
+unsupported media type returns `415 Unsupported Media Type`. Malformed report
+bodies with a supported media type are silently discarded with `204`.
+
 ## Public web pages
 
 - **Airport directory**: `GET /airports` renders a server-side paginated directory; use `?page=N` to move between pages.
@@ -405,6 +421,12 @@ GET /api/{api_version}/geoip/airports/nearby
 
 The JSON response reports Tor as an object with `enabled`, `running`, `status`, and `hostname`. I2P also includes `state` (the provider lifecycle) and `provider`. For example, an opted-out I2P network reports `enabled: false`, `status: "disabled"`, `state: "disabled"`, and `provider: "none"`; an enabled configuration with no installed provider reports `enabled: false`, `status: "disabled"`, `state: "no_provider"`, and `provider: "none"`. The `checks.i2p` key is omitted in both cases.
 
+When the external rate-limit cache is unavailable, the health status remains
+`ok` while `features.cache.fallback` is `true`; counters continue from the
+latest database snapshot in memory and flush back to the database every 30
+seconds and on shutdown. The field is `false` when the external cache is
+available or not configured.
+
 ### Server Health (root/versioned alias)
 
 ```http
@@ -683,9 +705,12 @@ Default limits (configurable in `server.yml`):
 | Read | 120 requests/minute |
 | Write | 10 requests/minute |
 | Health checks | 120 requests/minute |
+| Browser reports | 60/IP per 60 seconds and 10/IP per 10 seconds (both apply) |
 | Global burst | 240 requests/minute |
 
-On `429 Too Many Requests`, the retry delay is communicated via the `Retry-After` header only — never in the JSON body.
+On `429 Too Many Requests`, the retry delay is communicated via the `Retry-After`
+header. Browser-report `429` responses have an empty body; other API rate-limit
+responses use the canonical JSON error envelope.
 
 ---
 

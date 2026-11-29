@@ -496,6 +496,21 @@ func openAPIPathParameters(path string) []map[string]interface{} {
 }
 
 func applyOpenAPIRouteSchema(operation map[string]interface{}, path, method string) {
+	if method == "post" && path == "/server/reports/{name}" {
+		operation["requestBody"] = map[string]interface{}{
+			"required": true,
+			"content": map[string]interface{}{
+				"application/csp-report":   map[string]interface{}{"schema": map[string]interface{}{"type": "object", "additionalProperties": true}},
+				"application/reports+json": map[string]interface{}{"schema": map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "object", "additionalProperties": true}}},
+			},
+		}
+		operation["responses"] = map[string]interface{}{
+			"204": map[string]interface{}{"description": "Report accepted"},
+			"404": map[string]interface{}{"description": "Unsupported report name"},
+			"413": map[string]interface{}{"description": "Report body exceeds the configured size limit"},
+			"415": map[string]interface{}{"description": "Unsupported report content type"},
+		}
+	}
 	if method == "get" && path == "/server/auth/check" {
 		responses, _ := operation["responses"].(map[string]interface{})
 		if responses == nil {

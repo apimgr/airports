@@ -275,11 +275,13 @@
     "err_geoip_lookup_failed": "GeoIP lookup failed for {ip}",
     "err_unsupported_query": "unsupported query — supported: airport(code:), nearby(lat:, lon:, radius:), airports(limit:, page:), search(q:, limit:, page:), within(latMin:, latMax:, lonMin:, lonMax:), autocomplete(q:, limit:), countries, states(country:), stats, geoip(ip:)",
     "editor_welcome": "Welcome to the Airports GraphQL API",
-    "editor_run_hint": "Press the Play button to run a query"
+    "editor_run_hint": "Press the Play button to run a query",
+    "editor_label": "GraphQL query editor"
   },
   "swagger": {
     "page_title": "API Documentation",
     "page_description": "Explore the Airports REST API and run requests against this server.",
+    "server_select_label": "API server",
     "info_description": "Global airport location information API with GeoIP integration",
     "route_description": "Operation generated from the routes active on this server.",
     "tag_airports": "Airport data endpoints",
@@ -465,7 +467,7 @@
     "attribution_heading": "Data Attribution",
     "license_version": "License: {license} · Version: {version}",
     "tagline": "Global airport reference data.",
-    "description": "Airports is a full-stack Go web application providing comprehensive global airport information. It serves data on 48,071 small, medium, and large airports worldwide — ICAO/IATA codes, names, city, country, coordinates, elevation, and type — through a versioned REST API, a GraphQL endpoint, and a server-side rendered web UI.",
+    "description": "Airports is a full-stack Go web application providing comprehensive global airport information. It serves data on 48,069 small, medium, and large airports worldwide — ICAO/IATA codes, names, city, country, coordinates, elevation, and type — through a versioned REST API, a GraphQL endpoint, and a server-side rendered web UI.",
     "feature_rest": "Read-only REST API with JSON, CSV, and GeoJSON exports",
     "feature_graphql": "GraphQL endpoint with interactive playground",
     "feature_swagger": "OpenAPI / Swagger documentation",
@@ -475,8 +477,8 @@
     "feature_cli": "CLI client (airports-cli) for terminal use",
     "feature_binary": "Single self-contained static binary",
     "asn_attribution": "ASN and country data are provided by iptoasn.com (PDDL).",
-    "airport_data_snapshot": "Source: OurAirports, commit a537e082ac8c8fe6ab509df1f128cc6704fe73c1, retrieved 2026-11-26. 48,071 small, medium, and large airport records; heliports, seaplane bases, balloonports, and closed facilities are excluded.",
-    "airport_timezone_attribution": "Timezone values: mwgg/Airports, commit a89e4e0dda9d9878337e2da190ebe1ef1d6af705, retrieved 2026-11-26. Its README cites TimeZoneDB and TimeAPI; timezone is omitted when no identifier is available."
+    "airport_data_snapshot": "Source: OurAirports, commit a9426f7711df70678dfb745ceaa3d8891bf98328, retrieved 2026-11-27. 48,069 small, medium, and large airport records; heliports, seaplane bases, balloonports, and closed facilities are excluded.",
+    "airport_timezone_attribution": "Timezone values: mwgg/Airports, commit a89e4e0dda9d9878337e2da190ebe1ef1d6af705, retrieved 2026-11-27. Its README cites TimeZoneDB and TimeAPI; timezone is omitted when no identifier is available."
   },
   "contact": {
     "honeypot_label": "Leave this field empty",
@@ -841,7 +843,7 @@
     "research_heading": "Security research",
     "researchers_heading": "Acknowledged researchers",
     "security_email_fallback": "Contact the project through its security reporting channel.",
-    "security_txt_link": "security.txt",
+    "security_txt_link": "Security contact file",
     "severity_label": "Severity",
     "status_heading": "Report status",
     "status_label": "Status",
@@ -867,6 +869,7 @@
     "policy_page_link": "security page"
   },
   "preferences": {
+    "page_title": "Site preferences",
     "language": "Language",
     "automatic_detected": "Automatic ({language})",
     "save": "Save preferences",
@@ -908,6 +911,9 @@
     "rotate": "Rotate",
     "create_linked": "Create linked token",
     "name": "Name",
+    "scope": "Access",
+    "scope_read": "Read only",
+    "scope_read_write": "Read and write",
     "name_example": "For example: MCP client",
     "expiry": "Expiry",
     "expiry_never": "Never",

@@ -18,7 +18,7 @@ const defaultMaintenanceRetryAfter = 30
 // is closed with the canonical maintenance error response.
 func StartupMaintenanceHandler(s *Server) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isReadOnlyMethod(r.Method) && (isMaintenanceHealthPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/static/")) {
+		if isReadOnlyMethod(r.Method) && (isMaintenanceHealthPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/static/") || hasReadReplica(s) && isStartupCacheReadPath(r.URL.Path)) {
 			s.Router().ServeHTTP(w, r)
 			return
 		}
@@ -41,6 +41,37 @@ func StartupMaintenanceHandler(s *Server) http.Handler {
 	})
 }
 
+func hasReadReplica(s *Server) bool {
+	cacheState, ok := s.db.(interface{ CacheReady() bool })
+	return ok && cacheState.CacheReady()
+}
+
+func remoteDatabaseUnavailable(database interface{}) bool {
+	state, ok := database.(interface{ RemoteAvailable() bool })
+	return ok && !state.RemoteAvailable()
+}
+
+func isStartupCacheReadPath(path string) bool {
+	switch path {
+	case "/", "/airports", "/airports/search", "/airports/nearby", "/stats", "/geoip",
+		"/server/about", "/server/help", "/server/privacy", "/server/terms",
+		"/server/docs/swagger", "/server/docs/graphql", "/server/docs/swagger/theme.css", "/server/docs/graphql/theme.css":
+		return true
+	}
+	if strings.HasPrefix(path, "/airports/") {
+		return true
+	}
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) < 3 || parts[0] != "api" || parts[1] == "" {
+		return false
+	}
+	resource := strings.Join(parts[2:], "/")
+	return resource == "airports" || strings.HasPrefix(resource, "airports/") ||
+		resource == "stats" || strings.HasPrefix(resource, "stats.") ||
+		resource == "geoip" || strings.HasPrefix(resource, "geoip/") || strings.HasPrefix(resource, "geoip.") ||
+		resource == "server/swagger" || resource == "server/graphql" || resource == "server/healthz" || resource == "server/help"
+}
+
 func isMaintenanceHealthPath(path string) bool {
 	return path == "/healthz" || path == "/server/healthz" ||
 		path == "/api/healthz" || strings.HasSuffix(path, "/server/healthz") || strings.HasSuffix(path, "/server/healthz.txt")
@@ -50,26 +81,39 @@ func isMaintenanceHealthPath(path string) bool {
 // other methods while the process is in maintenance state.
 func (s *Server) maintenanceWriteGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isReadOnlyMethod(r.Method) {
+		remoteUnavailable := remoteDatabaseUnavailable(s.db)
+		if remoteUnavailable && isReadOnlyMethod(r.Method) && (isMaintenanceHealthPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/static/") || hasReadReplica(s) && isStartupCacheReadPath(r.URL.Path)) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if isReadOnlyMethod(r.Method) && !remoteUnavailable {
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		state := currentHealthRuntimeState()
-		if state.Maintenance == nil {
+		maintenance := state.Maintenance
+		if maintenance == nil && remoteUnavailable {
+			maintenance = &MaintenanceHealthInfo{
+				Reason:      "database_connection",
+				Message:     "Database connection failed",
+				SelfHealing: SelfHealingHealthStatus{Enabled: true},
+			}
+		}
+		if maintenance == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		w.Header().Set("Retry-After", maintenanceRetryAfter(s.maintenanceRetryInterval()))
 		w.Header().Set("X-Maintenance-Mode", "true")
-		w.Header().Set("X-Maintenance-Reason", state.Maintenance.Reason)
+		w.Header().Set("X-Maintenance-Reason", maintenance.Reason)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 
 		details := map[string]interface{}{
-			"reason":       state.Maintenance.Reason,
-			"self_healing": state.Maintenance.SelfHealing.Enabled,
+			"reason":       maintenance.Reason,
+			"self_healing": maintenance.SelfHealing.Enabled,
 		}
 		if requestID := middleware.GetReqID(r.Context()); requestID != "" {
 			details["request_id"] = requestID
@@ -77,7 +121,7 @@ func (s *Server) maintenanceWriteGate(next http.Handler) http.Handler {
 		response := ErrorResponse{
 			OK:      false,
 			Error:   "MAINTENANCE",
-			Message: "Server is in maintenance mode due to: " + state.Maintenance.Message,
+			Message: "Server is in maintenance mode due to: " + maintenance.Message,
 			Details: details,
 		}
 		if err := encodeJSON(w, response); err != nil {

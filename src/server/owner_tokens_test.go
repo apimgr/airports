@@ -20,6 +20,49 @@ type ownerTokenAuditRecorder struct {
 	events []string
 }
 
+func TestOwnerCookieLegacyWindowIsPersistentAndNotExtended(t *testing.T) {
+	database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "owner-cookie-window.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	if err := ensureOwnerTokenSchemaWithCookieMaxAge(database, "2d"); err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	if err := database.QueryRow(`SELECT value FROM server_state WHERE key = 'owner_cookie_legacy_window'`).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	var window struct {
+		StartedAt string `json:"started_at"`
+		ExpiresAt string `json:"expires_at"`
+	}
+	if err := json.Unmarshal([]byte(first), &window); err != nil {
+		t.Fatalf("decode owner cookie migration window: %v", err)
+	}
+	started, err := time.Parse(time.RFC3339, window.StartedAt)
+	if err != nil {
+		t.Fatalf("parse started_at: %v", err)
+	}
+	expires, err := time.Parse(time.RFC3339, window.ExpiresAt)
+	if err != nil {
+		t.Fatalf("parse expires_at: %v", err)
+	}
+	if expires.Sub(started) != 48*time.Hour || started.Location() != time.UTC {
+		t.Fatalf("window = %s to %s, want 48-hour UTC interval", started, expires)
+	}
+	if err := ensureOwnerTokenSchemaWithCookieMaxAge(database, "10d"); err != nil {
+		t.Fatal(err)
+	}
+	var second string
+	if err := database.QueryRow(`SELECT value FROM server_state WHERE key = 'owner_cookie_legacy_window'`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if second != first {
+		t.Fatalf("restart extended migration window: before=%s after=%s", first, second)
+	}
+}
+
 func TestSystemOwnerIsCreatedAtSchemaInitializationAndExcludedFromIdlePurge(t *testing.T) {
 	database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "system-owner.db"))
 	if err != nil {
@@ -121,7 +164,7 @@ func TestLegacyIntegerTokenIDsMigrateToPublicUUIDv7(t *testing.T) {
 	if last4 != "ABCD" {
 		t.Fatalf("migrated token_last4 = %q, want copied legacy suffix", last4)
 	}
-	if err := insertOwnerToken(database, "legacy-owner", "linked", "new client", "own_newtokenvalue0123456789ABCDEF", "cipher", nil); err != nil {
+	if err := insertOwnerToken(database, "legacy-owner", "linked", "new client", "read-write", "own_newtokenvalue0123456789ABCDEF", "cipher", nil); err != nil {
 		t.Fatal(err)
 	}
 	var newPublicID string
@@ -200,7 +243,7 @@ func TestLegacyOwnerCookieFallbackExpiresAfterConfiguredMaxAge(t *testing.T) {
 	if err := s.ensureOwnerTokenSchema(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec(`UPDATE owner_cookie_migrations SET started_at = 1 WHERE id = 1`); err != nil {
+	if _, err := database.Exec(`UPDATE server_state SET value = ? WHERE key = 'owner_cookie_legacy_window'`, `{"started_at":"1970-01-01T00:00:01Z","expires_at":"1970-01-02T00:00:01Z"}`); err != nil {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -223,7 +266,7 @@ func TestOwnerTokenViewCookieRevealsOnlyOwnedCardOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linked, err := s.createLinkedOwnerToken(ownerID, "MCP client", "never")
+	linked, err := s.createLinkedOwnerToken(ownerID, "MCP client", "read-write", "never")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +337,7 @@ func TestPrimaryTokenRevokeConfirmsAndDeletesOwnerResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.createLinkedOwnerToken(ownerID, "MCP client", "never"); err != nil {
+	if _, err := s.createLinkedOwnerToken(ownerID, "MCP client", "read-write", "never"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.Exec(`INSERT INTO saved_airports(owner_id) VALUES (?), (?)`, ownerID, ownerID); err != nil {

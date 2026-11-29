@@ -5,17 +5,14 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apimgr/airports/src/paths"
 )
 
 func TestSlogHandlerRoutesFormatsAndRedactsSensitiveAttributes(t *testing.T) {
-	base := filepath.Join(os.TempDir(), "apimgr")
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "airports-")
+	dir, err := paths.CreateTempDir()
 	if err != nil {
 		t.Fatal(err)
 	}

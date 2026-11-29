@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/airports/src/paths"
 	"github.com/google/uuid"
 	"golang.org/x/mod/semver"
 )
@@ -126,11 +127,7 @@ func downloadAndReplaceCLI(ctx context.Context, c *client, release cliRelease) e
 		return errors.New("CLI download redirected away from the configured HTTPS server")
 	}
 
-	tempBase := filepath.Join(os.TempDir(), "apimgr")
-	if err := os.MkdirAll(tempBase, 0o700); err != nil {
-		return fmt.Errorf("create project temp namespace: %w", err)
-	}
-	tempDir, err := os.MkdirTemp(tempBase, "airports-")
+	tempDir, err := paths.CreateTempDir()
 	if err != nil {
 		return fmt.Errorf("create update temp directory: %w", err)
 	}

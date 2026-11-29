@@ -24,8 +24,9 @@ func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
 	if len(args) == 0 {
 		return errors.New("usage: --maintenance token {list|revoke <prefix> [--yes]}")
 	}
-	defaultConfigDir, _, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
+	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
 	configDir = firstNonEmpty(configDir, os.Getenv("CONFIG_DIR"), defaultConfigDir)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
 	logsDir = firstNonEmpty(logsDir, os.Getenv("LOG_DIR"), defaultLogsDir)
 	cfg, err := config.LoadApplicationConfig(filepath.Join(configDir, "server.yml"))
 	if err != nil {
@@ -40,7 +41,7 @@ func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
 			return errors.New("token maintenance denied: invalid operator token")
 		}
 	}
-	database, err := db.OpenStore(cfg.Server.Database, ProjectName)
+	database, err := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if err != nil {
 		return fmt.Errorf("open server database: %w", err)
 	}

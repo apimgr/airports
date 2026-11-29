@@ -8,12 +8,16 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/url"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/apimgr/airports/src/config"
+	"github.com/apimgr/airports/src/paths"
 )
 
 const (
@@ -23,18 +27,40 @@ const (
 	busyRetryAttempts  = 5
 )
 
-// Store owns separate SQLite read and write pools for one database file.
+// Store owns the configured database pools and an optional local SQLite replica.
 // Callers must use Read and Write instead of receiving either raw handle.
 type Store struct {
-	w      *sql.DB
-	r      *sql.DB
-	remote bool
+	w            *sql.DB
+	r            *sql.DB
+	remote       bool
+	cache        *sql.DB
+	cacheConfig  config.DatabaseCacheConfig
+	cacheSyncMu  sync.Mutex
+	cacheStateMu sync.RWMutex
+	cacheTables  map[string]cacheTable
+	cacheDirty   map[string]bool
+	cacheStop    chan struct{}
+	cacheDone    chan struct{}
+	cacheStopOne sync.Once
+	cacheCancel  context.CancelFunc
+	remoteURL    string
+	remoteToken  string
+	remoteOnline atomic.Bool
 }
 
-// OpenStore opens separate read and write handles for the configured SQLite
-// database. The write handle has exactly one connection; read connections are
-// query-only and use the configured read-pool size.
+// OpenStore opens the configured SQLite or remote libSQL database. SQLite
+// write handles have one connection and read pools are query-only.
 func OpenStore(cfg config.DatabaseConfig, projectName string) (*Store, error) {
+	dataDir := os.Getenv("DATA_DIR")
+	if dataDir == "" {
+		_, dataDir, _ = paths.GetDefaultDirs(projectName)
+	}
+	return OpenStoreWithDataDir(cfg, projectName, dataDir)
+}
+
+// OpenStoreWithDataDir opens the configured database using the resolved data
+// directory for an optional local cache.
+func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string) (*Store, error) {
 	if isLibSQLDriver(cfg.Driver) {
 		dsn := strings.TrimSpace(cfg.URL)
 		if dsn == "" {
@@ -64,10 +90,43 @@ func OpenStore(cfg config.DatabaseConfig, projectName string) (*Store, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err = database.PingContext(ctx)
 		cancel()
-		if err != nil {
+		store := &Store{w: database, r: database, remote: true, remoteURL: dsn, remoteToken: cfg.Token}
+		store.remoteOnline.Store(err == nil)
+		if err != nil && (!cfg.Cache.Enabled || !databaseCacheOfflineMode(cfg.Cache)) {
 			return nil, errors.Join(fmt.Errorf("db: connect to libsql: %w", err), database.Close())
 		}
-		store := &Store{w: database, r: database, remote: true}
+		if cfg.Cache.Enabled {
+			cacheDB, cacheErr := openDatabaseCache(cfg.Cache, projectName, dataDir)
+			if cacheErr != nil {
+				return nil, errors.Join(fmt.Errorf("db: open SQLite cache: %w", cacheErr), database.Close())
+			}
+			store.cache = cacheDB
+			store.cacheConfig = cfg.Cache
+			store.cacheTables = make(map[string]cacheTable)
+			store.cacheDirty = make(map[string]bool)
+			store.cacheStop = make(chan struct{})
+			store.cacheDone = make(chan struct{})
+			if loadErr := store.loadCacheCatalog(); loadErr != nil {
+				return nil, errors.Join(fmt.Errorf("db: load SQLite cache catalog: %w", loadErr), cacheDB.Close(), database.Close())
+			}
+			if err == nil {
+				if secretErr := initializeAppSecrets(store); secretErr != nil {
+					probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					probeErr := database.PingContext(probeCtx)
+					probeCancel()
+					if probeErr == nil || !databaseCacheOfflineMode(cfg.Cache) {
+						return nil, errors.Join(fmt.Errorf("db: initialize application secrets: %w", secretErr), cacheDB.Close(), database.Close())
+					}
+					store.remoteOnline.Store(false)
+				} else if syncErr := store.SyncCache(context.Background()); syncErr != nil {
+					log.Printf("WARN db.cache initial sync failed: %s", store.safeCacheError(syncErr))
+				}
+			}
+			cacheCtx, cacheCancel := context.WithCancel(context.Background())
+			store.cacheCancel = cacheCancel
+			go store.cacheSyncLoop(cacheCtx)
+			return store, nil
+		}
 		if err := initializeAppSecrets(store); err != nil {
 			return nil, errors.Join(fmt.Errorf("db: initialize application secrets: %w", err), database.Close())
 		}
@@ -75,6 +134,9 @@ func OpenStore(cfg config.DatabaseConfig, projectName string) (*Store, error) {
 	}
 	if !isSQLiteDriver(cfg.Driver) {
 		return nil, fmt.Errorf("db: unsupported driver %q", cfg.Driver)
+	}
+	if cfg.Cache.Enabled {
+		return nil, errors.New("db: SQLite read replica cache is only available with the libsql driver")
 	}
 	dsn, err := databaseDSN(cfg, projectName)
 	if err != nil {
@@ -174,9 +236,20 @@ func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*s
 	if s == nil || s.r == nil {
 		return nil, errors.New("db: query from a closed store")
 	}
+	if cache := s.cacheReader(query); cache != nil {
+		cacheCtx, cacheCancel := context.WithCancel(ctx)
+		time.AfterFunc(readTimeout, cacheCancel)
+		rows, err := cache.QueryContext(cacheCtx, query, args...)
+		if err == nil {
+			return rows, nil
+		}
+	}
 	queryCtx, cancel := context.WithCancel(ctx)
 	time.AfterFunc(readTimeout, cancel)
 	rows, err := s.r.QueryContext(queryCtx, rewriteTableNames(query, s.remote), args...)
+	if s.remote {
+		s.remoteOnline.Store(err == nil)
+	}
 	if err != nil {
 		cancel()
 		return nil, err
@@ -194,9 +267,21 @@ func (s *Store) QueryRowContext(ctx context.Context, query string, args ...any) 
 	if s == nil || s.r == nil {
 		return (&sql.DB{}).QueryRowContext(ctx, query, args...)
 	}
+	if cache := s.cacheReader(query); cache != nil {
+		cacheCtx, cacheCancel := context.WithCancel(ctx)
+		time.AfterFunc(readTimeout, cacheCancel)
+		row := cache.QueryRowContext(cacheCtx, query, args...)
+		if row.Err() == nil {
+			return row
+		}
+	}
 	queryCtx, cancel := context.WithCancel(ctx)
 	time.AfterFunc(readTimeout, cancel)
-	return s.r.QueryRowContext(queryCtx, rewriteTableNames(query, s.remote), args...)
+	row := s.r.QueryRowContext(queryCtx, rewriteTableNames(query, s.remote), args...)
+	if s.remote {
+		s.remoteOnline.Store(row.Err() == nil)
+	}
+	return row
 }
 
 // PingContext checks connectivity through the read-only pool.
@@ -206,7 +291,21 @@ func (s *Store) PingContext(ctx context.Context) error {
 	}
 	pingCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	return s.r.PingContext(pingCtx)
+	err := s.r.PingContext(pingCtx)
+	if s.remote {
+		s.remoteOnline.Store(err == nil)
+	}
+	return err
+}
+
+// RemoteAvailable reports the last connectivity result for a remote database.
+func (s *Store) RemoteAvailable() bool {
+	return s != nil && (!s.remote || s.remoteOnline.Load())
+}
+
+// CacheEnabled reports whether a local SQLite read replica is open.
+func (s *Store) CacheEnabled() bool {
+	return s != nil && s.cache != nil
 }
 
 // HealthProbe verifies that both database pools can execute a trivial query.
@@ -217,8 +316,14 @@ func (s *Store) HealthProbe(ctx context.Context) error {
 	for _, pool := range []*sql.DB{s.w, s.r} {
 		var value int
 		if err := pool.QueryRowContext(ctx, "SELECT 1").Scan(&value); err != nil {
+			if s.remote {
+				s.remoteOnline.Store(false)
+			}
 			return fmt.Errorf("db: health probe: %w", err)
 		}
+	}
+	if s.remote {
+		s.remoteOnline.Store(true)
 	}
 	return nil
 }
@@ -266,6 +371,9 @@ func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 	if fn == nil {
 		return errors.New("db: nil write callback")
 	}
+	if s.remote && s.cache != nil && !s.remoteOnline.Load() {
+		return errors.New("db: remote database unavailable; writes are disabled while using the local cache")
+	}
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 	caller := callingFunction(2)
@@ -284,6 +392,18 @@ func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 		if !retry || !isBusy(err) {
 			if totalWait > time.Second {
 				log.Printf("WARN db.busy wait_ms=%d caller=%q", totalWait.Milliseconds(), caller)
+			}
+			if s.remote && s.cache != nil {
+				if err != nil {
+					probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					s.remoteOnline.Store(s.r.PingContext(probeCtx) == nil)
+					probeCancel()
+				} else {
+					s.remoteOnline.Store(true)
+					if syncErr := s.SyncCache(ctx); syncErr != nil {
+						s.invalidateCache(syncErr)
+					}
+				}
 			}
 			return err
 		}
@@ -335,6 +455,13 @@ func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
+	if s.cacheStop != nil {
+		if s.cacheCancel != nil {
+			s.cacheCancel()
+		}
+		s.cacheStopOne.Do(func() { close(s.cacheStop) })
+		<-s.cacheDone
+	}
 	var checkpointErr error
 	if s.w != nil && !s.remote {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -348,7 +475,11 @@ func (s *Store) Close() error {
 	if s.w != nil && s.w != s.r {
 		writeErr = s.w.Close()
 	}
-	return errors.Join(checkpointErr, readErr, writeErr)
+	var cacheErr error
+	if s.cache != nil {
+		cacheErr = s.cache.Close()
+	}
+	return errors.Join(checkpointErr, readErr, writeErr, cacheErr)
 }
 
 // Snapshot copies a consistent SQLite snapshot to a new database file using

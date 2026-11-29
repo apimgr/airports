@@ -52,8 +52,9 @@ func runMaintenanceData(configDir, logsDir, rawArgs string) error {
 	if len(args) == 0 {
 		return errors.New("usage: --maintenance data {export|delete} --owner <prefix> [--output FILE|--yes]")
 	}
-	defaultConfigDir, _, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
+	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
 	configDir = firstNonEmpty(configDir, os.Getenv("CONFIG_DIR"), defaultConfigDir)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
 	logsDir = firstNonEmpty(logsDir, os.Getenv("LOG_DIR"), defaultLogsDir)
 	cfg, err := config.LoadApplicationConfig(filepath.Join(configDir, "server.yml"))
 	if err != nil {
@@ -68,7 +69,7 @@ func runMaintenanceData(configDir, logsDir, rawArgs string) error {
 			return errors.New("data maintenance denied: invalid operator token")
 		}
 	}
-	database, err := db.OpenStore(cfg.Server.Database, ProjectName)
+	database, err := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
 	if err != nil {
 		return fmt.Errorf("open server database: %w", err)
 	}

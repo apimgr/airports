@@ -10,10 +10,10 @@
         <div class="table-wrapper">
             <table class="data-table">
                 <caption>{{t "security.researchers_heading"}}</caption>
-                <thead><tr><th scope="col">{{t "security.credit_label"}}</th><th scope="col">{{t "security.disclosed_label"}}</th><th scope="col">{{t "security.severity_label"}}</th></tr></thead>
+                <thead><tr><th class="data-table-heading" scope="col">{{t "security.credit_label"}}</th><th class="data-table-heading" scope="col">{{t "security.disclosed_label"}}</th><th class="data-table-heading" scope="col">{{t "security.severity_label"}}</th></tr></thead>
                 <tbody>
                     {{range .Entries}}
-                    <tr><td>{{.Credit}}</td><td>{{.Date}}</td><td><span class="badge">{{.Severity}}</span></td></tr>
+                    <tr><td class="data-table-cell">{{.Credit}}</td><td class="data-table-cell">{{.Date}}</td><td class="data-table-cell"><span class="badge">{{.Severity}}</span></td></tr>
                     {{end}}
                 </tbody>
             </table>
