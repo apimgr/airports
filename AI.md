@@ -16034,7 +16034,7 @@ The steps below run on the `confirm` call; the first call only returns the revie
 2. Allocates a `tracking_id` — `sec_` prefix + 16 random hex chars. Stored in the `security_reports` table (see "Security Report Storage & Operator Workflow").
 3. **Encryption at rest:** the report body is encrypted with the project's PGP key if one exists; otherwise AES-256-GCM with `server.security.encryption_key` (the spec's canonical at-rest AES key — see PART 11 → "Cryptographic Keys"). Plaintext is NEVER persisted to disk.
 4. **Maintainer notification:** PGP-encrypted email to the configured operator contact (the `security` role — `server.contact.security.email`, see PART 12 → "Contact Configuration"); falls back to AES-encrypted attachment + warning if no PGP key is configured. Without working SMTP the notification is skipped: the report is still stored and the form still succeeds, and the maintainer takes the same encrypted message with `--maintenance security export TRACKING_ID --output FILE`.
-5. **Researcher acknowledgment:** email to the researcher's submitted address, containing only the `tracking_id` and the URL `/server/security/report/{tracking_id}` (with a status token only the researcher can use, valid once per day) — never any report content. If the researcher submitted a pubkey, the email is PGP-encrypted to it. If not, it is sent unencrypted: it carries no vulnerability details, and the status page it links to shows only the triage state. A pubkey is never required, and the project key is never used for this email (the researcher cannot decrypt it). Without working SMTP the acknowledgment is skipped and the `tracking_id` appears only in the form response.
+5. **Researcher acknowledgment:** render the `security_report_ack` template with `{tracking_id}` and `{status_url}`, then email it to the researcher's submitted address. `{status_url}` is the absolute URL for `/server/security/report/{tracking_id}` carrying the one-shot status token; it works once per UTC day and never reveals report content. If the researcher submitted a pubkey, the email is PGP-encrypted to it. If not, it is sent unencrypted: it carries no vulnerability details, and the status page it links to shows only the triage state. A pubkey is never required, and the project key is never used for this email (the researcher cannot decrypt it). Without working SMTP the acknowledgment is skipped and the `tracking_id` appears only in the form response. If the researcher submitted a pubkey, the email is PGP-encrypted to it. If not, it is sent unencrypted: it carries no vulnerability details, and the status page it links to shows only the triage state. A pubkey is never required, and the project key is never used for this email (the researcher cannot decrypt it). Without working SMTP the acknowledgment is skipped and the `tracking_id` appears only in the form response.
 6. **Response to the form POST:** canonical success body — `{"ok": true, "data": {"tracking_id": "sec_..."}}` — with a clear message rendered server-side: "We received your report. Your tracking ID is {tracking_id}." The sentence "A confirmation email is on its way" is added only when step 5 handed the acknowledgment to the mail transport; when step 5 was skipped or failed the message says nothing about email, so the response never promises a message that was not sent. The `tracking_id` in the response is the submitter's one guaranteed record.
 7. **Logging:** one entry to `security.log` as `security.report_received` — `tracking_id`, `notified` (`true` or `false`), severity, sanitized affected-component, NO researcher PII, NO vulnerability content. Maintainers see full content only through the encrypted message, by email or, without SMTP, from `security export` (no web tracker — there is no admin web UI).
 
@@ -17166,6 +17166,8 @@ func IsAllowlisted(ctx context.Context) bool {
 ## Config Validation Rule
 
 **If config setting is invalid, warn and replace with default. Never fail startup.**
+
+`server.token` is the explicit security-critical exception: if absent or empty, generate and persist it; if non-empty but malformed, preserve it and fail startup with a redacted error. Never replace it with a generated default, which could silently change the operator credential.
 
 ```go
 // validateConfig validates all config values, replacing invalid with defaults
@@ -30902,6 +30904,7 @@ server:
 | Template | Purpose | Account Email? |
 |----------|---------|:--------------:|
 | `security_alert` | Security event (rate limit, IP block, abuse) | ✗ |
+| `security_report_ack` | Receipt acknowledgement to the researcher (tracking id and one-shot status URL only; never report content) | ✓ |
 | `security_report_status` | Researcher status notice (tracking id and status only; never report content) | ✓ |
 | `backup_complete` | Backup finished successfully | ✗ |
 | `backup_failed` | Backup error | ✗ |
@@ -30927,6 +30930,7 @@ server:
 | Template | Default Subject | Default Behavior |
 |----------|-----------------|------------------|
 | `security_alert` | `Security Alert - {app_name}` | Generic alert for security events (rate limit exceeded, IP blocked) |
+| `security_report_ack` | `Security Report Received - {app_name}` | Confirms receipt with `{tracking_id}` and the absolute one-shot `{status_url}`; never includes report content |
 | `security_report_status` | `Security Report Status - {app_name}` | Send only the report tracking id and status word to the researcher; never include report content |
 | `backup_complete` | `Backup Complete - {app_name}` | Includes filename and size |
 | `backup_failed` | `Backup Failed - {app_name}` | Includes error message |
@@ -31080,6 +31084,15 @@ Next run: {next_run}
 ```
 
 ## Template-Specific Variables
+
+### `security_report_ack`
+
+| Variable | Contract |
+|----------|----------|
+| `{tracking_id}` | The report tracking id (`sec_` plus 16 random hexadecimal characters) |
+| `{status_url}` | The absolute one-shot status URL, constructed from the validated request origin and the submitted report tracking id; never the raw token alone |
+
+The acknowledgement template is sent only after the accepted security report is stored. It contains the tracking id and status link, never report text, attachments, or sensitive metadata. The one-shot status token is redacted from logs and protected by the shared no-referrer/no-store rules.
 
 ### security_alert
 | Variable | Description |
