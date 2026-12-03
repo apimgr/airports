@@ -54,10 +54,10 @@ import (
 	"github.com/apimgr/airports/src/security/cve"
 	"github.com/apimgr/airports/src/server"
 	appbanner "github.com/apimgr/airports/src/server/banner"
-	"github.com/apimgr/airports/src/service"
 	"github.com/apimgr/airports/src/shellcompl"
 	appsignal "github.com/apimgr/airports/src/signal"
 	"github.com/apimgr/airports/src/ssl"
+	"github.com/apimgr/airports/src/svcmgr"
 	"github.com/apimgr/airports/src/tor"
 )
 
@@ -167,7 +167,7 @@ func (err ExitError) Error() string { return fmt.Sprintf("command exited with st
 // Run dispatches parsed CLI commands or runs the server with the supplied
 // runtime configuration and cancellation context.
 func Run(ctx context.Context, cfg config.ServerConfig) error {
-	paths.SetStartedElevated(service.IsElevated())
+	paths.SetStartedElevated(svcmgr.IsElevated())
 	launch := cfg.Launch
 	if launch.BinaryName == "" {
 		launch.BinaryName = ProjectName
@@ -814,7 +814,7 @@ func run(ctx context.Context, options runConfig) error {
 	// --daemon detaches from the terminal before any other startup work
 	// (PART 8 "Server Binary Commands": "Daemonize (detach from terminal)").
 	if daemon {
-		if err := service.Daemonize(); err != nil {
+		if err := svcmgr.Daemonize(); err != nil {
 			return fmt.Errorf("failed to daemonize: %w", err)
 		}
 	}
@@ -874,7 +874,7 @@ func run(ctx context.Context, options runConfig) error {
 	baseURL := ""
 	inContainer := paths.IsRunningInContainer()
 	paths.SetBinaryBaseName(ProjectName)
-	startedElevated := service.IsElevated()
+	startedElevated := svcmgr.IsElevated()
 	stagedUpdateFailure := applyStagedUpdate(dataDir, startedElevated)
 
 	// If running as root, create the dedicated system user/group BEFORE
@@ -884,7 +884,7 @@ func run(ctx context.Context, options runConfig) error {
 	// Windows (Virtual Service Account, managed by the SCM) and skipped
 	// entirely when not root, since useradd/dscl require privileges.
 	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
-		if err := service.EnsureSystemUser(); err != nil {
+		if err := svcmgr.EnsureSystemUser(); err != nil {
 			log.Printf("Warning: failed to create system user: %v", err)
 		}
 	}
@@ -1036,7 +1036,7 @@ func run(ctx context.Context, options runConfig) error {
 	// drops to an unprivileged UID/GID before data/DB loading and serving
 	// begin. No-op on Windows, which uses a Virtual Service Account instead
 	// of a runtime UID/GID switch (AI.md PART 23 "Windows Service Account").
-	// Captured before any privilege drop below — service.IsElevated() reflects
+	// Captured before any privilege drop below — svcmgr.IsElevated() reflects
 	// the *live* EUID, which DropPrivileges permanently changes, so this must
 	// be recorded now to know whether the process *started* elevated (used
 	// later for the PID file permission decision, PART 8 Directory Validation
@@ -1060,7 +1060,7 @@ func run(ctx context.Context, options runConfig) error {
 		portBindings[0].Port = port
 		listeners[0] = options.Listener
 	}
-	if runtime.GOOS != "windows" && service.IsElevated() && !options.skipPrivilegeDropForTest {
+	if runtime.GOOS != "windows" && svcmgr.IsElevated() && !options.skipPrivilegeDropForTest {
 		for i, binding := range portBindings {
 			if listeners[i] != nil {
 				continue
@@ -1076,7 +1076,7 @@ func run(ctx context.Context, options runConfig) error {
 			}
 		}
 
-		uid, gid, idErr := service.ServiceUserIDs()
+		uid, gid, idErr := svcmgr.ServiceUserIDs()
 		if idErr != nil {
 			return fmt.Errorf("failed to resolve service user for privilege drop: %w", idErr)
 		}
@@ -1085,7 +1085,7 @@ func run(ctx context.Context, options runConfig) error {
 				log.Printf("Warning: failed to chown %s to service user: %v", dir, chownErr)
 			}
 		}
-		if dropErr := service.DropPrivileges(uid, gid); dropErr != nil {
+		if dropErr := svcmgr.DropPrivileges(uid, gid); dropErr != nil {
 			return fmt.Errorf("failed to drop privileges: %w", dropErr)
 		}
 		log.Printf("Dropped privileges to user %q (uid=%d, gid=%d)", ProjectName, uid, gid)
@@ -1205,6 +1205,11 @@ func run(ctx context.Context, options runConfig) error {
 	defer func() {
 		if closeErr := srv.CloseCache(); closeErr != nil {
 			log.Printf("Warning: error closing cache backend: %v", closeErr)
+		}
+	}()
+	defer func() {
+		if flushErr := srv.ShutdownRateLimitCounters(); flushErr != nil {
+			log.Printf("Warning: error flushing rate-limit and owner-token counters: %v", flushErr)
 		}
 	}()
 
@@ -1954,7 +1959,7 @@ func runMaintenanceSetup(configDir string) error {
 	if err != nil {
 		return err
 	}
-	if !dbEmpty && !service.IsElevated() {
+	if !dbEmpty && !svcmgr.IsElevated() {
 		return errors.New("setup already completed; edit server.yml and restart, or run maintenance setup as root")
 	}
 	if !dbEmpty {
@@ -1983,7 +1988,7 @@ func runComplianceReport(configDir, logsDir string) error {
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		provided, err := promptBackupPassword("Operator token (server.token): ")
 		if err != nil {
 			return err
@@ -2237,21 +2242,21 @@ func handleServiceCommand(cmd string) error {
 	default:
 		cmd = rawCommand
 	}
-	if !service.IsElevated() && service.UserServiceInstalled() {
+	if !svcmgr.IsElevated() && svcmgr.UserServiceInstalled() {
 		switch cmd {
 		case "install":
-			return service.InstallUserService()
+			return svcmgr.InstallUserService()
 		case "start", "stop", "restart", "reload", "disable":
-			return service.UserServiceAction(cmd)
+			return svcmgr.UserServiceAction(cmd)
 		case "uninstall":
-			return service.UninstallUserService()
+			return svcmgr.UninstallUserService()
 		}
 	}
 	if action, needsEscalation := serviceEscalationActions[cmd]; needsEscalation {
-		if err := service.HandleEscalation(action); err != nil {
-			if cmd == "install" && !service.IsElevated() {
+		if err := svcmgr.HandleEscalation(action); err != nil {
+			if cmd == "install" && !svcmgr.IsElevated() {
 				fmt.Println("Installing user service instead...")
-				return service.InstallUserService()
+				return svcmgr.InstallUserService()
 			}
 			return err
 		}
@@ -2259,25 +2264,25 @@ func handleServiceCommand(cmd string) error {
 
 	switch cmd {
 	case "start":
-		return service.StartSystemService()
+		return svcmgr.StartSystemService()
 	case "stop":
-		return service.StopSystemService()
+		return svcmgr.StopSystemService()
 	case "restart":
-		return service.RestartSystemService()
+		return svcmgr.RestartSystemService()
 	case "reload":
-		return service.ReloadSystemService()
+		return svcmgr.ReloadSystemService()
 	case "disable":
-		return service.DisableSystemService()
+		return svcmgr.DisableSystemService()
 	case "install":
 		// Per AI.md PART 23 the install flow must detect the init system,
 		// write the service file, enable it, AND start it. Install() writes
 		// and enables; start it immediately afterwards.
-		if err := service.InstallSystemService(); err != nil {
+		if err := svcmgr.InstallSystemService(); err != nil {
 			return err
 		}
-		return service.StartSystemService()
+		return svcmgr.StartSystemService()
 	case "uninstall":
-		return service.UninstallSystemService()
+		return svcmgr.UninstallSystemService()
 	default:
 		return fmt.Errorf("unknown service command: %s", cmd)
 	}
@@ -4038,7 +4043,7 @@ func runScheduledUpdateCheckWithPaths(cfg *config.ApplicationConfig, configDir, 
 	if err := writeDataAudit(logsDir, toLoggingConfig(cfg.Server.Logging), "update.staged", "operator", "version="+strconv.Quote(latestVersion)); err != nil {
 		log.Printf("Warning: could not audit staged update: %v", err)
 	}
-	manager := service.DetectServiceManager()
+	manager := svcmgr.DetectServiceManager()
 	manualCommand := stagedUpdateRestartCommand(manager)
 	if sendErr := notify.Send(cfg, configDir, "update_staged", notifyRecipient(cfg), map[string]string{
 		"new_version":    latestVersion,
@@ -4046,7 +4051,7 @@ func runScheduledUpdateCheckWithPaths(cfg *config.ApplicationConfig, configDir, 
 	}); sendErr != nil {
 		log.Printf("Warning: failed to send update_staged notification email: %v", sendErr)
 	}
-	if manager == service.ServiceSystemd || manager == service.ServiceLaunchd || manager == service.ServiceRunit || manager == service.ServiceS6 {
+	if manager == svcmgr.ServiceSystemd || manager == svcmgr.ServiceLaunchd || manager == svcmgr.ServiceRunit || manager == svcmgr.ServiceS6 {
 		select {
 		case updateRestartRequest <- struct{}{}:
 		default:
@@ -4055,11 +4060,11 @@ func runScheduledUpdateCheckWithPaths(cfg *config.ApplicationConfig, configDir, 
 	return nil
 }
 
-func stagedUpdateRestartCommand(manager service.ServiceType) string {
+func stagedUpdateRestartCommand(manager svcmgr.ServiceType) string {
 	switch manager {
-	case service.ServiceOpenRC:
+	case svcmgr.ServiceOpenRC:
 		return "rc-service " + ProjectName + " restart"
-	case service.ServiceSysVinit, service.ServiceBSDRC:
+	case svcmgr.ServiceSysVinit, svcmgr.ServiceBSDRC:
 		return "service " + ProjectName + " restart"
 	default:
 		return ProjectName + " --service restart"
@@ -4222,7 +4227,7 @@ func checkAndUpdate() error {
 	fmt.Printf("Updated to version %s\n", latestVersion)
 
 	// Attempt to restart via service manager (PART 22).
-	if err := service.RestartSystemService(); err != nil {
+	if err := svcmgr.RestartSystemService(); err != nil {
 		// Not running as a managed service — inform the operator.
 		fmt.Println("Please restart the service manually to apply the update.")
 	} else {

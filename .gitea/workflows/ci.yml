@@ -54,9 +54,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run tests with coverage
         run: |
-          mkdir -p /tmp/apimgr
-          COVDIR=$(mktemp -d /tmp/apimgr/airports-XXXXXX)
-          trap 'rm -rf "$COVDIR"' EXIT
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/airports"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/gitea-test-XXXXXX")
+          trap 'rm -r -- "$COVDIR"' EXIT
+          mkdir -p "$COVDIR/generated-api"
+          GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$COVDIR/generated-api/openapi.json" -graphql-output "$COVDIR/generated-api/schema.graphql"
+          cmp -- src/swagger/openapi.json "$COVDIR/generated-api/openapi.json"
+          cmp -- src/graphql/schema.graphql "$COVDIR/generated-api/schema.graphql"
           mkdir -p "$COVDIR/data"
           TMPDIR="$COVDIR" go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
           go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
@@ -99,7 +104,6 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen
           LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
           go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "/tmp/airports-server-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src
           go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "/tmp/airports-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src/client

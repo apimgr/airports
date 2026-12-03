@@ -21,13 +21,13 @@
         {{else}}
         <div class="empty-state">
             <p>{{t "security.no_acknowledgments"}}</p>
-            <a href="{{.BaseURL}}/server/security/policy">{{t "security.read_policy"}}</a>
+            <a href="{{path "/server/security/policy"}}">{{t "security.read_policy"}}</a>
         </div>
         {{end}}
     </section>
     <section class="section-card" aria-labelledby="security-thanks-overview">
         <h2 id="security-thanks-overview">{{t "security.overview_heading"}}</h2>
-        <p><a href="{{.BaseURL}}/server/security">{{t "security.back_to_overview"}}</a></p>
+        <p><a href="{{path "/server/security"}}">{{t "security.back_to_overview"}}</a></p>
     </section>
 </div>
 {{end}}

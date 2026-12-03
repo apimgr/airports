@@ -5,7 +5,7 @@
 </div>
 
 <div class="search-box">
-    <form id="geoip-form" method="get" action="{{.BaseURL}}/geoip" data-action="lookup-ip">
+    <form id="geoip-form" method="get" action="{{path "/geoip"}}" data-action="lookup-ip">
         <div class="form-group search-input-group">
             <label class="form-group-label" for="ip-input">{{t "geoip.ip_label"}}</label>
             <input type="text" id="ip-input" name="ip" class="input search-input search-box-input"

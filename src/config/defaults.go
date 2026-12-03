@@ -100,8 +100,8 @@ func DefaultApplicationConfig() *ApplicationConfig {
 					MaxAge:       "1h",
 				},
 				Pool: DatabasePoolConfig{
-					MaxOpen:     4,
-					MaxIdle:     4,
+					MaxOpen:     25,
+					MaxIdle:     5,
 					MaxLifetime: "5m",
 					MaxIdleTime: "1m",
 				},
@@ -155,10 +155,12 @@ func DefaultApplicationConfig() *ApplicationConfig {
 				Notify:      MaintenanceNotify{OnEnter: true, OnExit: true},
 			},
 			GeoIP: GeoIPConfig{
-				Enabled:        true,
-				AllowCountries: []string{},
-				DenyCountries:  []string{},
-				Presets:        map[string][]string{},
+				AllowCountries:      []string{},
+				DenyCountries:       []string{},
+				UnknownBehavior:     "allow",
+				TorBehavior:         "allow",
+				Presets:             map[string][]string{},
+				ContentRestrictions: map[string][]string{},
 			},
 			Metrics: MetricsConfig{
 				Enabled:         true,

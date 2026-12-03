@@ -1,9 +1,11 @@
 package server
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDebugLogRedactsSensitiveQueryAndRefererValues(t *testing.T) {
@@ -16,6 +18,17 @@ func TestDebugLogRedactsSensitiveQueryAndRefererValues(t *testing.T) {
 		if strings.Contains(referer, secret) {
 			t.Errorf("redacted referer %q contains %q", referer, secret)
 		}
+	}
+}
+
+func TestDebugResponseWriterEmitsServerTiming(t *testing.T) {
+	response := httptest.NewRecorder()
+	writer := &debugResponseWriter{ResponseWriter: response, status: http.StatusOK, started: time.Now().Add(-time.Millisecond)}
+	if _, err := writer.Write([]byte("ok")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if got := response.Header().Get("Server-Timing"); !strings.HasPrefix(got, "total;dur=") {
+		t.Fatalf("Server-Timing = %q, want total duration", got)
 	}
 }
 

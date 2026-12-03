@@ -38,6 +38,29 @@ func TestCountryAllowed(t *testing.T) {
 	}
 }
 
+func TestGeoIPPolicyUnknownAndTorDefaults(t *testing.T) {
+	tests := []struct {
+		name, country, unknown, tor string
+		isTor                       bool
+		allow, deny                 []string
+		want                        bool
+	}{
+		{name: "unknown defaults allowed", unknown: "allow"},
+		{name: "unknown can be denied", unknown: "deny", want: true},
+		{name: "tor defaults allowed", isTor: true, tor: "allow"},
+		{name: "tor can be denied", isTor: true, tor: "deny", want: true},
+		{name: "known country obeys deny list", country: "CN", deny: []string{"CN"}, unknown: "deny", want: true},
+		{name: "allow list wins for known country", country: "US", allow: []string{"US"}, deny: []string{"US"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := geoIPPolicyDenies(tt.country, tt.isTor, tt.allow, tt.deny, tt.unknown, tt.tor); got != tt.want {
+				t.Errorf("geoIPPolicyDenies() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 // callGeoIPMiddleware wires GeoIPMiddleware in front of a handler that
 // records whether it was reached, then executes a single request.
 func callGeoIPMiddleware(svc *geoip.GeoIPService, enabled bool, allow, deny []string, remoteAddr string, allowlisted bool) (reached bool, status int) {

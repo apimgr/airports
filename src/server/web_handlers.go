@@ -12,10 +12,25 @@ import (
 
 // handleHome serves the homepage (now using template)
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	data := map[string]interface{}{
-		"Title": "Home",
+	homepage := localizedHomepage(r.Context())
+	if err := validateHomepage(homepage); err != nil {
+		s.renderErrorPage(w, r, http.StatusInternalServerError)
+		return
 	}
-	s.renderTemplate(w, r, "home", data)
+	s.renderTemplate(w, r, "home", map[string]interface{}{
+		"Title":       homepage.Title,
+		"Homepage":    homepage,
+		"Description": homepage.Description,
+	})
+}
+
+func (s *Server) handleHomepageAPI(w http.ResponseWriter, r *http.Request) {
+	homepage := localizedHomepage(r.Context())
+	if err := validateHomepage(homepage); err != nil {
+		s.respondError(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "errors.internal_error")
+		return
+	}
+	s.respondItem(w, http.StatusOK, homepage)
 }
 
 // handleAirportList renders the public, paginated airport directory.

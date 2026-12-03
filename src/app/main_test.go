@@ -1891,7 +1891,7 @@ func TestHandleEmailCLIRequiresRecipientAndSMTP(t *testing.T) {
 //     touch the hardcoded /mnt/Backups/apimgr/airports path, which does not
 //     exist and is not safe to create in this environment - the explicit-
 //     fileLocation success paths are covered above)
-//   handleServiceCommand (named-command branches: invoke real service.*
+//   handleServiceCommand (named-command branches: invoke real svcmgr.*
 //     functions that mutate systemd/OpenRC/launchd/Windows service state)
 //   handleEmailCLI (live-send branches: these require real SMTP; the dry-run
 //     and pure-validation branches are exercised with an isolated config dir)

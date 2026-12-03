@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	cachepkg "github.com/apimgr/airports/src/cache"
+	"github.com/apimgr/airports/src/common/i18n"
 	"github.com/apimgr/airports/src/config"
 	"github.com/go-chi/chi/v5"
 )
@@ -69,6 +70,7 @@ func (s *Server) registerDebugRoutes(r chi.Router) {
 }
 
 func (s *Server) handleDebugComponents(w http.ResponseWriter, r *http.Request) {
+	lang := i18n.FromContext(r.Context())
 	theme := r.URL.Query().Get("theme")
 	if theme != "light" && theme != "auto" {
 		theme = "dark"
@@ -78,16 +80,16 @@ func (s *Server) handleDebugComponents(w http.ResponseWriter, r *http.Request) {
 		direction = "ltr"
 	}
 	s.renderTemplate(w, r, "debug_components", map[string]interface{}{
-		"Title":      "Component gallery",
+		"Title":      i18n.TranslateText(lang, "debug_gallery.title"),
 		"Theme":      theme,
 		"ThemeClass": "theme-" + theme,
-		"Lang":       "en",
+		"Lang":       lang,
 		"Dir":        direction,
-		"Buttons":    debugGalleryButtons(),
-		"Inputs":     debugGalleryInputs(),
-		"Toggles":    debugGalleryToggles(),
-		"Tiles":      debugGalleryTiles(),
-		"Badges":     debugGalleryBadges(),
+		"Buttons":    localizeDebugGalleryControls(lang, debugGalleryButtons()),
+		"Inputs":     localizeDebugGalleryControls(lang, debugGalleryInputs()),
+		"Toggles":    localizeDebugGalleryControls(lang, debugGalleryToggles()),
+		"Tiles":      localizeDebugGalleryControls(lang, debugGalleryTiles()),
+		"Badges":     localizeDebugGalleryControls(lang, debugGalleryBadges()),
 	})
 }
 
@@ -96,12 +98,23 @@ type debugGalleryControl struct {
 	SizeClass     string
 	SizeLabel     string
 	State         string
+	StateLabel    string
 	Disabled      bool
 	Busy          bool
 	Invalid       bool
 	ReadOnly      bool
 	Checked       bool
 	Indeterminate bool
+}
+
+func localizeDebugGalleryControls(lang string, controls []debugGalleryControl) []debugGalleryControl {
+	for i := range controls {
+		size := strings.ToLower(strings.ReplaceAll(controls[i].SizeLabel, " ", "_"))
+		state := strings.ReplaceAll(controls[i].State, "-", "_")
+		controls[i].SizeLabel = i18n.TranslateText(lang, "debug_gallery.size."+size)
+		controls[i].StateLabel = i18n.TranslateText(lang, "debug_gallery.state."+state)
+	}
+	return controls
 }
 
 func debugGallerySizes(component string) []struct{ Class, Label string } {

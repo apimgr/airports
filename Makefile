@@ -16,18 +16,18 @@ CLIENT_NAME := $(shell sed -n 's/^client_binary:[[:space:]]*//p' IDEA.md 2>/dev/
 ifeq ($(strip $(CLIENT_NAME)),)
 CLIENT_NAME := $(PROJECT_NAME)-cli
 endif
-BINDIR ?= binaries
-RELDIR ?= releases
+BINDIR ?= $(PROJECT_TMP_DIR)/go/bin
+RELDIR ?= $(PROJECT_TMP_DIR)/go/release
 ifneq ($(filter /%,$(BINDIR)),)
 DOCKER_BINDIR := /buildout
-BINDIR_MOUNT := -v $(BINDIR):$(DOCKER_BINDIR)
+BINDIR_MOUNT = -v $(BINDIR):$(DOCKER_BINDIR)
 else
 DOCKER_BINDIR := $(BINDIR)
 BINDIR_MOUNT :=
 endif
 ifneq ($(filter /%,$(RELDIR)),)
 DOCKER_RELDIR := /releaseout
-RELDIR_MOUNT := -v $(RELDIR):$(DOCKER_RELDIR)
+RELDIR_MOUNT = -v $(RELDIR):$(DOCKER_RELDIR)
 else
 DOCKER_RELDIR := $(RELDIR)
 RELDIR_MOUNT :=
@@ -63,10 +63,11 @@ CLI_DEBUG_LDFLAGS := \
 DEBUG_GCFLAGS := all=-N -l
 PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,windows/arm64,freebsd/amd64,freebsd/arm64
 
-GO_CACHE ?= $(if $(GOMODCACHE),$(GOMODCACHE),$(HOME)/go/pkg/mod)
-GO_BUILD ?= $(if $(GOCACHE),$(GOCACHE),$(HOME)/.cache/go-build/$(PROJECT_NAME))
+GO_CACHE ?= $(PROJECT_TMP_DIR)/go/mod
+GO_BUILD ?= $(PROJECT_TMP_DIR)/go/build
+PROJECT_TMP_DIR ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)/$(PROJECT_ORG)/$(INTERNAL_NAME)
 GO_IMAGE := casjaysdev/go:latest
-DOCKER_MEM ?= 4g
+DOCKER_MEM ?= 8g
 DOCKER_CPUS ?= 2
 DOCKER_CPU_SHARES ?= 256
 DOCKER_TIMEOUT ?= 3600
@@ -77,10 +78,12 @@ GO_DOCKER_RUN := $(DOCKER_RUN) \
 	-v $(PWD):/app -w /app \
 	-v $(GO_CACHE):/usr/local/share/go/pkg/mod \
 	-v $(GO_BUILD):/usr/local/share/go/cache \
+	-v "$(PROJECT_TMP_DIR):/project-tmp" \
 	-e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
 	-e XDG_CACHE_HOME=/usr/local/share/go/cache/xdg
 GO_DOCKER := $(GO_DOCKER_RUN) $(GO_IMAGE)
 GO_TEST_DOCKER := $(DOCKER_RUN) --tmpfs /tmp:rw,exec,size=2g,mode=1777 \
+	--tmpfs /project-tmp:rw,exec,size=4g,mode=1777 \
 	-v $(PWD):/app -w /app \
 	-v $(GO_CACHE):/usr/local/share/go/pkg/mod \
 	-v $(GO_BUILD):/usr/local/share/go/cache \
@@ -91,12 +94,17 @@ GO_TEST_DOCKER := $(DOCKER_RUN) --tmpfs /tmp:rw,exec,size=2g,mode=1777 \
 .PHONY: build test release docker clean help
 
 build: clean
-	@mkdir -p $(BINDIR) $(GO_CACHE) $(GO_BUILD)
+	@mkdir -p $(BINDIR) $(GO_CACHE) $(GO_BUILD) "$(PROJECT_TMP_DIR)/runs"
 	@echo "Building debug binaries, version $(VERSION)..."
 	@$(GO_DOCKER_RUN) $(BINDIR_MOUNT) -e BUILD_LDFLAGS="$(DEBUG_LDFLAGS)" -e CLI_LDFLAGS="$(CLI_DEBUG_LDFLAGS)" -e BUILD_GCFLAGS="$(DEBUG_GCFLAGS)" $(GO_IMAGE) sh -c '\
 		set -e; \
 		go mod tidy; \
 		go mod download; \
+		run_dir=$$(mktemp -d /project-tmp/runs/make-build-XXXXXX); trap "rm -r -- $$run_dir" EXIT; \
+		mkdir -p "$$run_dir/generated-api"; \
+		GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$$run_dir/generated-api/openapi.json" -graphql-output "$$run_dir/generated-api/schema.graphql"; \
+		cmp -- src/swagger/openapi.json "$$run_dir/generated-api/openapi.json"; \
+		cmp -- src/graphql/schema.graphql "$$run_dir/generated-api/schema.graphql"; \
 		GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(DOCKER_BINDIR)/$(PROJECT_NAME) ./src; \
 		if [ -d src/client ]; then GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$CLI_LDFLAGS" -o $(DOCKER_BINDIR)/$(CLIENT_NAME) ./src/client; fi; \
 		for platform in $$(echo "$(PLATFORMS)" | tr "," " "); do \
@@ -114,29 +122,37 @@ build: clean
 	@echo "Build complete: $(BINDIR)/"
 
 test:
-	@mkdir -p $(GO_CACHE) $(GO_BUILD)
+	@mkdir -p $(GO_CACHE) $(GO_BUILD) "$(PROJECT_TMP_DIR)/runs"
 	@echo "Running Docker quality gates and unit tests..."
 	@$(GO_TEST_DOCKER) sh -c '\
 		set -eu; \
-		temp_parent="$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; mkdir -p "$$temp_parent"; \
-		covdir=$$(mktemp -d "$$temp_parent/$(INTERNAL_NAME)-XXXXXX"); trap "rm -rf $$covdir" EXIT; export TMPDIR="$$covdir"; \
-		go mod download; go vet -p 1 ./...; staticcheck ./...; govulncheck ./...; \
+		mkdir -p /project-tmp/runs; \
+		run_dir=$$(mktemp -d /project-tmp/runs/make-test-XXXXXX); trap "rm -r -- $$run_dir" EXIT; export TMPDIR="$$run_dir"; \
+		go mod download; go vet -p 1 ./...; staticcheck ./...; GOMEMLIMIT=4GiB govulncheck ./...; \
 		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi; \
-		GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen; \
-		mkdir -p "$$covdir/data"; go test -p 1 -timeout 5m -cover ./... -args -test.gocoverdir="$$covdir/data"; \
-		go tool covdata textfmt -i="$$covdir/data" -o="$$covdir/coverage.out"; \
-		total=$$(go tool cover -func="$$covdir/coverage.out" | awk "/^total:/ {gsub(/%/, \"\", \$$3); print \$$3}"); \
+		mkdir -p "$$run_dir/generated-api" "$$run_dir/data"; \
+		GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$$run_dir/generated-api/openapi.json" -graphql-output "$$run_dir/generated-api/schema.graphql"; \
+		cmp -- src/swagger/openapi.json "$$run_dir/generated-api/openapi.json"; \
+		cmp -- src/graphql/schema.graphql "$$run_dir/generated-api/schema.graphql"; \
+		go test -p 1 -timeout 5m -cover ./... -args -test.gocoverdir="$$run_dir/data"; \
+		go tool covdata textfmt -i="$$run_dir/data" -o="$$run_dir/coverage.out"; \
+		total=$$(go tool cover -func="$$run_dir/coverage.out" | awk "/^total:/ {gsub(/%/, \"\", \$$3); print \$$3}"); \
 		echo "Total coverage: $${total}%"; \
 		if ! awk "BEGIN { exit !($${total} >= 60) }"; then echo "Coverage $${total}% is below the 60% floor" >&2; exit 1; fi'
 	@echo "Quality gates and unit tests passed"
 	@./tests/run_tests.sh
 
 release:
-	@mkdir -p $(RELDIR) $(GO_CACHE) $(GO_BUILD)
+	@mkdir -p $(RELDIR) $(GO_CACHE) $(GO_BUILD) "$(PROJECT_TMP_DIR)/runs"
 	@find $(RELDIR) -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 	@echo "Building production binaries, version $(VERSION)..."
 	@$(GO_DOCKER_RUN) $(RELDIR_MOUNT) -e BUILD_LDFLAGS="$(LDFLAGS)" -e CLI_LDFLAGS="$(CLI_LDFLAGS)" $(GO_IMAGE) sh -c '\
 		set -e; go mod tidy; go mod download; \
+		run_dir=$$(mktemp -d /project-tmp/runs/make-release-XXXXXX); trap "rm -r -- $$run_dir" EXIT; \
+		mkdir -p "$$run_dir/generated-api"; \
+		GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$$run_dir/generated-api/openapi.json" -graphql-output "$$run_dir/generated-api/schema.graphql"; \
+		cmp -- src/swagger/openapi.json "$$run_dir/generated-api/openapi.json"; \
+		cmp -- src/graphql/schema.graphql "$$run_dir/generated-api/schema.graphql"; \
 		for platform in $$(echo "$(PLATFORMS)" | tr "," " "); do \
 			os=$${platform%/*}; arch=$${platform#*/}; ext=""; [ "$$os" = windows ] && ext=.exe; \
 			GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath -ldflags "$$BUILD_LDFLAGS" -o $(DOCKER_RELDIR)/$(PROJECT_NAME)-$$os-$$arch$$ext ./src; \
@@ -154,7 +170,7 @@ release:
 	@echo "Release build complete: $(RELDIR)/"
 
 docker:
-	@echo "Building host-platform image and loading it locally..."
+	@echo "Building local-platform image and loading it locally..."
 	@docker buildx create --name multiarch-builder --use >/dev/null 2>&1 || docker buildx use multiarch-builder
 	@docker buildx build --build-arg VERSION="$(VERSION)" --build-arg COMMIT_ID="$(COMMIT_ID)" --build-arg BUILD_DATE="$(BUILD_DATE)" --build-arg BUILD_EPOCH="$(BUILD_EPOCH)" --build-arg OFFICIAL_SITE="$(OFFICIAL_SITE)" -f docker/Dockerfile -t $(REGISTRY):latest -t $(REGISTRY):$(VERSION) --load .
 	@DOCKER_TEST_IMAGE=$(REGISTRY):latest bash tests/image.sh
@@ -169,6 +185,6 @@ help:
 	@echo "  build    Debug binaries for all platforms to $(BINDIR)/"
 	@echo "  test     Lints, vulnerability scan, unit tests, and basic binary checks"
 	@echo "  release  Production binaries, source archive, and checksums to $(RELDIR)/"
-	@echo "  docker   Build and test the host-platform container image locally"
+	@echo "  docker   Build and test the local-platform container image"
 	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
 	@echo "  help     Show this target list"

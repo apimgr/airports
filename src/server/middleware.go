@@ -110,6 +110,7 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	// caller so it can be quoted in bug reports and correlated with logs.
 	// AI.md PART 9 mandates X-Request-ID on every response.
 	r.Use(s.requestIDHeader)
+	r.Use(s.privacySignalMiddleware)
 
 	// Resolve the request language per AI.md PART 30's fallback chain
 	// (?lang= query param sets cookie -> lang cookie -> Accept-Language ->
@@ -119,7 +120,9 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	// use the same effective state across rendering and handlers.
 	r.Use(s.consentMiddleware)
 	r.Use(func(next http.Handler) http.Handler {
-		return i18n.LanguageMiddlewareWithPreferenceGate(next, CanSetPreferenceCookie)
+		return i18n.LanguageMiddlewareWithPreferenceGate(next, func(r *http.Request) bool {
+			return !privacyOptOut(r) && CanSetPreferenceCookie(r)
+		})
 	})
 	// The response-writer wrapper defers owner-cookie validation until after
 	// rate limiting has decided whether the request may proceed.
@@ -143,7 +146,8 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	// Country allow/deny-list enforcement per AI.md PART 19 "GeoIP" — a
 	// risk signal only, fails open on missing data/lookup errors, and never
 	// runs ahead of allowlist/blocklist/rate-limit.
-	r.Use(GeoIPMiddleware(s.geoip, s.config.Server.GeoIP.Enabled, s.config.Server.GeoIP.AllowCountries, s.config.Server.GeoIP.DenyCountries))
+	r.Use(GeoIPMiddlewareWithPolicy(s.geoip, true, s.config.Server.GeoIP.AllowCountries, s.config.Server.GeoIP.DenyCountries,
+		s.config.Server.GeoIP.UnknownBehavior, s.config.Server.GeoIP.TorBehavior))
 
 	// CORS - configurable, defaults to "*"
 	corsOrigin := "*"
@@ -171,6 +175,7 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	// validates mutating browser requests without a bearer credential. The
 	// middleware bypasses backend API paths entirely. It runs after
 	// i18n.LanguageMiddleware and before any route handler.
+	r.Use(s.secFetchValidationMiddleware)
 	r.Use(s.csrfMiddleware)
 	r.Use(s.accessLogger)
 }

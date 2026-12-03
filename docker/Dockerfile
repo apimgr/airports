@@ -20,7 +20,15 @@ RUN go mod download
 
 # Copy source and build server + client
 COPY . .
-RUN CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen
+RUN set -eu; \
+    PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/airports"; \
+    mkdir -p "$PROJECT_TMP_DIR/runs"; \
+    RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/docker-build-XXXXXX"); \
+    trap 'rm -r -- "$RUN_DIR"' EXIT; \
+    mkdir -p "$RUN_DIR/generated-api"; \
+    CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$RUN_DIR/generated-api/openapi.json" -graphql-output "$RUN_DIR/generated-api/schema.graphql"; \
+    cmp -- src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"; \
+    cmp -- src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
 RUN CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build \
         -trimpath \

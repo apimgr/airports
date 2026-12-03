@@ -686,7 +686,7 @@ func buildHealthResponse(s *Server) HealthResponse {
 		Features: FeaturesInfo{
 			Tor:   torFeatureInfo(s.tor, checks.Tor, s.config.Server.Tor.Expose),
 			I2P:   i2pFeatureInfo(s.i2p, s.config.Server.I2P.Expose),
-			GeoIP: s.config.Server.GeoIP.Enabled,
+			GeoIP: true,
 			Cache: CacheInfo{Fallback: s.rateLimiter != nil && s.rateLimiter.ExternalCacheDegraded()},
 		},
 		Checks: checks,

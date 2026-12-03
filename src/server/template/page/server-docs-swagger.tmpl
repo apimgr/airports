@@ -13,11 +13,11 @@
     <noscript>
         <section class="section-card" aria-labelledby="swagger-noscript-heading">
             <h2 id="swagger-noscript-heading">{{t "common.javascript_required"}}</h2>
-            <p>{{t "common.docs_js_fallback"}} <a href="{{.SwaggerURL}}">{{t "common.openapi_json"}}</a></p>
+            <p>{{t "common.docs_js_fallback"}} <a href="{{path (printf "%s/server/swagger" .APIBasePath)}}">{{t "common.openapi_json"}}</a></p>
         </section>
     </noscript>
 </div>
-<script src="{{.BaseURL}}/static/vendor/swagger-ui/swagger-ui-bundle.js?v={{.AssetStamp}}"></script>
-<script src="{{.BaseURL}}/static/vendor/swagger-ui/swagger-ui-standalone-preset.js?v={{.AssetStamp}}"></script>
-<script src="{{.BaseURL}}/static/js/docs-swagger.js?v={{.AssetStamp}}"></script>
+<script src="{{path "/static/vendor/swagger-ui/swagger-ui-bundle.js"}}?v={{.AssetStamp}}"></script>
+<script src="{{path "/static/vendor/swagger-ui/swagger-ui-standalone-preset.js"}}?v={{.AssetStamp}}"></script>
+<script src="{{path "/static/js/docs-swagger.js"}}?v={{.AssetStamp}}"></script>
 {{end}}

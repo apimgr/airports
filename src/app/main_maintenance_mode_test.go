@@ -7,7 +7,7 @@ import (
 
 	"github.com/apimgr/airports/src/config"
 	"github.com/apimgr/airports/src/mode"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -74,7 +74,7 @@ func TestMaintenanceModeNamesCanonicalizeAliases(t *testing.T) {
 }
 
 func TestRunMaintenanceModePersistsRequestedMode(t *testing.T) {
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		t.Skip("end-to-end mode command persistence test requires administrator authorization")
 	}
 	configDir := newMainTestDir(t)

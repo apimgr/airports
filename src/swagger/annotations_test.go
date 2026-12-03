@@ -83,6 +83,7 @@ func TestBuildSpec_RequiredPaths(t *testing.T) {
 		"/stats",
 		"/server/healthz",
 		"/server/about",
+		"/homepage",
 	}
 	for _, p := range required {
 		if _, ok := paths[p]; !ok {

@@ -1,0 +1,617 @@
+# Airports API GraphQL schema
+"Public data described by the Airport GraphQL type." type Airport {
+  "Value selected from the icao GraphQL field." icao: String
+  "Value selected from the iata GraphQL field." iata: String
+  "Value selected from the name GraphQL field." name: String
+  "Value selected from the city GraphQL field." city: String
+  "Value selected from the state GraphQL field." state: String
+  "Value selected from the country GraphQL field." country: String
+  "Value selected from the elevation GraphQL field." elevation: Int
+  "Value selected from the lat GraphQL field." lat: Float
+  "Value selected from the lon GraphQL field." lon: Float
+  "Value selected from the type GraphQL field." type: String
+  "Value selected from the tz GraphQL field." tz: String
+}
+
+"Public data described by the AirportWithDistance GraphQL type." type AirportWithDistance {
+  "Value selected from the icao GraphQL field." icao: String
+  "Value selected from the iata GraphQL field." iata: String
+  "Value selected from the name GraphQL field." name: String
+  "Value selected from the city GraphQL field." city: String
+  "Value selected from the state GraphQL field." state: String
+  "Value selected from the country GraphQL field." country: String
+  "Value selected from the elevation GraphQL field." elevation: Int
+  "Value selected from the lat GraphQL field." lat: Float
+  "Value selected from the lon GraphQL field." lon: Float
+  "Value selected from the type GraphQL field." type: String
+  "Value selected from the tz GraphQL field." tz: String
+  "Value selected from the distance GraphQL field." distance: Float
+  "Value selected from the distanceUnit GraphQL field." distanceUnit: String
+}
+
+"Public data described by the Stats GraphQL type." type Stats {
+  "Value selected from the totalAirports GraphQL field." totalAirports: Int
+  "Value selected from the countries GraphQL field." countries: Int
+  "Value selected from the cities GraphQL field." cities: Int
+  "Value selected from the withIata GraphQL field." withIata: Int
+}
+
+"Public data described by the GeoLocation GraphQL type." type GeoLocation {
+  "Value selected from the ip GraphQL field." ip: String
+  "Value selected from the country GraphQL field." country: String
+  "Value selected from the countryName GraphQL field." countryName: String
+  "Value selected from the region GraphQL field." region: String
+  "Value selected from the regionName GraphQL field." regionName: String
+  "Value selected from the city GraphQL field." city: String
+  "Value selected from the latitude GraphQL field." latitude: Float
+  "Value selected from the longitude GraphQL field." longitude: Float
+  "Value selected from the timezone GraphQL field." timezone: String
+  "Value selected from the postalCode GraphQL field." postalCode: String
+  "Value selected from the asn GraphQL field." asn: Int
+  "Value selected from the asnOrg GraphQL field." asnOrg: String
+}
+
+"Public data described by the HomepageItem GraphQL type." type HomepageItem {
+  "Value selected from the id GraphQL field." id: String!
+  "Value selected from the label GraphQL field." label: String!
+  "Value selected from the url GraphQL field." url: String!
+  "Value selected from the description GraphQL field." description: String!
+}
+
+"Public data described by the HomepageSection GraphQL type." type HomepageSection {
+  "Value selected from the id GraphQL field." id: String!
+  "Value selected from the title GraphQL field." title: String!
+  "Value selected from the description GraphQL field." description: String!
+  "Value selected from the items GraphQL field." items: [HomepageItem!]!
+}
+
+"Public data described by the Homepage GraphQL type." type Homepage {
+  "Value selected from the title GraphQL field." title: String!
+  "Value selected from the description GraphQL field." description: String!
+  "Value selected from the sections GraphQL field." sections: [HomepageSection!]!
+}
+
+"Public data described by the Settings GraphQL type." type Settings {
+  "Value selected from the theme GraphQL field." theme: String!
+  "Value selected from the cors GraphQL field." cors: [String!]!
+  "Value selected from the metrics GraphQL field." metrics: Boolean!
+}
+
+"Public data described by the GeoIPAirportsNearby GraphQL type." type GeoIPAirportsNearby {
+  "Value selected from the location GraphQL field." location: GeoLocation!
+  "Value selected from the nearbyAirports GraphQL field." nearbyAirports: [AirportWithDistance!]!
+  "Value selected from the radius GraphQL field." radius: Float!
+  "Value selected from the radiusUnit GraphQL field." radiusUnit: String!
+  "Value selected from the units GraphQL field." units: String!
+}
+
+"Public data described by the Coordinate GraphQL type." type Coordinate {
+  "Value selected from the lat GraphQL field." lat: Float!
+  "Value selected from the lon GraphQL field." lon: Float!
+}
+
+"Public data described by the NearbyAirportsResult GraphQL type." type NearbyAirportsResult {
+  "Value selected from the data GraphQL field." data: [AirportWithDistance!]!
+  "Value selected from the center GraphQL field." center: Coordinate!
+  "Value selected from the radius GraphQL field." radius: Float!
+  "Value selected from the radiusUnit GraphQL field." radiusUnit: String!
+  "Value selected from the units GraphQL field." units: String!
+  "Value selected from the count GraphQL field." count: Int!
+}
+
+"Public data described by the BoundingBoxResult GraphQL type." type BoundingBoxResult {
+  "Value selected from the data GraphQL field." data: [Airport!]!
+  "Value selected from the count GraphQL field." count: Int!
+}
+
+"Public data described by the AutocompleteResult GraphQL type." type AutocompleteResult {
+  "Value selected from the suggestions GraphQL field." suggestions: [Airport!]!
+  "Value selected from the query GraphQL field." query: String!
+}
+
+"Public data described by the APIInfoEndpoints GraphQL type." type APIInfoEndpoints {
+  "Value selected from the airports GraphQL field." airports: String!
+  "Value selected from the search GraphQL field." search: String!
+  "Value selected from the nearby GraphQL field." nearby: String!
+  "Value selected from the within GraphQL field." within: String!
+  "Value selected from the autocomplete GraphQL field." autocomplete: String!
+  "Value selected from the airport GraphQL field." airport: String!
+  "Value selected from the geoip GraphQL field." geoip: String!
+  "Value selected from the stats GraphQL field." stats: String!
+  "Value selected from the countries GraphQL field." countries: String!
+  "Value selected from the swagger GraphQL field." swagger: String!
+  "Value selected from the graphql GraphQL field." graphql: String!
+  "Value selected from the healthz GraphQL field." healthz: String!
+  "Value selected from the autodiscover GraphQL field." autodiscover: String!
+}
+
+"Public data described by the APIInfo GraphQL type." type APIInfo {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the version GraphQL field." version: String!
+  "Value selected from the description GraphQL field." description: String!
+  "Value selected from the endpoints GraphQL field." endpoints: APIInfoEndpoints!
+  "Value selected from the documentation GraphQL field." documentation: String!
+}
+
+"Public data described by the CLIRelease GraphQL type." type CLIRelease {
+  "Value selected from the version GraphQL field." version: String!
+  "Value selected from the url GraphQL field." url: String!
+  "Value selected from the sha256 GraphQL field." sha256: String!
+}
+
+"Public data described by the CLIReleaseEntry GraphQL type." type CLIReleaseEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: CLIRelease!
+}
+
+"Public data described by the NamedCount GraphQL type." type NamedCount {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: Int!
+}
+
+"Public data described by the AutodiscoverAPI GraphQL type." type AutodiscoverAPI {
+  "Value selected from the currentVersion GraphQL field." currentVersion: String!
+}
+
+"Public data described by the Autodiscover GraphQL type." type Autodiscover {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the version GraphQL field." version: String!
+  "Value selected from the api GraphQL field." api: AutodiscoverAPI!
+  "Value selected from the cliVersions GraphQL field." cliVersions: [CLIReleaseEntry!]!
+  "Value selected from the cliMinVersion GraphQL field." cliMinVersion: String!
+  "Value selected from the urls GraphQL field." urls: [String!]!
+  "Value selected from the onion GraphQL field." onion: String
+  "Value selected from the i2p GraphQL field." i2p: String
+}
+
+"Public data described by the NamedHealthCheck GraphQL type." type NamedHealthCheck {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the status GraphQL field." status: String!
+  "Value selected from the message GraphQL field." message: String
+}
+
+"Public data described by the NamedHealthStat GraphQL type." type NamedHealthStat {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the value GraphQL field." value: Int!
+}
+
+"Public data described by the HealthSelfHealing GraphQL type." type HealthSelfHealing {
+  "Value selected from the enabled GraphQL field." enabled: Boolean!
+  "Value selected from the exhausted GraphQL field." exhausted: Boolean!
+  "Value selected from the attempts GraphQL field." attempts: Int!
+  "Value selected from the lastAttempt GraphQL field." lastAttempt: String
+  "Value selected from the nextAttempt GraphQL field." nextAttempt: String
+}
+
+"Public data described by the HealthMaintenance GraphQL type." type HealthMaintenance {
+  "Value selected from the reason GraphQL field." reason: String!
+  "Value selected from the message GraphQL field." message: String!
+  "Value selected from the since GraphQL field." since: String!
+  "Value selected from the selfHealing GraphQL field." selfHealing: HealthSelfHealing!
+}
+
+"Public data described by the HealthProject GraphQL type." type HealthProject {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the tagline GraphQL field." tagline: String!
+  "Value selected from the description GraphQL field." description: String!
+}
+
+"Public data described by the HealthBuild GraphQL type." type HealthBuild {
+  "Value selected from the commit GraphQL field." commit: String!
+  "Value selected from the date GraphQL field." date: String!
+}
+
+"Public data described by the HealthCache GraphQL type." type HealthCache {
+  "Value selected from the fallback GraphQL field." fallback: Boolean!
+}
+
+"Public data described by the HealthTor GraphQL type." type HealthTor {
+  "Value selected from the enabled GraphQL field." enabled: Boolean!
+  "Value selected from the running GraphQL field." running: Boolean!
+  "Value selected from the status GraphQL field." status: String!
+  "Value selected from the hostname GraphQL field." hostname: String!
+}
+
+"Public data described by the HealthI2P GraphQL type." type HealthI2P {
+  "Value selected from the enabled GraphQL field." enabled: Boolean!
+  "Value selected from the running GraphQL field." running: Boolean!
+  "Value selected from the status GraphQL field." status: String!
+  "Value selected from the state GraphQL field." state: String!
+  "Value selected from the hostname GraphQL field." hostname: String!
+  "Value selected from the provider GraphQL field." provider: String!
+}
+
+"Public data described by the HealthFeatures GraphQL type." type HealthFeatures {
+  "Value selected from the tor GraphQL field." tor: HealthTor!
+  "Value selected from the i2p GraphQL field." i2p: HealthI2P!
+  "Value selected from the geoip GraphQL field." geoip: Boolean!
+  "Value selected from the cache GraphQL field." cache: HealthCache!
+}
+
+"Public data described by the Health GraphQL type." type Health {
+  "Value selected from the project GraphQL field." project: HealthProject!
+  "Value selected from the status GraphQL field." status: String!
+  "Value selected from the pendingRestart GraphQL field." pendingRestart: Boolean
+  "Value selected from the restartReason GraphQL field." restartReason: [String!]
+  "Value selected from the maintenance GraphQL field." maintenance: HealthMaintenance
+  "Value selected from the version GraphQL field." version: String!
+  "Value selected from the goVersion GraphQL field." goVersion: String!
+  "Value selected from the build GraphQL field." build: HealthBuild!
+  "Value selected from the uptime GraphQL field." uptime: String!
+  "Value selected from the mode GraphQL field." mode: String!
+  "Value selected from the timestamp GraphQL field." timestamp: String!
+  "Value selected from the features GraphQL field." features: HealthFeatures!
+  "Value selected from the checks GraphQL field." checks: [NamedHealthCheck!]!
+  "Value selected from the stats GraphQL field." stats: [NamedHealthStat!]!
+}
+
+"Public data described by the ContactCondition GraphQL type." type ContactCondition {
+  "Value selected from the field GraphQL field." field: String!
+  "Value selected from the in GraphQL field." in: [String!]
+  "Value selected from the equals GraphQL field." equals: String
+}
+
+"Public data described by the ContactLengthCondition GraphQL type." type ContactLengthCondition {
+  "Value selected from the prefix GraphQL field." prefix: String!
+  "Value selected from the maxLength GraphQL field." maxLength: Int!
+}
+
+"Public data described by the ServerDocument GraphQL type." type ServerDocument {
+  "Value selected from the title GraphQL field." title: String!
+  "Value selected from the content GraphQL field." content: String!
+  "Value selected from the format GraphQL field." format: String!
+}
+
+"Public data described by the DPOContact GraphQL type." type DPOContact {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the email GraphQL field." email: String!
+  "Value selected from the privacyUrl GraphQL field." privacyUrl: String!
+}
+
+"Public data described by the HelpPage GraphQL type." type HelpPage {
+  "Value selected from the title GraphQL field." title: String!
+  "Value selected from the path GraphQL field." path: String!
+}
+
+"Public data described by the ServerHelp GraphQL type." type ServerHelp {
+  "Value selected from the title GraphQL field." title: String!
+  "Value selected from the content GraphQL field." content: String!
+  "Value selected from the format GraphQL field." format: String!
+  "Value selected from the pages GraphQL field." pages: [HelpPage!]!
+}
+
+"Public data described by the MCPAuth GraphQL type." type MCPAuth {
+  "Value selected from the scheme GraphQL field." scheme: String!
+}
+
+"Public data described by the MCPTool GraphQL type." type MCPTool {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the description GraphQL field." description: String!
+}
+
+"Public data described by the ServerMCPHelp GraphQL type." type ServerMCPHelp {
+  "Value selected from the enabled GraphQL field." enabled: Boolean!
+  "Value selected from the url GraphQL field." url: String!
+  "Value selected from the aliases GraphQL field." aliases: [String!]!
+  "Value selected from the auth GraphQL field." auth: MCPAuth!
+  "Value selected from the tools GraphQL field." tools: [MCPTool!]!
+  "Value selected from the project GraphQL field." project: String!
+}
+
+"Public data described by the ServerContactField GraphQL type." type ServerContactField {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the type GraphQL field." type: String!
+  "Value selected from the required GraphQL field." required: Boolean
+  "Value selected from the maxLength GraphQL field." maxLength: Int
+  "Value selected from the requiredWhen GraphQL field." requiredWhen: ContactCondition
+  "Value selected from the maxLengthWhen GraphQL field." maxLengthWhen: [ContactLengthCondition!]
+  "Value selected from the options GraphQL field." options: [String!]
+  "Value selected from the label GraphQL field." label: String
+}
+
+"Public data described by the ServerContactCaptcha GraphQL type." type ServerContactCaptcha {
+  "Value selected from the provider GraphQL field." provider: String
+  "Value selected from the captchaId GraphQL field." captchaId: String
+  "Value selected from the question GraphQL field." question: String
+  "Value selected from the siteKey GraphQL field." siteKey: String
+  "Value selected from the fallback GraphQL field." fallback: ContactCaptchaFallback
+}
+
+"Public data described by the ContactCaptchaFallback GraphQL type." type ContactCaptchaFallback {
+  "Value selected from the provider GraphQL field." provider: String!
+  "Value selected from the captchaId GraphQL field." captchaId: String
+  "Value selected from the question GraphQL field." question: String
+}
+
+"Public data described by the ServerContact GraphQL type." type ServerContact {
+  "Value selected from the fields GraphQL field." fields: [ServerContactField!]!
+  "Value selected from the captcha GraphQL field." captcha: ServerContactCaptcha
+  "Value selected from the formToken GraphQL field." formToken: String
+  "Value selected from the types GraphQL field." types: [String!]!
+  "Value selected from the securityUrl GraphQL field." securityUrl: String
+  "Value selected from the abuseEmail GraphQL field." abuseEmail: String
+}
+
+"Public data described by the ServerSecurityContact GraphQL type." type ServerSecurityContact {
+  "Value selected from the type GraphQL field." type: String!
+  "Value selected from the value GraphQL field." value: String!
+}
+
+"Public data described by the ServerSecurityPGP GraphQL type." type ServerSecurityPGP {
+  "Value selected from the available GraphQL field." available: Boolean!
+  "Value selected from the url GraphQL field." url: String
+  "Value selected from the fingerprint GraphQL field." fingerprint: String
+}
+
+"Public data described by the ServerSecurity GraphQL type." type ServerSecurity {
+  "Value selected from the contacts GraphQL field." contacts: [ServerSecurityContact!]!
+  "Value selected from the expires GraphQL field." expires: String!
+  "Value selected from the pgp GraphQL field." pgp: ServerSecurityPGP!
+  "Value selected from the policyUrl GraphQL field." policyUrl: String!
+  "Value selected from the thanksUrl GraphQL field." thanksUrl: String!
+  "Value selected from the reportUrl GraphQL field." reportUrl: String
+}
+
+"Public data described by the ServerSecurityPolicy GraphQL type." type ServerSecurityPolicy {
+  "Value selected from the policy GraphQL field." policy: String!
+}
+
+"Public data described by the ServerSecurityThanks GraphQL type." type ServerSecurityThanks {
+  "Value selected from the entries GraphQL field." entries: [SecurityAcknowledgment!]!
+}
+
+"Public data described by the SecurityAcknowledgment GraphQL type." type SecurityAcknowledgment {
+  "Value selected from the credit GraphQL field." credit: String!
+  "Value selected from the date GraphQL field." date: String!
+  "Value selected from the severity GraphQL field." severity: String!
+}
+
+"Public data described by the PrivacySummary GraphQL type." type PrivacySummary {
+  "Value selected from the dataStoredOnServer GraphQL field." dataStoredOnServer: Boolean!
+  "Value selected from the dataSold GraphQL field." dataSold: Boolean!
+  "Value selected from the userControl GraphQL field." userControl: Boolean!
+}
+
+"Public data described by the PrivacyCookieCategory GraphQL type." type PrivacyCookieCategory {
+  "Value selected from the enabled GraphQL field." enabled: Boolean!
+  "Value selected from the description GraphQL field." description: String!
+}
+
+"Public data described by the PrivacyCookies GraphQL type." type PrivacyCookies {
+  "Value selected from the essential GraphQL field." essential: PrivacyCookieCategory!
+  "Value selected from the preferences GraphQL field." preferences: PrivacyCookieCategory!
+  "Value selected from the analytics GraphQL field." analytics: PrivacyCookieCategory!
+}
+
+"Public data described by the PrivacySharing GraphQL type." type PrivacySharing {
+  "Value selected from the condition GraphQL field." condition: String!
+  "Value selected from the when GraphQL field." when: String!
+  "Value selected from the data GraphQL field." data: String!
+  "Value selected from the description GraphQL field." description: String!
+}
+
+"Public data described by the PrivacyData GraphQL type." type PrivacyData {
+  "Value selected from the sold GraphQL field." sold: Boolean!
+  "Value selected from the storedOnServer GraphQL field." storedOnServer: Boolean!
+  "Value selected from the sharing GraphQL field." sharing: [PrivacySharing!]!
+}
+
+"Public data described by the PrivacyTracking GraphQL type." type PrivacyTracking {
+  "Value selected from the enabled GraphQL field." enabled: Boolean!
+  "Value selected from the type GraphQL field." type: String!
+  "Value selected from the typeName GraphQL field." typeName: String!
+}
+
+"Public data described by the PrivacyRetention GraphQL type." type PrivacyRetention {
+  "Value selected from the period GraphQL field." period: String!
+  "Value selected from the exportAvailable GraphQL field." exportAvailable: Boolean!
+  "Value selected from the deletionAvailable GraphQL field." deletionAvailable: Boolean!
+}
+
+"Public data described by the PrivacyService GraphQL type." type PrivacyService {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the purpose GraphQL field." purpose: String!
+  "Value selected from the dataSent GraphQL field." dataSent: String!
+  "Value selected from the policyUrl GraphQL field." policyUrl: String
+}
+
+"Public data described by the PrivacyThirdParty GraphQL type." type PrivacyThirdParty {
+  "Value selected from the services GraphQL field." services: [PrivacyService!]!
+}
+
+"Public data described by the PrivacyCCPA GraphQL type." type PrivacyCCPA {
+  "Value selected from the applicable GraphQL field." applicable: Boolean!
+  "Value selected from the optOutUrl GraphQL field." optOutUrl: String!
+  "Value selected from the userOptedOut GraphQL field." userOptedOut: Boolean!
+}
+
+"Public data described by the PrivacyContent GraphQL type." type PrivacyContent {
+  "Value selected from the consentMessage GraphQL field." consentMessage: String!
+  "Value selected from the dataUsage GraphQL field." dataUsage: String!
+  "Value selected from the dataSecurity GraphQL field." dataSecurity: String!
+}
+
+"Public data described by the PublicPrivacy GraphQL type." type PublicPrivacy {
+  "Value selected from the summary GraphQL field." summary: PrivacySummary!
+  "Value selected from the cookies GraphQL field." cookies: PrivacyCookies!
+  "Value selected from the data GraphQL field." data: PrivacyData!
+  "Value selected from the tracking GraphQL field." tracking: PrivacyTracking!
+  "Value selected from the retention GraphQL field." retention: PrivacyRetention!
+  "Value selected from the thirdParty GraphQL field." thirdParty: PrivacyThirdParty!
+  "Value selected from the ccpa GraphQL field." ccpa: PrivacyCCPA!
+  "Value selected from the content GraphQL field." content: PrivacyContent!
+}
+
+"Public data described by the OpenAPIInfo GraphQL type." type OpenAPIInfo {
+  "Value selected from the title GraphQL field." title: String!
+  "Value selected from the version GraphQL field." version: String!
+  "Value selected from the description GraphQL field." description: String
+  "Value selected from the termsOfService GraphQL field." termsOfService: String
+}
+
+"Public data described by the OpenAPIServer GraphQL type." type OpenAPIServer {
+  "Value selected from the url GraphQL field." url: String!
+  "Value selected from the description GraphQL field." description: String
+}
+
+"Public data described by the OpenAPIParameter GraphQL type." type OpenAPIParameter {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the in GraphQL field." in: String!
+  "Value selected from the required GraphQL field." required: Boolean
+  "Value selected from the description GraphQL field." description: String
+  "Value selected from the schema GraphQL field." schema: OpenAPISchema
+}
+
+"Public data described by the OpenAPIStringListEntry GraphQL type." type OpenAPIStringListEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: [String!]!
+}
+
+"Public data described by the OpenAPISecurityRequirement GraphQL type." type OpenAPISecurityRequirement {
+  "Value selected from the schemes GraphQL field." schemes: [OpenAPIStringListEntry!]!
+}
+
+"Public data described by the OpenAPISchema GraphQL type." type OpenAPISchema {
+  "Value selected from the ref GraphQL field." ref: String
+  "Value selected from the type GraphQL field." type: String
+  "Value selected from the format GraphQL field." format: String
+  "Value selected from the description GraphQL field." description: String
+  "Value selected from the enum GraphQL field." enum: [String!]
+  "Value selected from the properties GraphQL field." properties: [OpenAPIPropertyEntry!]
+  "Value selected from the required GraphQL field." required: [String!]
+  "Value selected from the items GraphQL field." items: OpenAPISchema
+  "Value selected from the additionalProperties GraphQL field." additionalProperties: OpenAPISchema
+  "Value selected from the additionalPropertiesAllowed GraphQL field." additionalPropertiesAllowed: Boolean
+  "Value selected from the nullable GraphQL field." nullable: Boolean
+}
+
+"Public data described by the OpenAPIPropertyEntry GraphQL type." type OpenAPIPropertyEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: OpenAPISchema!
+}
+
+"Public data described by the OpenAPISchemaEntry GraphQL type." type OpenAPISchemaEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: OpenAPISchema!
+}
+
+"Public data described by the OpenAPISecurityScheme GraphQL type." type OpenAPISecurityScheme {
+  "Value selected from the type GraphQL field." type: String!
+  "Value selected from the scheme GraphQL field." scheme: String
+  "Value selected from the bearerFormat GraphQL field." bearerFormat: String
+  "Value selected from the description GraphQL field." description: String
+}
+
+"Public data described by the OpenAPISecuritySchemeEntry GraphQL type." type OpenAPISecuritySchemeEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: OpenAPISecurityScheme!
+}
+
+"Public data described by the OpenAPIComponents GraphQL type." type OpenAPIComponents {
+  "Value selected from the schemas GraphQL field." schemas: [OpenAPISchemaEntry!]!
+  "Value selected from the securitySchemes GraphQL field." securitySchemes: [OpenAPISecuritySchemeEntry!]!
+}
+
+"Public data described by the OpenAPIContent GraphQL type." type OpenAPIContent {
+  "Value selected from the schema GraphQL field." schema: OpenAPISchema
+}
+
+"Public data described by the OpenAPIContentEntry GraphQL type." type OpenAPIContentEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: OpenAPIContent!
+}
+
+"Public data described by the OpenAPIResponse GraphQL type." type OpenAPIResponse {
+  "Value selected from the description GraphQL field." description: String!
+  "Value selected from the content GraphQL field." content: [OpenAPIContentEntry!]
+}
+
+"Public data described by the OpenAPIResponseEntry GraphQL type." type OpenAPIResponseEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: OpenAPIResponse!
+}
+
+"Public data described by the OpenAPIRequestBody GraphQL type." type OpenAPIRequestBody {
+  "Value selected from the description GraphQL field." description: String
+  "Value selected from the required GraphQL field." required: Boolean
+  "Value selected from the content GraphQL field." content: [OpenAPIContentEntry!]!
+}
+
+"Public data described by the OpenAPIOperation GraphQL type." type OpenAPIOperation {
+  "Value selected from the tags GraphQL field." tags: [String!]
+  "Value selected from the summary GraphQL field." summary: String
+  "Value selected from the description GraphQL field." description: String
+  "Value selected from the operationId GraphQL field." operationId: String
+  "Value selected from the parameters GraphQL field." parameters: [OpenAPIParameter!]
+  "Value selected from the requestBody GraphQL field." requestBody: OpenAPIRequestBody
+  "Value selected from the responses GraphQL field." responses: [OpenAPIResponseEntry!]!
+  "Value selected from the deprecated GraphQL field." deprecated: Boolean
+  "Value selected from the security GraphQL field." security: [OpenAPISecurityRequirement!]
+  "Value selected from the xMountedWhen GraphQL field." xMountedWhen: String
+  "Value selected from the xBinary GraphQL field." xBinary: String
+}
+
+"Public data described by the OpenAPIPathItem GraphQL type." type OpenAPIPathItem {
+  "Value selected from the get GraphQL field." get: OpenAPIOperation
+  "Value selected from the post GraphQL field." post: OpenAPIOperation
+  "Value selected from the put GraphQL field." put: OpenAPIOperation
+  "Value selected from the patch GraphQL field." patch: OpenAPIOperation
+  "Value selected from the delete GraphQL field." delete: OpenAPIOperation
+  "Value selected from the head GraphQL field." head: OpenAPIOperation
+  "Value selected from the options GraphQL field." options: OpenAPIOperation
+  "Value selected from the summary GraphQL field." summary: String
+  "Value selected from the description GraphQL field." description: String
+  "Value selected from the parameters GraphQL field." parameters: [OpenAPIParameter!]
+}
+
+"Public data described by the OpenAPIPathEntry GraphQL type." type OpenAPIPathEntry {
+  "Value selected from the key GraphQL field." key: String!
+  "Value selected from the value GraphQL field." value: OpenAPIPathItem!
+}
+
+"Public data described by the OpenAPITag GraphQL type." type OpenAPITag {
+  "Value selected from the name GraphQL field." name: String!
+  "Value selected from the description GraphQL field." description: String
+}
+
+"Public data described by the OpenAPIDocument GraphQL type." type OpenAPIDocument {
+  "Value selected from the openapi GraphQL field." openapi: String!
+  "Value selected from the info GraphQL field." info: OpenAPIInfo!
+  "Value selected from the servers GraphQL field." servers: [OpenAPIServer!]!
+  "Value selected from the paths GraphQL field." paths: [OpenAPIPathEntry!]!
+  "Value selected from the components GraphQL field." components: OpenAPIComponents!
+  "Value selected from the security GraphQL field." security: [OpenAPISecurityRequirement!]
+  "Value selected from the tags GraphQL field." tags: [OpenAPITag!]
+}
+
+"Public data described by the Query GraphQL type." type Query {
+  "Value selected from the homepage GraphQL field." homepage: Homepage!
+  "Value selected from the settings GraphQL field." settings: Settings!
+  "Value selected from the airport GraphQL field." airport(ident: String!): Airport
+  "Value selected from the airports GraphQL field." airports(limit: Int = 250, page: Int = 1): [Airport!]!
+  "Value selected from the searchAirports GraphQL field." searchAirports(q: String!, limit: Int = 50, page: Int = 1): [Airport!]!
+  "Value selected from the nearbyAirports GraphQL field." nearbyAirports(lat: Float!, lon: Float!, radius: Float = 50, limit: Int = 20, units: String): NearbyAirportsResult!
+  "Value selected from the airportsWithin GraphQL field." airportsWithin(latMin: Float!, latMax: Float!, lonMin: Float!, lonMax: Float!): BoundingBoxResult!
+  "Value selected from the autocompleteAirports GraphQL field." autocompleteAirports(q: String!, limit: Int = 10): AutocompleteResult!
+  "Value selected from the countries GraphQL field." countries: [NamedCount!]!
+  "Value selected from the statesCountry GraphQL field." statesCountry(country: String!): [NamedCount!]!
+  "Value selected from the airportStats GraphQL field." airportStats: Stats
+  "Value selected from the geoipCaller GraphQL field." geoipCaller: GeoLocation
+  "Value selected from the geoipLookup GraphQL field." geoipLookup(ip: String!): GeoLocation
+  "Value selected from the geoipAirportsNearby GraphQL field." geoipAirportsNearby(ip: String, radius: Float = 100, limit: Int = 10, units: String): GeoIPAirportsNearby
+  "Value selected from the apiAutodiscover GraphQL field." apiAutodiscover: Autodiscover!
+  "Value selected from the wellKnownLlmsTxt GraphQL field." wellKnownLlmsTxt: String!
+  "Value selected from the securityTxt GraphQL field." securityTxt: String!
+  "Value selected from the llmsTxt GraphQL field." llmsTxt: String!
+  "Value selected from the get GraphQL field." get: APIInfo!
+  "Value selected from the health GraphQL field." health: Health!
+  "Value selected from the serverAbout GraphQL field." serverAbout: ServerDocument!
+  "Value selected from the serverDpo GraphQL field." serverDpo: DPOContact!
+  "Value selected from the serverHelp GraphQL field." serverHelp: ServerHelp!
+  "Value selected from the serverHelpMcp GraphQL field." serverHelpMcp: ServerMCPHelp!
+  "Value selected from the serverPrivacy GraphQL field." serverPrivacy: PublicPrivacy!
+  "Value selected from the serverSecurity GraphQL field." serverSecurity: ServerSecurity!
+  "Value selected from the serverSecurityPolicy GraphQL field." serverSecurityPolicy: ServerSecurityPolicy!
+  "Value selected from the serverSecurityThanks GraphQL field." serverSecurityThanks: ServerSecurityThanks!
+  "Value selected from the serverTerms GraphQL field." serverTerms: ServerDocument!
+}

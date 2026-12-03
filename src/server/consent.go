@@ -60,6 +60,9 @@ func hasValidConsentCookie(r *http.Request) bool {
 }
 
 func consentFromRequest(r *http.Request, cfg *config.ApplicationConfig) *ConsentState {
+	if privacyOptOut(r) {
+		return &ConsentState{Essential: true}
+	}
 	if state, ok := readConsentCookie(r); ok {
 		state.Essential = true
 		if cfg != nil {
@@ -94,6 +97,9 @@ func consentMiddlewareWithConfig(next http.Handler, currentConfig func() *config
 
 // CanSetPreferenceCookie reports whether the visitor allows preference cookies.
 func CanSetPreferenceCookie(r *http.Request) bool {
+	if privacyOptOut(r) {
+		return false
+	}
 	state := consentStateFromContext(r)
 	return state != nil && state.Preferences
 }
@@ -105,6 +111,9 @@ func CanLoadAnalytics(r *http.Request) bool {
 }
 
 func canLoadAnalytics(r *http.Request, cfg *config.ApplicationConfig) bool {
+	if privacyOptOut(r) {
+		return false
+	}
 	if cfg == nil || r == nil || !cfg.Server.Privacy.Cookies.Analytics.Enabled || cfg.Server.Tracking.Type == "" || cfg.Server.Tracking.Type == "none" {
 		return false
 	}

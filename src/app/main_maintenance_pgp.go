@@ -26,7 +26,7 @@ import (
 	paths "github.com/apimgr/airports/src/paths"
 	"github.com/apimgr/airports/src/security/pgp"
 	"github.com/apimgr/airports/src/server"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 const pgpPrivateExportCooldown = time.Hour
@@ -67,7 +67,7 @@ func runMaintenancePGP(configDir, logsDir, rawArgs string) (resultErr error) {
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		provided, err := promptBackupPassword("Operator token (server.token): ")
 		if err != nil {
 			return err

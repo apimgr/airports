@@ -18,7 +18,7 @@ import (
 	"github.com/apimgr/airports/src/notify"
 	paths "github.com/apimgr/airports/src/paths"
 	"github.com/apimgr/airports/src/server"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 type securityMaintenanceOptions struct {
@@ -66,7 +66,7 @@ func runMaintenanceSecurity(configDir, rawArgs string) error {
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		token, err := promptBackupPassword("Operator token (server.token): ")
 		if err != nil {
 			return err

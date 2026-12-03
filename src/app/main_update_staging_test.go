@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/apimgr/airports/src/config"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 func TestStageReleaseBinaryVerifiesAndPublishesArtifacts(t *testing.T) {
@@ -175,11 +175,11 @@ func TestStagedUpdateHelpers(t *testing.T) {
 	if got := firstError(nil, nil); got != nil {
 		t.Errorf("firstError with no errors = %v, want nil", got)
 	}
-	for manager, want := range map[service.ServiceType]string{
-		service.ServiceOpenRC:   "rc-service " + ProjectName + " restart",
-		service.ServiceSysVinit: "service " + ProjectName + " restart",
-		service.ServiceBSDRC:    "service " + ProjectName + " restart",
-		service.ServiceSystemd:  ProjectName + " --service restart",
+	for manager, want := range map[svcmgr.ServiceType]string{
+		svcmgr.ServiceOpenRC:   "rc-service " + ProjectName + " restart",
+		svcmgr.ServiceSysVinit: "service " + ProjectName + " restart",
+		svcmgr.ServiceBSDRC:    "service " + ProjectName + " restart",
+		svcmgr.ServiceSystemd:  ProjectName + " --service restart",
 	} {
 		if got := stagedUpdateRestartCommand(manager); got != want {
 			t.Errorf("stagedUpdateRestartCommand(%v) = %q, want %q", manager, got, want)

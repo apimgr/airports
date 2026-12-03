@@ -523,8 +523,8 @@ func CleanupOwnerTokenData(db dbpkg.Handle, idlePurgeDays int, now time.Time) (r
 	})
 }
 
-// validateOwnerToken validates a raw owner Bearer token and refreshes its use
-// timestamps only when they are at least five minutes old. It is shared by MCP and API auth.
+// validateOwnerToken validates a raw owner Bearer token and queues coalesced
+// activity timestamps for the SQLite hot-counter flush. It is shared by MCP and API auth.
 func (s *Server) validateOwnerToken(raw string) (ownerID string, kind string, ok bool) {
 	raw = strings.TrimSpace(raw)
 	if len(raw) != 36 || !strings.HasPrefix(raw, "own_") || s.ensureOwnerTokenSchema() != nil {
@@ -538,15 +538,18 @@ func (s *Server) validateOwnerToken(raw string) (ownerID string, kind string, ok
 	}
 	var expires sql.NullInt64
 	var revoked sql.NullInt64
-	err = s.db.QueryRow(fmt.Sprintf(`SELECT %s, owner_id, kind, token_prefix, scope, expires_at, revoked_at
-		FROM api_tokens WHERE token_hash = ?`, idColumn), hash).
-		Scan(&identity.ID, &identity.Owner, &identity.Kind, &identity.Prefix, &identity.Scope, &expires, &revoked)
-	if err != nil || revoked.Valid || (expires.Valid && expires.Int64 <= time.Now().Unix()) {
+	var lastUsed sql.NullInt64
+	var ownerLastSeen sql.NullInt64
+	query := fmt.Sprintf("SELECT api_tokens.%s, api_tokens.owner_id, api_tokens.kind, api_tokens.token_prefix, api_tokens.scope, api_tokens.expires_at, api_tokens.revoked_at, api_tokens.last_used_at, owners.last_seen_at FROM api_tokens JOIN owners ON owners.id = api_tokens.owner_id WHERE api_tokens.token_hash = ?", idColumn)
+	err = s.db.QueryRow(query, hash).
+		Scan(&identity.ID, &identity.Owner, &identity.Kind, &identity.Prefix, &identity.Scope, &expires, &revoked, &lastUsed, &ownerLastSeen)
+	now := time.Now()
+	if err != nil || revoked.Valid || (expires.Valid && expires.Int64 <= now.Unix()) {
 		return "", "", false
 	}
-	now := time.Now().Unix()
-	_, _ = s.db.Exec(fmt.Sprintf(`UPDATE api_tokens SET last_used_at = ? WHERE %s = ? AND (last_used_at IS NULL OR last_used_at <= ?)`, idColumn), now, identity.ID, now-300)
-	_, _ = s.db.Exec(`UPDATE owners SET last_seen_at = ? WHERE id = ? AND last_seen_at <= ?`, now, identity.Owner, now-300)
+	if s.rateLimiter != nil {
+		s.rateLimiter.recordOwnerTokenUse(identity.ID, identity.Owner, idColumn, lastUsed, ownerLastSeen, now)
+	}
 	return identity.Owner, identity.Kind, true
 }
 

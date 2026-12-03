@@ -3,6 +3,7 @@
     <header class="page-header">
         <h1 class="page-title">{{t "privacy.title"}}</h1>
         <p class="page-lead">{{t "privacy.intro"}}</p>
+        {{if .PrivacySignalNotice}}<p class="alert alert-info" role="status">{{.PrivacySignalNotice}}</p>{{end}}
         {{if ne .BuildDate "N/A"}}<p class="text-muted">{{tf "common.last_updated" "datetime" .BuildDate}}</p>{{end}}
     </header>
 
@@ -94,7 +95,7 @@
                 <thead><tr><th class="data-table-heading" scope="col">{{t "privacy.service_label"}}</th><th class="data-table-heading" scope="col">{{t "privacy.purpose_label"}}</th><th class="data-table-heading" scope="col">{{t "privacy.data_sent_label"}}</th><th class="data-table-heading" scope="col">{{t "privacy.policy_label"}}</th></tr></thead>
                 <tbody>
                     {{range .ThirdPartyServices}}
-                    <tr><td class="data-table-cell">{{.Name}}</td><td class="data-table-cell">{{.Purpose}}</td><td class="data-table-cell">{{.DataSent}}</td><td class="data-table-cell">{{if .PolicyURL}}<a href="{{.PolicyURL}}" rel="noopener noreferrer">{{t "privacy.view_policy"}}</a>{{else}}{{t "privacy.policy_not_provided"}}{{end}}</td></tr>
+                    <tr><td class="data-table-cell">{{.Name}}</td><td class="data-table-cell">{{.Purpose}}</td><td class="data-table-cell">{{.DataSent}}</td><td class="data-table-cell">{{if .PolicyURL}}<a href="{{path .PolicyURL}}" rel="noopener noreferrer">{{t "privacy.view_policy"}}</a>{{else}}{{t "privacy.policy_not_provided"}}{{end}}</td></tr>
                     {{end}}
                 </tbody>
             </table>
@@ -120,13 +121,13 @@
         <p>{{t "privacy.ccpa_description"}}</p>
         {{if .CCPAOptedOut}}<p class="alert alert-success" role="status">{{t "privacy.ccpa_opted_out"}}</p>{{end}}
         {{if .CCPAOptedOut}}
-        <form method="post" action="/server/ccpa">
+        <form method="post" action="{{path "/server/ccpa"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="choice" value="opt-in">
             <button type="submit" class="btn btn-secondary">{{t "privacy.ccpa_opt_in"}}</button>
         </form>
         {{else}}
-        <form method="post" action="/server/ccpa">
+        <form method="post" action="{{path "/server/ccpa"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="choice" value="opt-out">
             <button type="submit" class="btn btn-primary">{{t "privacy.ccpa_opt_out"}}</button>
@@ -138,7 +139,7 @@
     {{operatorHTML "privacy"}}
     <section class="section-card" aria-labelledby="privacy-contact">
         <h2 id="privacy-contact">{{t "privacy.contact_heading"}}</h2>
-        {{if .PrivacyDPOEmail}}<p><a href="mailto:{{.PrivacyDPOEmail}}">{{tf "privacy.contact" "contact" .PrivacyDPOEmail}}</a></p>{{else}}<p><a href="{{.BaseURL}}/server/security">{{tf "privacy.contact" "contact" (t "privacy.contact_security_link")}}</a></p>{{end}}
+        {{if .PrivacyDPOEmail}}<p><a href="mailto:{{.PrivacyDPOEmail}}">{{tf "privacy.contact" "contact" .PrivacyDPOEmail}}</a></p>{{else}}<p><a href="{{path "/server/security"}}">{{tf "privacy.contact" "contact" (t "privacy.contact_security_link")}}</a></p>{{end}}
     </section>
 </div>
 {{end}}

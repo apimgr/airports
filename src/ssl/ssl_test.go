@@ -443,7 +443,7 @@ func TestRenewIfNeededDNS01NotDue(t *testing.T) {
 		LetsEncrypt: LetsEncryptConfig{Enabled: true, Challenge: "dns-01"},
 	})
 	m.dns01Cert = &tls.Certificate{}
-	m.dns01Expiry = time.Now().Add(60 * 24 * time.Hour)
+	m.dns01Expiry = time.Now().Add(45 * 24 * time.Hour)
 
 	renewed, err := m.RenewIfNeeded([]string{"dns01.example.com"})
 	if err != nil {

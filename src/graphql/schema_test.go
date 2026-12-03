@@ -22,25 +22,49 @@ func TestSchemaContents(t *testing.T) {
 		"lon: Float",
 		"tz: String",
 		"type: String",
-		"distance_unit: String",
-		"type NameCount",
+		"distanceUnit: String",
+		"type NearbyAirportsResult",
+		"type BoundingBoxResult",
+		"type AutocompleteResult",
+		"type APIInfo",
 		"type Stats",
 		"type GeoLocation",
+		"type HomepageItem",
+		"type HomepageSection",
+		"type Homepage",
+		"type Settings",
+		"type GeoIPAirportsNearby",
 		"type Query",
-		"airport(code: String!): Airport",
-		"nearby(lat: Float!, lon: Float!, radius: Float = 50): [AirportWithDistance!]!",
+		"homepage: Homepage!",
+		"settings: Settings!",
+		"airport(ident: String!): Airport",
 		"airports(limit: Int = 250, page: Int = 1): [Airport!]!",
-		"search(q: String!, limit: Int = 50, page: Int = 1): [Airport!]!",
-		"within(latMin: Float!, latMax: Float!, lonMin: Float!, lonMax: Float!): [Airport!]!",
-		"autocomplete(q: String!, limit: Int = 10): [Airport!]!",
-		"countries: [NameCount!]!",
-		"states(country: String!): [NameCount!]!",
-		"stats: Stats",
-		"geoip(ip: String): GeoLocation",
+		"searchAirports(q: String!, limit: Int = 50, page: Int = 1): [Airport!]!",
+		"nearbyAirports(lat: Float!, lon: Float!, radius: Float = 50, limit: Int = 20, units: String): NearbyAirportsResult!",
+		"airportsWithin(latMin: Float!, latMax: Float!, lonMin: Float!, lonMax: Float!): BoundingBoxResult!",
+		"autocompleteAirports(q: String!, limit: Int = 10): AutocompleteResult!",
+		"countries: [NamedCount!]!",
+		"statesCountry(country: String!): [NamedCount!]!",
+		"airportStats: Stats",
+		"geoipCaller: GeoLocation",
+		"geoipLookup(ip: String!): GeoLocation",
+		"geoipAirportsNearby(ip: String, radius: Float = 100, limit: Int = 10, units: String): GeoIPAirportsNearby",
+		"apiAutodiscover: Autodiscover!",
+		"health: Health!",
+		"get: APIInfo!",
+		"serverSecurity: ServerSecurity!",
 	}
 	for _, want := range required {
 		if !strings.Contains(Schema, want) {
 			t.Errorf("Schema missing expected fragment: %q", want)
 		}
+	}
+	for _, excluded := range []string{"airportsIdentTxt", "airportsSearchTxt", "airportsNearbyTxt", "countriesTxt", "geoipTxt", "geoipIpTxt", "statsTxt"} {
+		if strings.Contains(Schema, excluded) {
+			t.Errorf("GraphQL schema must not define a separate field for the %s text representation", excluded)
+		}
+	}
+	if strings.Contains(Schema, "JSON") {
+		t.Error("GraphQL schema must use concrete object and key/value entry types, not a JSON scalar")
 	}
 }

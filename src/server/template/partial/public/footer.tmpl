@@ -10,24 +10,24 @@
     {{end}}
     <section class="footer-section" aria-labelledby="footer-resources">
         <h2 class="footer-section-title" id="footer-resources">{{t "footer.resources"}}</h2>
-        <a class="footer-link" href="{{.APIBase}}/airports.json">{{t "footer.download_database"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/healthz">{{t "footer.health_check"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/docs/swagger">{{t "footer.swagger"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/docs/graphql">{{t "footer.graphiql"}}</a>
+        <a class="footer-link" href="{{path (printf "%s/airports.json" .APIBasePath)}}">{{t "footer.download_database"}}</a>
+        <a class="footer-link" href="{{path "/server/healthz"}}">{{t "footer.health_check"}}</a>
+        <a class="footer-link" href="{{path "/server/docs/swagger"}}">{{t "footer.swagger"}}</a>
+        <a class="footer-link" href="{{path "/server/docs/graphql"}}">{{t "footer.graphiql"}}</a>
     </section>
     <section class="footer-section" aria-labelledby="footer-information">
         <h2 class="footer-section-title" id="footer-information">{{t "footer.information"}}</h2>
-        <a class="footer-link" href="{{.BaseURL}}/server/about">{{t "nav.about"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/help">{{t "nav.help"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/privacy">{{t "nav.privacy"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/dpo">{{t "footer.dpo"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/terms">{{t "nav.terms"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/security">{{t "footer.security"}}</a>
+        <a class="footer-link" href="{{path "/server/about"}}">{{t "nav.about"}}</a>
+        <a class="footer-link" href="{{path "/server/help"}}">{{t "nav.help"}}</a>
+        <a class="footer-link" href="{{path "/server/privacy"}}">{{t "nav.privacy"}}</a>
+        <a class="footer-link" href="{{path "/server/dpo"}}">{{t "footer.dpo"}}</a>
+        <a class="footer-link" href="{{path "/server/terms"}}">{{t "nav.terms"}}</a>
+        <a class="footer-link" href="{{path "/server/security"}}">{{t "footer.security"}}</a>
     </section>
     <section class="footer-section" aria-labelledby="footer-preferences">
         <h2 class="footer-section-title" id="footer-preferences">{{t "footer.preferences"}}</h2>
-        <a class="footer-link" href="{{.BaseURL}}/server/preferences">{{t "footer.preferences"}}</a>
-        <a class="footer-link" href="{{.BaseURL}}/server/preferences#language">{{range .AvailableLanguages}}{{if eq .Code $.Lang}}{{.NativeName}}{{end}}{{end}}</a>
+        <a class="footer-link" href="{{path "/server/preferences"}}">{{t "footer.preferences"}}</a>
+        <a class="footer-link" href="{{path "/server/preferences"}}#language">{{range .AvailableLanguages}}{{if eq .Code $.Lang}}{{.NativeName}}{{end}}{{end}}</a>
     </section>
     <section class="footer-section" aria-labelledby="footer-data-sources">
         <h2 class="footer-section-title" id="footer-data-sources">{{t "footer.data_sources"}}</h2>

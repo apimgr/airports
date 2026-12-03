@@ -175,26 +175,20 @@ func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPSer
 		log.Printf("Warning: failed to register FireHOL health check: %v", err)
 	}
 	geoIPChecks := []struct {
-		key      string
-		filename string
+		key        string
+		databaseID string
 	}{
-		{key: "geoip_asn", filename: "iptoasn-asn.mmdb"},
-		{key: "geoip_country", filename: "iptoasn-country.mmdb"},
-		{key: "geoip_city_ipv4", filename: "dbip-city-ipv4.mmdb"},
-		{key: "geoip_city_ipv6", filename: "dbip-city-ipv6.mmdb"},
+		{key: "geoip_asn", databaseID: "asn"},
+		{key: "geoip_country", databaseID: "country"},
+		{key: "geoip_city_ipv4", databaseID: "city_ipv4"},
+		{key: "geoip_city_ipv6", databaseID: "city_ipv6"},
 	}
-	if cfg.Server.GeoIP.Enabled {
-		for _, dataset := range geoIPChecks {
-			filename := dataset.filename
-			if err := RegisterHealthCheck(dataset.key, false, func() string {
-				return geoipSvc.DatabaseHealthStatus(filename, 7*24*time.Hour, time.Now())
-			}); err != nil {
-				log.Printf("Warning: failed to register GeoIP health check %q: %v", dataset.key, err)
-			}
-		}
-	} else {
-		for _, dataset := range geoIPChecks {
-			RemoveHealthCheck(dataset.key)
+	for _, dataset := range geoIPChecks {
+		databaseID := dataset.databaseID
+		if err := RegisterHealthCheck(dataset.key, false, func() string {
+			return geoipSvc.DatabaseHealthStatus(databaseID, 21*24*time.Hour, time.Now())
+		}); err != nil {
+			log.Printf("Warning: failed to register GeoIP health check %q: %v", dataset.key, err)
 		}
 	}
 	RefreshHealthChecks()
@@ -685,9 +679,7 @@ func (s *Server) handleLLMSTxt(w http.ResponseWriter, r *http.Request) {
 		body.WriteByte('\n')
 	}
 	body.WriteString("## Capabilities\n\n- Search and retrieve airport reference data\n- Query airports by geographic area and find nearby locations\n- Export airport records as JSON, CSV, or GeoJSON\n")
-	if s.config.Server.GeoIP.Enabled {
-		body.WriteString("- Look up caller or supplied IP geolocation and nearby airports\n")
-	}
+	body.WriteString("- Look up caller or supplied IP geolocation and nearby airports\n")
 	body.WriteString("\n## Contact\n\n")
 	fmt.Fprintf(&body, "API issues: %s\nSecurity: %s\n", apiContact, s.securityContactEmail(r))
 	for _, section := range s.config.Web.LLMS.CustomSections {
@@ -1199,14 +1191,16 @@ self.addEventListener('fetch', event => {
 
 // handleGetSettings returns current configuration (read-only)
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	s.respondItem(w, http.StatusOK, s.publicSettings())
+}
+
+func (s *Server) publicSettings() map[string]interface{} {
 	// Return safe subset of settings (no sensitive data)
-	settings := map[string]interface{}{
+	return map[string]interface{}{
 		"theme":   s.config.Web.UI.Theme,
 		"cors":    s.config.Server.CORS.AllowedOrigins,
 		"metrics": s.config.Server.Metrics.Enabled,
 	}
-
-	s.respondItem(w, http.StatusOK, settings)
 }
 
 // panicRecoverer recovers from handler panics per AI.md PART 6's
@@ -1314,14 +1308,35 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		// remain anywhere in the frontend (AI.md PART 16). style-src keeps
 		// 'unsafe-inline' per the documented spec default (inline style=""
 		// attributes are unavoidable).
+		secureRequest := urlvars.ResolveProto(r, false) == "https"
+		if s.urlResolver != nil {
+			proto, _, _ := s.urlResolver.GetRequestURLVariables(r)
+			secureRequest = proto == "https"
+		} else if middleware.GetClientIP(r.Context()) != "" {
+			secureRequest = urlvars.ResolveProto(r, true) == "https"
+		}
 		cspReportURI := s.publicBaseURL(r) + s.APIBasePath() + "/server/reports/csp"
+		trackingScripts, trackingConnects := s.trackingCSPSources(r)
+		captchaScripts, captchaFrames, captchaConnects := s.contactCaptchaCSPSources(r)
+		connectSources := []string{"'self'"}
+		seenConnectSources := map[string]struct{}{"'self'": {}}
+		for _, source := range strings.Fields(strings.Join([]string{
+			strings.Join(s.autodiscoverURLs(r), " "), trackingConnects, captchaConnects,
+		}, " ")) {
+			if _, seen := seenConnectSources[source]; seen {
+				continue
+			}
+			seenConnectSources[source] = struct{}{}
+			connectSources = append(connectSources, source)
+		}
+		connectDirective := "connect-src " + strings.Join(connectSources, " ") + ";"
 		csp :=
 			"default-src 'self'; " +
 				"script-src 'self'; " +
 				"style-src 'self' 'unsafe-inline'; " +
 				"img-src 'self' data: blob: https:; " +
 				"font-src 'self' data: https:; " +
-				"connect-src 'self'; " +
+				connectDirective + " " +
 				"media-src 'self' blob:; " +
 				"worker-src 'self' blob:; " +
 				"manifest-src 'self'; " +
@@ -1332,30 +1347,18 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 				"object-src 'none'; " +
 				"report-to default; " +
 				"report-uri " + cspReportURI
-		trackingScripts, trackingConnects := s.trackingCSPSources(r)
-		captchaScripts, captchaFrames, captchaConnects := s.contactCaptchaCSPSources(r)
 		if sources := strings.TrimSpace(strings.Join([]string{trackingScripts, captchaScripts}, " ")); sources != "" {
 			csp = strings.Replace(csp, "script-src 'self';", "script-src 'self' "+sources+";", 1)
 		}
 		if captchaFrames != "" {
 			csp = strings.Replace(csp, "frame-src 'self';", "frame-src 'self' "+captchaFrames+";", 1)
 		}
-		if sources := strings.TrimSpace(strings.Join([]string{trackingConnects, captchaConnects}, " ")); sources != "" {
-			csp = strings.Replace(csp, "connect-src 'self';", "connect-src 'self' "+sources+";", 1)
-		}
-		if !s.isOverlayRequest(r) {
+		if secureRequest && !s.isOverlayRequest(r) {
 			csp += " upgrade-insecure-requests;"
 		}
 		h.Set("Content-Security-Policy", csp)
 		// HSTS only when the request actually arrived over TLS (either
 		// direct or via a trusted reverse-proxy that set X-Forwarded-Proto).
-		secureRequest := urlvars.ResolveProto(r, false) == "https"
-		if s.urlResolver != nil {
-			proto, _, _ := s.urlResolver.GetRequestURLVariables(r)
-			secureRequest = proto == "https"
-		} else if middleware.GetClientIP(r.Context()) != "" {
-			secureRequest = urlvars.ResolveProto(r, true) == "https"
-		}
 		if !s.isOverlayRequest(r) && secureRequest {
 			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
 		}
@@ -1374,11 +1377,9 @@ func (s *Server) requestIDHeader(next http.Handler) http.Handler {
 	})
 }
 
-// handleGeoIPPage renders the GeoIP lookup page. Reads "ip" from the query
-// string and performs the lookup server-side so the page works as a plain
-// GET form with JavaScript disabled (AI.md PART 16 "No JavaScript-Disabled
-// Broken State") — the JS-enhanced form posts back the same "ip" param and
-// preventDefault()s to render the result via AJAX instead.
+// handleGeoIPPage renders the caller's GeoIP result by default. A supplied
+// "ip" query parameter selects a lookup target; both paths render server-side
+// so the page works without JavaScript.
 func (s *Server) handleGeoIPPage(w http.ResponseWriter, r *http.Request) {
 	data := map[string]interface{}{
 		"Title": "GeoIP Lookup",
@@ -1386,9 +1387,14 @@ func (s *Server) handleGeoIPPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ipStr := strings.TrimSpace(r.URL.Query().Get("ip"))
+	if ipStr == "" {
+		ipStr = getClientIP(r)
+	}
 	if ipStr != "" {
 		data["IP"] = ipStr
-		if loc, err := s.geoip.LookupString(ipStr); err != nil {
+		if s.geoip == nil {
+			data["LookupError"] = i18n.TranslateText(i18n.FromContext(r.Context()), "errors.internal")
+		} else if loc, err := s.geoip.LookupString(ipStr); err != nil {
 			data["LookupError"] = mode.GetErrorDetail(err)
 		} else {
 			data["Location"] = loc

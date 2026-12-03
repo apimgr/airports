@@ -5,7 +5,7 @@
 </div>
 
 <div class="nearby-container">
-    <form method="get" action="{{.BaseURL}}/airports/nearby" class="section-card stack" data-action="submit-nearby">
+    <form method="get" action="{{path "/airports/nearby"}}" class="section-card stack" data-action="submit-nearby">
         <div class="grid">
             <div class="form-group">
                 <label class="form-group-label" for="latitude">{{t "nearby.latitude"}}</label>
@@ -61,7 +61,7 @@
                 <div class="results-grid">
                     {{range .BBoxResults}}
                     <article class="airport-card">
-                        <div class="airport-header"><h3><a href="{{$.BaseURL}}/airports/{{.ICAO}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3></div>
+                        <div class="airport-header"><h3><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3></div>
                         <div class="airport-name">{{.Name}}</div>
                         <div class="airport-location">{{.City}}, {{.Country}}</div>
                         <div class="airport-details">
@@ -102,7 +102,7 @@
                 <article class="airport-result-card">
                     <div class="airport-result-header">
                         <div>
-                            <h3><a href="{{$.BaseURL}}/airports/{{.ICAO}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3>
+                            <h3><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3>
                             <div class="airport-name">{{.Name}}</div>
                         </div>
                         <div class="badge badge-info">

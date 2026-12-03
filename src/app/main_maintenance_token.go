@@ -16,7 +16,7 @@ import (
 	"github.com/apimgr/airports/src/logging"
 	paths "github.com/apimgr/airports/src/paths"
 	"github.com/apimgr/airports/src/server"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
@@ -32,7 +32,7 @@ func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		provided, err := promptBackupPassword("Operator token (server.token): ")
 		if err != nil {
 			return err

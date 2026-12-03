@@ -1,78 +1,46 @@
 {{define "content"}}
 <div class="container container-lg">
-<div class="hero">
-    <h1 class="page-title">✈️ {{t "home.title"}}</h1>
-    <p class="hero-subtitle">{{t "home.subtitle"}}</p>
+<header class="hero">
+    <h1 class="page-title">{{.Homepage.Title}}</h1>
+    <p class="hero-subtitle">{{.Homepage.Description}}</p>
+</header>
 
-    <div class="search-hero">
-        <input class="input search-hero-input" type="text" id="quick-search" aria-label="{{t "home.search_placeholder"}}" placeholder="{{t "home.search_placeholder"}}"
-               data-action="quick-search">
-        <button class="btn btn-primary search-hero-submit" data-action="perform-search">{{t "common.search"}}</button>
+<form class="search-hero" method="get" action="{{path "/airports/search"}}">
+    <label class="visually-hidden" for="quick-search">{{t "home.search_placeholder"}}</label>
+    <input class="input search-hero-input" type="search" id="quick-search" name="q"
+           placeholder="{{t "home.search_placeholder"}}" autocomplete="off"
+           data-action="quick-search">
+    <button class="btn btn-primary search-hero-submit" type="submit">{{t "common.search"}}</button>
+</form>
+<div id="quick-results" class="quick-results" aria-live="polite" aria-atomic="false"></div>
+
+{{range .Homepage.Sections}}
+<section class="section-card" aria-labelledby="homepage-section-{{.ID}}">
+    <h2 id="homepage-section-{{.ID}}">{{.Title}}</h2>
+    {{if .Description}}<p>{{.Description}}</p>{{end}}
+    {{if .Items}}
+    <div class="features-grid">
+        {{range .Items}}
+        <a class="feature-card" href="{{path .URL}}" {{if eq .ID "geoip"}}data-action="detect-location"{{end}}>
+            <span class="feature-icon" aria-hidden="true">{{if eq .ID "search"}}⌕{{else if eq .ID "nearby"}}⌖{{else if eq .ID "geoip"}}◎{{else}}▤{{end}}</span>
+            <span class="feature-card-title">{{.Label}}</span>
+            <span class="feature-card-copy">{{.Description}}</span>
+        </a>
+        {{end}}
     </div>
-    <div id="quick-results" class="quick-results"></div>
-</div>
+    {{end}}
+</section>
+{{end}}
 
-<div class="features-grid">
-    <a class="feature-card" href="{{.BaseURL}}/airports/search">
-        <div class="feature-icon">🔍</div>
-        <h3 class="feature-card-title">{{t "home.feature_search_title"}}</h3>
-        <p class="feature-card-copy">{{t "home.feature_search_desc"}}</p>
-    </a>
-
-    <a class="feature-card" href="{{.BaseURL}}/airports/nearby">
-        <div class="feature-icon">📍</div>
-        <h3 class="feature-card-title">{{t "home.feature_nearby_title"}}</h3>
-        <p class="feature-card-copy">{{t "home.feature_nearby_desc"}}</p>
-    </a>
-
-    <button type="button" class="feature-card" data-action="detect-location">
-        <span class="feature-icon" aria-hidden="true">🌍</span>
-        <span class="feature-card-title">{{t "home.feature_geoip_title"}}</span>
-        <span class="feature-card-copy">{{t "home.feature_geoip_desc"}}</span>
-    </button>
-
-    <a class="feature-card" href="{{.BaseURL}}/stats">
-        <div class="feature-icon">📊</div>
-        <h3 class="feature-card-title">{{t "home.feature_stats_title"}}</h3>
-        <p class="feature-card-copy">{{t "home.feature_stats_desc"}}</p>
-    </a>
-</div>
-
-<div class="api-section">
-    <h2>{{t "home.api_endpoints_heading"}}</h2>
-    <div class="endpoint-list">
-        <div class="endpoint-item">
-            <span class="http-method get">GET</span>
-            <code class="endpoint-code">{{.APIBase}}/airports</code>
-            <span class="endpoint-desc">{{t "home.endpoint_list_desc"}}</span>
-        </div>
-        <div class="endpoint-item">
-            <span class="http-method get">GET</span>
-            <code class="endpoint-code">{{.APIBase}}/airports/{code}</code>
-            <span class="endpoint-desc">{{t "home.endpoint_get_desc"}}</span>
-        </div>
-        <div class="endpoint-item">
-            <span class="http-method get">GET</span>
-            <code class="endpoint-code">{{.APIBase}}/airports/search?q=query</code>
-            <span class="endpoint-desc">{{t "home.endpoint_search_desc"}}</span>
-        </div>
-        <div class="endpoint-item">
-            <span class="http-method get">GET</span>
-            <code class="endpoint-code">{{.APIBase}}/airports/nearby?lat=&lon=&radius=</code>
-            <span class="endpoint-desc">{{t "home.endpoint_nearby_desc"}}</span>
-        </div>
-        <div class="endpoint-item">
-            <span class="http-method get">GET</span>
-            <code class="endpoint-code">{{.APIBase}}/geoip/{ip}</code>
-            <span class="endpoint-desc">{{t "home.endpoint_geoip_desc"}}</span>
-        </div>
-        <div class="endpoint-item">
-            <span class="http-method get">GET</span>
-            <code class="endpoint-code">{{.APIBase}}/geoip/airports/nearby</code>
-            <span class="endpoint-desc">{{t "home.endpoint_geoip_nearby_desc"}}</span>
-        </div>
-    </div>
-</div>
-
+<section class="section-card api-section" aria-labelledby="homepage-api-title">
+    <h2 id="homepage-api-title">{{t "home.api_endpoints_heading"}}</h2>
+    <ul class="endpoint-list">
+        <li class="endpoint-item"><code class="http-method get">GET</code><code class="endpoint-code">{{.APIBase}}/airports</code><span class="endpoint-desc">{{t "home.endpoint_list_desc"}}</span></li>
+        <li class="endpoint-item"><code class="http-method get">GET</code><code class="endpoint-code">{{.APIBase}}/airports/{ident}</code><span class="endpoint-desc">{{t "home.endpoint_get_desc"}}</span></li>
+        <li class="endpoint-item"><code class="http-method get">GET</code><code class="endpoint-code">{{.APIBase}}/airports/search</code><span class="endpoint-desc">{{t "home.endpoint_search_desc"}}</span></li>
+        <li class="endpoint-item"><code class="http-method get">GET</code><code class="endpoint-code">{{.APIBase}}/airports/nearby</code><span class="endpoint-desc">{{t "home.endpoint_nearby_desc"}}</span></li>
+        <li class="endpoint-item"><code class="http-method get">GET</code><code class="endpoint-code">{{.APIBase}}/geoip/airports/nearby</code><span class="endpoint-desc">{{t "home.endpoint_geoip_nearby_desc"}}</span></li>
+    </ul>
+</section>
 </div>
 {{end}}

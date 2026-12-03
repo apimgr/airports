@@ -88,6 +88,15 @@ workflow:
         export OFFICIAL_SITE="${OFFICIAL_SITE:-}"
       fi
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+    - |
+      PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/airports"
+      mkdir -p "$PROJECT_TMP_DIR/runs"
+      RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/gitlab-XXXXXX")
+      trap 'rm -r -- "$RUN_DIR"' EXIT
+      mkdir -p "$RUN_DIR/generated-api"
+      GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$RUN_DIR/generated-api/openapi.json" -graphql-output "$RUN_DIR/generated-api/schema.graphql"
+      cmp -- src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
+      cmp -- src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
 
 # =============================================================================
 # CI JOBS (the jobs of ci.yml: lint and the security jobs)
@@ -352,13 +361,17 @@ test:
   <<: *go-build
   stage: test
   script:
-    - mkdir -p "/tmp/${CI_PROJECT_NAMESPACE}"
-    - COVDIR=$(mktemp -d "/tmp/${CI_PROJECT_NAMESPACE}/${CI_PROJECT_NAME}-XXXXXX")
-    - mkdir -p "$COVDIR/data"
-    - go test -v -cover ./... -args -test.gocoverdir="$COVDIR/data"
-    - go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
-    - PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
-    - if [ "$PCT" -lt 60 ]; then echo "coverage ${PCT}% is below the 60% threshold"; exit 1; fi
+    - |
+      set -eu
+      PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${PROJECT_NAME}"
+      mkdir -p "$PROJECT_TMP_DIR/runs"
+      COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/gitlab-test-XXXXXX")
+      trap 'rm -r -- "$COVDIR"' EXIT
+      mkdir -p "$COVDIR/data"
+      go test -v -cover ./... -args -test.gocoverdir="$COVDIR/data"
+      go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
+      PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
+      if [ "$PCT" -lt 60 ]; then echo "coverage ${PCT}% is below the 60% threshold"; exit 1; fi
   rules:
     - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH == "main"
@@ -486,6 +499,15 @@ build:beta:
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     - if [ -f site.txt ]; then export OFFICIAL_SITE="$(cat site.txt)"; else export OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+    - |
+      PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/airports"
+      mkdir -p "$PROJECT_TMP_DIR/runs"
+      RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/gitlab-devel-XXXXXX")
+      trap 'rm -r -- "$RUN_DIR"' EXIT
+      mkdir -p "$RUN_DIR/generated-api"
+      GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$RUN_DIR/generated-api/openapi.json" -graphql-output "$RUN_DIR/generated-api/schema.graphql"
+      cmp -- src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
+      cmp -- src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
   script:
     # Build all 8 platforms
     - GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${PROJECT_NAME}-linux-amd64 ./src

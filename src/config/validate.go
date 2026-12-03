@@ -199,6 +199,22 @@ func validateConfig(cfg *ApplicationConfig) {
 		log.Printf("warning: invalid server.cache.type %q, using default %q", cfg.Server.Cache.Type, def.Server.Cache.Type)
 		cfg.Server.Cache.Type = def.Server.Cache.Type
 	}
+	for key, behavior := range map[string]*string{
+		"unknown_behavior": &cfg.Server.GeoIP.UnknownBehavior,
+		"tor_behavior":     &cfg.Server.GeoIP.TorBehavior,
+	} {
+		value := strings.ToLower(strings.TrimSpace(*behavior))
+		if value != "allow" && value != "deny" {
+			fallback := def.Server.GeoIP.UnknownBehavior
+			if key == "tor_behavior" {
+				fallback = def.Server.GeoIP.TorBehavior
+			}
+			log.Printf("warning: invalid server.geoip.%s %q, using default %q", key, *behavior, fallback)
+			*behavior = fallback
+		} else {
+			*behavior = value
+		}
+	}
 	validateSchedulerSchedules(&cfg.Server.Scheduler.Tasks, def.Server.Scheduler.Tasks)
 	validateDiskLowConfig(&cfg.Server.Notifications.DiskLow, def.Server.Notifications.DiskLow)
 	validateDatabaseErrorConfig(&cfg.Server.Notifications.DatabaseError, def.Server.Notifications.DatabaseError)

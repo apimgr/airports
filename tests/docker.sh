@@ -215,8 +215,10 @@ pass 'operator token five-case authentication checks for every mounted debug rou
 
 cli="/usr/local/bin/$PROJECT_NAME-cli"
 docker exec "$container" "$cli" --token "$linked_token" --server "$container_base_url" health >/dev/null
-docker exec "$container" "$cli" --token "$linked_token" --format plain --server "$container_base_url" search London | grep -i London >/dev/null
-docker exec "$container" "$cli" --token "$linked_token" --server "$container_base_url" get KJFK | grep -F KJFK >/dev/null
+search_output="$(docker exec "$container" "$cli" --token "$linked_token" --format plain --server "$container_base_url" search London)"
+grep -i London <<<"$search_output" >/dev/null
+airport_output="$(docker exec "$container" "$cli" --token "$linked_token" --server "$container_base_url" get KJFK)"
+grep -F KJFK <<<"$airport_output" >/dev/null
 if output="$(docker exec "$container" "$cli" --token "$linked_token" --server "$container_base_url" get NOT-A-REAL-AIRPORT 2>&1)"; then
   fail 'CLI accepted an unknown airport identifier'
 fi

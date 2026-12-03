@@ -57,11 +57,21 @@ func countryAllowed(country string, allowCountries, denyCountries []string) bool
 	return true
 }
 
+func geoIPPolicyDenies(country string, tor bool, allowCountries, denyCountries []string, unknownBehavior, torBehavior string) bool {
+	if tor {
+		return strings.EqualFold(strings.TrimSpace(torBehavior), "deny")
+	}
+	if strings.TrimSpace(country) == "" {
+		return strings.EqualFold(strings.TrimSpace(unknownBehavior), "deny")
+	}
+	return !countryAllowed(country, allowCountries, denyCountries)
+}
+
 // GeoIPMiddleware rejects requests from denied/non-allowed countries with
 // 403, per AI.md PART 19 "GeoIP". GeoIP is a risk signal only, never the
 // sole access gate — it runs after allowlist/blocklist/rate-limit, never
 // replacing them, and fails open (never blocks) whenever:
-//   - geoip.enabled is false
+//   - the GeoIP policy is not configured to block that request
 //   - the request is already allowlisted (server.security.allowlist)
 //   - the client IP is a private/loopback/link-local address (RFC 1918/4193)
 //   - the GeoIP service or its country database is unavailable
@@ -69,9 +79,22 @@ func countryAllowed(country string, allowCountries, denyCountries []string) bool
 //
 // Only a definitive "this country is not permitted" result blocks.
 func GeoIPMiddleware(svc *geoip.GeoIPService, enabled bool, allowCountries, denyCountries []string) func(http.Handler) http.Handler {
+	return GeoIPMiddlewareWithPolicy(svc, enabled, allowCountries, denyCountries, "allow", "allow")
+}
+
+func GeoIPMiddlewareWithPolicy(svc *geoip.GeoIPService, enabled bool, allowCountries, denyCountries []string, unknownBehavior, torBehavior string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if TorCircuitID(r) != "" || !enabled || (len(allowCountries) == 0 && len(denyCountries) == 0) {
+			if TorCircuitID(r) != "" {
+				if enabled && geoIPPolicyDenies("", true, allowCountries, denyCountries, unknownBehavior, torBehavior) && !IsAllowlisted(r.Context()) {
+					log.Printf("security.geoip_blocked: rejected request ip=%s source=tor path=%s", getClientIP(r), r.URL.Path)
+					respondGeoBlocked(w, r)
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			if !enabled || (len(allowCountries) == 0 && len(denyCountries) == 0 && !strings.EqualFold(unknownBehavior, "deny")) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -92,14 +115,23 @@ func GeoIPMiddleware(svc *geoip.GeoIPService, enabled bool, allowCountries, deny
 			}
 
 			location, err := svc.Lookup(ip)
-			if err != nil || location == nil || location.Country == "" {
+			if err != nil || location == nil {
 				// Fail open: missing/stale database or lookup error never
 				// blocks a request per AI.md PART 19 "Failure mode".
 				next.ServeHTTP(w, r)
 				return
 			}
+			if location.Country == "" {
+				if geoIPPolicyDenies("", false, allowCountries, denyCountries, unknownBehavior, torBehavior) {
+					log.Printf("security.geoip_blocked: rejected request ip=%s source=unknown path=%s", ipStr, r.URL.Path)
+					respondGeoBlocked(w, r)
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
 
-			if !countryAllowed(location.Country, allowCountries, denyCountries) {
+			if geoIPPolicyDenies(location.Country, false, allowCountries, denyCountries, unknownBehavior, torBehavior) {
 				log.Printf("security.geoip_blocked: rejected request ip=%s country=%s path=%s",
 					ipStr, location.Country, r.URL.Path)
 				respondGeoBlocked(w, r)

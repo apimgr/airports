@@ -8,7 +8,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unicode"
 
+	graphqlpkg "github.com/apimgr/airports/src/graphql"
 	"github.com/apimgr/airports/src/mode"
 	swaggerpkg "github.com/apimgr/airports/src/swagger"
 	"github.com/go-chi/chi/v5"
@@ -116,6 +118,314 @@ func TestAPIRouteDrift(t *testing.T) {
 	assertRouteSet(t, "router API/internal routes", expectedRouterServed, registeredRouter)
 	assertRouteSet(t, "registered public docs routes", expectedDocsSuperset, registeredDocs)
 	assertRouteSet(t, "OpenAPI mounted public routes", expectedDocs, documented)
+}
+
+func TestGraphQLPublicReadDrift(t *testing.T) {
+	server := contactTestServer(t)
+	routes := server.openAPIRouteSuperset()
+	spec := swaggerpkg.BuildSpecWithRoutes(Version, server.config.Server.APIVersion, "en", routes)
+	paths := spec["paths"].(map[string]interface{})
+	operations := make([]string, 0)
+	for _, route := range routes {
+		if route.Method != http.MethodGet || route.Internal || route.Auth || route.AuthType == "service" || route.Binary != "" || strings.HasSuffix(route.Path, "/graphql") {
+			continue
+		}
+		if strings.Contains(route.Path, "/server/preferences") || strings.Contains(route.Path, "/server/contact") || strings.HasSuffix(route.Path, "/swagger") {
+			continue
+		}
+		pathItem, ok := paths[route.Path].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		operation, ok := pathItem["get"].(map[string]interface{})
+		if !ok || operation["x-binary"] != nil || operation["security"] != nil || isTextRepresentationRoute(route.Path) {
+			continue
+		}
+		operationID, _ := operation["operationId"].(string)
+		if operationID == "" || strings.Contains(route.Path, "healthz") {
+			continue
+		}
+		operations = append(operations, operationID)
+	}
+	derived := make(map[string]int)
+	for _, operationID := range operations {
+		derived[graphqlFieldName(operationID)]++
+	}
+	want := make(map[string]struct{})
+	for _, operationID := range operations {
+		field := graphqlFieldName(operationID)
+		if derived[field] > 1 {
+			field = lowerCamelOperationID(operationID)
+		}
+		want[field] = struct{}{}
+	}
+	for _, route := range routes {
+		if route.Method == http.MethodGet && strings.Contains(route.Path, "healthz") && !route.Internal && !route.Auth {
+			want["health"] = struct{}{}
+			break
+		}
+	}
+	projectPaths := make(map[string]struct{})
+	for _, route := range readIDEAAPIRoutes(t) {
+		_, path, _ := strings.Cut(route, " ")
+		projectPaths[path] = struct{}{}
+	}
+	projectWant := make(map[string]struct{})
+	for _, route := range routes {
+		if route.Method != http.MethodGet || route.Internal || route.Auth || route.AuthType == "service" || route.Binary != "" || isTextRepresentationRoute(route.Path) || strings.Contains(route.Path, "/server/preferences") || strings.Contains(route.Path, "/server/contact") || strings.HasSuffix(route.Path, "/swagger") || strings.HasSuffix(route.Path, "/graphql") {
+			continue
+		}
+		if _, ok := projectPaths[route.Path]; !ok {
+			continue
+		}
+		operation, _ := paths[route.Path].(map[string]interface{})
+		if operation == nil {
+			continue
+		}
+		get, _ := operation["get"].(map[string]interface{})
+		if get == nil || get["security"] != nil || get["x-binary"] != nil {
+			continue
+		}
+		operationID, _ := get["operationId"].(string)
+		field := graphqlFieldName(operationID)
+		if derived[field] > 1 {
+			field = lowerCamelOperationID(operationID)
+		}
+		projectWant[field] = struct{}{}
+	}
+	projectDeclared := readIDEAGraphQLFields(t)
+	assertRouteSet(t, "IDEA.md GraphQL field inventory", projectWant, projectDeclared)
+	query := graphqlpkg.BaseSchema[strings.Index(graphqlpkg.BaseSchema, "type Query {"):]
+	query = query[:strings.Index(query, "\n}")]
+	got := make(map[string]struct{})
+	gotArgs := make(map[string]map[string]string)
+	fieldPattern := regexp.MustCompile(`(?m)^  ([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(([^)]*)\))?:`)
+	for _, match := range fieldPattern.FindAllStringSubmatch(query, -1) {
+		got[match[1]] = struct{}{}
+		gotArgs[match[1]] = parseGraphQLArgumentTypes(match[2])
+	}
+	assertRouteSet(t, "GraphQL Query fields", want, got)
+	wantArgs := deriveGraphQLArguments(routes, paths, derived)
+	assertGraphQLArguments(t, wantArgs, gotArgs)
+}
+
+func deriveGraphQLArguments(routes []swaggerpkg.OpenAPIRoute, paths map[string]interface{}, nameCounts map[string]int) map[string]map[string]string {
+	arguments := make(map[string]map[string]string)
+	for _, route := range routes {
+		if route.Method != http.MethodGet || route.Internal || route.Auth || route.AuthType == "service" || route.Binary != "" || isTextRepresentationRoute(route.Path) ||
+			strings.HasSuffix(route.Path, "/graphql") || strings.Contains(route.Path, "/server/preferences") ||
+			strings.Contains(route.Path, "/server/contact") || strings.HasSuffix(route.Path, "/swagger") {
+			continue
+		}
+		if strings.Contains(route.Path, "healthz") {
+			if !strings.Contains(route.Path, "/server/healthz") || strings.HasSuffix(route.Path, ".txt") {
+				continue
+			}
+			if _, exists := arguments["health"]; !exists {
+				arguments["health"] = graphqlArgumentsForPath(paths[route.Path])
+			}
+			continue
+		}
+		pathItem, ok := paths[route.Path].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		operation, ok := pathItem["get"].(map[string]interface{})
+		if !ok || operation["security"] != nil || operation["x-binary"] != nil {
+			continue
+		}
+		operationID, _ := operation["operationId"].(string)
+		field := graphqlFieldName(operationID)
+		if nameCounts[field] > 1 {
+			field = lowerCamelOperationID(operationID)
+		}
+		arguments[field] = graphqlArgumentsForOperation(pathItem, operation)
+	}
+	return arguments
+}
+
+func graphqlArgumentsForPath(pathItemValue interface{}) map[string]string {
+	pathItem, _ := pathItemValue.(map[string]interface{})
+	operation, _ := pathItem["get"].(map[string]interface{})
+	return graphqlArgumentsForOperation(pathItem, operation)
+}
+
+func graphqlArgumentsForOperation(pathItem, operation map[string]interface{}) map[string]string {
+	arguments := make(map[string]string)
+	addParameters := func(value interface{}) {
+		parameters := make([]map[string]interface{}, 0)
+		switch items := value.(type) {
+		case []map[string]interface{}:
+			parameters = append(parameters, items...)
+		case []interface{}:
+			for _, item := range items {
+				if parameter, ok := item.(map[string]interface{}); ok {
+					parameters = append(parameters, parameter)
+				}
+			}
+		}
+		for _, parameter := range parameters {
+			name, _ := parameter["name"].(string)
+			if name == "" {
+				continue
+			}
+			schema := parameter["schema"]
+			argumentType := graphqlTypeFromOpenAPI(schema)
+			if required, _ := parameter["required"].(bool); required {
+				argumentType += "!"
+			}
+			arguments[lowerCamelOperationID(name)] = argumentType
+		}
+	}
+	addParameters(pathItem["parameters"])
+	addParameters(operation["parameters"])
+	return arguments
+}
+
+func graphqlTypeFromOpenAPI(value interface{}) string {
+	schemaType := ""
+	switch schema := value.(type) {
+	case map[string]interface{}:
+		schemaType, _ = schema["type"].(string)
+	case map[string]string:
+		schemaType = schema["type"]
+	}
+	switch schemaType {
+	case "integer":
+		return "Int"
+	case "number":
+		return "Float"
+	case "boolean":
+		return "Boolean"
+	case "array":
+		var item interface{}
+		switch schema := value.(type) {
+		case map[string]interface{}:
+			item = schema["items"]
+		case map[string]string:
+			item = schema["items"]
+		}
+		return "[" + graphqlTypeFromOpenAPI(item) + "!]"
+	default:
+		return "String"
+	}
+}
+
+func parseGraphQLArgumentTypes(arguments string) map[string]string {
+	result := make(map[string]string)
+	argumentPattern := regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(\[[A-Za-z_][A-Za-z0-9_]*!?\]|[A-Za-z_][A-Za-z0-9_]*!?)(?:\s*=.*)?\s*$`)
+	for _, argument := range strings.Split(arguments, ",") {
+		if strings.TrimSpace(argument) == "" {
+			continue
+		}
+		match := argumentPattern.FindStringSubmatch(argument)
+		if len(match) == 3 {
+			result[match[1]] = match[2]
+		}
+	}
+	return result
+}
+
+func assertGraphQLArguments(t *testing.T, want, got map[string]map[string]string) {
+	t.Helper()
+	for field, expected := range want {
+		actual, exists := got[field]
+		if !exists {
+			t.Errorf("GraphQL field %q is missing its OpenAPI arguments", field)
+			continue
+		}
+		if len(expected) != len(actual) {
+			t.Errorf("GraphQL field %q arguments = %#v, want OpenAPI arguments %#v", field, actual, expected)
+			continue
+		}
+		for name, expectedType := range expected {
+			if actual[name] != expectedType {
+				t.Errorf("GraphQL field %q argument %q type = %q, want %q from OpenAPI", field, name, actual[name], expectedType)
+			}
+		}
+	}
+}
+
+func readIDEAGraphQLFields(t *testing.T) map[string]struct{} {
+	t.Helper()
+	contents, err := os.ReadFile(filepath.Join("..", "..", "IDEA.md"))
+	if err != nil {
+		t.Fatalf("read IDEA.md GraphQL field inventory: %v", err)
+	}
+	fields := make(map[string]struct{})
+	inInventory := false
+	fieldColumn := -1
+	for _, line := range strings.Split(string(contents), "\n") {
+		if strings.TrimSpace(line) == "### API routes" {
+			inInventory = true
+			continue
+		}
+		if inInventory && strings.HasPrefix(strings.TrimSpace(line), "### ") {
+			break
+		}
+		if !inInventory {
+			continue
+		}
+		cells := splitMarkdownTableRow(line)
+		if len(cells) == 0 {
+			continue
+		}
+		if fieldColumn < 0 {
+			for index, cell := range cells {
+				if strings.EqualFold(strings.TrimSpace(cell), "GraphQL field") {
+					fieldColumn = index
+				}
+			}
+			continue
+		}
+		if fieldColumn >= len(cells) {
+			continue
+		}
+		match := regexp.MustCompile("^`([A-Za-z_][A-Za-z0-9_]*)`$").FindStringSubmatch(strings.TrimSpace(cells[fieldColumn]))
+		if len(match) == 2 {
+			fields[match[1]] = struct{}{}
+		}
+	}
+	if fieldColumn < 0 {
+		t.Fatal("IDEA.md API routes inventory has no GraphQL field column")
+	}
+	return fields
+}
+
+func graphqlFieldName(operationID string) string {
+	name := operationID
+	for _, prefix := range []string{"get", "list", "read", "fetch"} {
+		if strings.HasPrefix(name, prefix) && len(name) > len(prefix) {
+			name = name[len(prefix):]
+			break
+		}
+	}
+	if name == "" {
+		return operationID
+	}
+	return lowerCamelOperationID(name)
+}
+
+func lowerCamelOperationID(operationID string) string {
+	if operationID == "" {
+		return operationID
+	}
+	var result strings.Builder
+	upperNext := false
+	for index, char := range operationID {
+		if char == '_' || char == '-' {
+			upperNext = true
+			continue
+		}
+		if index == 0 {
+			char = unicode.ToLower(char)
+		} else if upperNext {
+			char = unicode.ToUpper(char)
+			upperNext = false
+		}
+		result.WriteRune(char)
+	}
+	return result.String()
 }
 
 func publicDocumentRoutes(routes map[string]struct{}) map[string]struct{} {
@@ -276,9 +586,9 @@ func readIDEAAPIRoutes(t *testing.T) []string {
 	if err != nil {
 		t.Fatalf("read IDEA.md API route inventory: %v", err)
 	}
-	routePattern := regexp.MustCompile("`(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (/api/\\{api_version\\}/[^`]+)`")
 	var routes []string
 	inInventory := false
+	methodColumn, pathColumn := -1, -1
 	for _, line := range strings.Split(string(contents), "\n") {
 		if strings.TrimSpace(line) == "### API routes" {
 			inInventory = true
@@ -290,17 +600,38 @@ func readIDEAAPIRoutes(t *testing.T) []string {
 		if !inInventory {
 			continue
 		}
-		for _, match := range routePattern.FindAllStringSubmatch(line, -1) {
-			path := strings.TrimPrefix(match[2], "/api/{api_version}")
-			if path == "" {
-				path = "/"
+		cells := splitMarkdownTableRow(line)
+		if len(cells) == 0 {
+			continue
+		}
+		if methodColumn < 0 || pathColumn < 0 {
+			for index, cell := range cells {
+				header := strings.ToLower(strings.TrimSpace(cell))
+				if header == "method" || header == "methods" {
+					methodColumn = index
+				}
+				if header == "path" || header == "endpoint" || header == "route" {
+					pathColumn = index
+				}
 			}
-			if strings.HasSuffix(path, "[.txt]") {
-				base := strings.TrimSuffix(path, "[.txt]")
-				routes = append(routes, match[1]+" "+base, match[1]+" "+base+".txt")
-				continue
+			continue
+		}
+		if methodColumn >= len(cells) || pathColumn >= len(cells) {
+			continue
+		}
+		pathMatch := regexp.MustCompile("^`(/api/\\{api_version\\}(?:/[^`]*)?)`$").FindStringSubmatch(strings.TrimSpace(cells[pathColumn]))
+		if len(pathMatch) != 2 {
+			continue
+		}
+		path := strings.TrimPrefix(pathMatch[1], "/api/{api_version}")
+		if path == "" {
+			path = "/"
+		}
+		for _, method := range regexp.MustCompile("[/,]").Split(strings.ToUpper(strings.TrimSpace(cells[methodColumn])), -1) {
+			method = strings.TrimSpace(method)
+			if method != "" {
+				routes = append(routes, method+" "+path)
 			}
-			routes = append(routes, match[1]+" "+path)
 		}
 	}
 	if !inInventory {
@@ -309,8 +640,23 @@ func readIDEAAPIRoutes(t *testing.T) []string {
 	return routes
 }
 
+func splitMarkdownTableRow(line string) []string {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "|") {
+		return nil
+	}
+	trimmed = strings.Trim(trimmed, "|")
+	cells := strings.Split(trimmed, "|")
+	for index := range cells {
+		cells[index] = strings.TrimSpace(cells[index])
+	}
+	return cells
+}
+
 func assertRouteSet(t *testing.T, name string, expected, actual map[string]struct{}) {
 	t.Helper()
+	expected = normalizeRepresentationRoutes(expected)
+	actual = normalizeRepresentationRoutes(actual)
 	var missing, extra []string
 	for route := range expected {
 		if _, ok := actual[route]; !ok {
@@ -326,5 +672,31 @@ func assertRouteSet(t *testing.T, name string, expected, actual map[string]struc
 	sort.Strings(extra)
 	if len(missing) > 0 || len(extra) > 0 {
 		t.Errorf("%s route drift: missing=%v extra=%v", name, missing, extra)
+	}
+}
+
+func normalizeRepresentationRoutes(routes map[string]struct{}) map[string]struct{} {
+	normalized := make(map[string]struct{}, len(routes))
+	for route := range routes {
+		if strings.HasSuffix(route, ".txt") {
+			canonical := strings.TrimSuffix(route, ".txt")
+			if _, exists := routes[canonical]; exists {
+				continue
+			}
+		}
+		normalized[route] = struct{}{}
+	}
+	return normalized
+}
+
+func isTextRepresentationRoute(path string) bool {
+	if !strings.HasSuffix(path, ".txt") {
+		return false
+	}
+	switch path {
+	case "/llms.txt", "/.well-known/llms.txt", "/.well-known/security.txt":
+		return false
+	default:
+		return true
 	}
 }

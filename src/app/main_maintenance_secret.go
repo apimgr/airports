@@ -22,8 +22,8 @@ import (
 	paths "github.com/apimgr/airports/src/paths"
 	"github.com/apimgr/airports/src/security/pgp"
 	"github.com/apimgr/airports/src/server"
-	"github.com/apimgr/airports/src/service"
 	"github.com/apimgr/airports/src/ssl"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 const encryptionPreviousPrefix = "airports-encryption-key-previous:v1:"
@@ -41,7 +41,7 @@ func runMaintenanceSecret(configDir, logsDir, rawArgs string) error {
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		provided, err := promptBackupPassword("Operator token (server.token): ")
 		if err != nil {
 			return err

@@ -13,6 +13,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -498,11 +499,14 @@ type CacheConfig struct {
 	DB            int    `yaml:"db"`              // Cache logical DB index
 	TLS           bool   `yaml:"tls"`             // Enable TLS for the connection
 	TLSSkipVerify bool   `yaml:"tls_skip_verify"` // Skip TLS certificate verification
-	PoolSize      int    `yaml:"pool_size"`       // Connection pool size
-	MinIdle       int    `yaml:"min_idle"`        // Minimum idle connections
-	Timeout       string `yaml:"timeout"`         // Connection/operation timeout (Go duration string)
-	Prefix        string `yaml:"prefix"`          // Key prefix, defaults to "{project_name}:"
-	TTL           string `yaml:"ttl"`             // Default entry TTL (Go duration string)
+	TLSCA         string `yaml:"tls_ca"`
+	TLSCert       string `yaml:"tls_cert"`
+	TLSKey        string `yaml:"tls_key"`
+	PoolSize      int    `yaml:"pool_size"` // Connection pool size
+	MinIdle       int    `yaml:"min_idle"`  // Minimum idle connections
+	Timeout       string `yaml:"timeout"`   // Connection/operation timeout (Go duration string)
+	Prefix        string `yaml:"prefix"`    // Key prefix, defaults to "{project_name}:"
+	TTL           string `yaml:"ttl"`       // Default entry TTL (Go duration string)
 }
 
 // HealthzConfig contains /server/healthz behavior settings
@@ -762,14 +766,15 @@ type MaintenanceNotify struct {
 
 // GeoIPConfig contains GeoIP settings
 type GeoIPConfig struct {
-	Enabled        bool     `yaml:"enabled"`         // Enable GeoIP
-	Database       string   `yaml:"database"`        // Path to GeoIP database
-	AllowCountries []string `yaml:"allow_countries"` // Allowed countries (empty = all)
-	DenyCountries  []string `yaml:"deny_countries"`  // Denied countries
+	AllowCountries  []string `yaml:"allow_countries"` // Allowed countries (empty = all)
+	DenyCountries   []string `yaml:"deny_countries"`  // Denied countries
+	UnknownBehavior string   `yaml:"unknown_behavior"`
+	TorBehavior     string   `yaml:"tor_behavior"`
 	// Presets holds named, operator-authored country lists for reuse across
 	// allow_countries/deny_countries, per AI.md PART 19 "Country Blocking
 	// Presets". Ships empty; a preset is never auto-applied.
-	Presets map[string][]string `yaml:"presets"`
+	Presets             map[string][]string `yaml:"presets"`
+	ContentRestrictions map[string][]string `yaml:"content_restrictions"`
 }
 
 // MetricsConfig contains metrics settings
@@ -878,6 +883,7 @@ type LogDebugConfig struct {
 
 // WebConfig contains frontend/web-facing settings
 type WebConfig struct {
+	Headers       WebHeadersConfig    `yaml:"headers"`
 	UI            WebUIConfig         `yaml:"ui"`
 	Robots        WebRobotsConfig     `yaml:"robots"`
 	LLMS          WebLLMSConfig       `yaml:"llms"`
@@ -885,6 +891,10 @@ type WebConfig struct {
 	Security      WebSecurityConfig   `yaml:"security"`
 	Announcements AnnouncementsConfig `yaml:"announcements"` // Site banner announcements (PART 16 "Site Banner")
 	APIContact    string              `yaml:"api_contact"`
+}
+
+type WebHeadersConfig struct {
+	HonorDNT bool `yaml:"honor_dnt"`
 }
 
 // WebReportsConfig controls public browser-report intake limits.
@@ -1239,6 +1249,7 @@ var (
 	mu                    sync.RWMutex
 	configPath            string
 	errInvalidSecretsFile = errors.New("invalid secrets configuration")
+	envReferencePattern   = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 )
 
 func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
@@ -1261,12 +1272,13 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		}
 		applyInitOnlyEnvOverrides(cfg)
 		applySMTPEnvOverrides(cfg)
-		applyCacheEnvOverrides(cfg)
 		applyI2PEnvOverrides(cfg)
 		secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
 		if _, err := loadSecrets(secretsPath, cfg); err != nil {
 			log.Printf("Warning: ignoring secrets file %s: %v", secretsPath, err)
 		}
+		applyEnvironmentReferences(cfg)
+		applyInitialConnectionEnvOverrides(cfg)
 		cfg.Server.CVE = cfg.Data.CVE
 		generated := make([]string, 0, 8)
 		if changed, err := ensureEncryptionKey(cfg); err != nil {
@@ -1294,7 +1306,6 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		if err := saveInitialApplicationConfig(cfg, path); err != nil {
 			return nil, fmt.Errorf("failed to create default config: %w", err)
 		}
-		applyDatabaseEnvOverrides(cfg)
 		current = cfg
 		return cfg, nil
 	}
@@ -1334,11 +1345,12 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	if _, err := loadSecrets(secretPath, cfg); err != nil {
 		log.Printf("Warning: ignoring secrets file %s: %v", secretPath, err)
 	}
+	applyEnvironmentReferences(cfg)
 	cfg.Server.CVE = cfg.Data.CVE
 	originalUpdateBranch := cfg.Server.Update.Branch
 
 	applySMTPEnvOverrides(cfg)
-	applyCacheEnvOverrides(cfg)
+	warnIgnoredConnectionEnvOverrides(cfg)
 	applyI2PEnvOverrides(cfg)
 	validateConfig(cfg)
 
@@ -1399,8 +1411,6 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 			}
 		}
 	}
-	applyDatabaseEnvOverrides(cfg)
-
 	current = cfg
 	return cfg, nil
 }
@@ -2359,24 +2369,178 @@ func applyInitOnlyEnvOverrides(cfg *ApplicationConfig) {
 	}
 }
 
-// applyDatabaseEnvOverrides applies runtime database environment variables
-// after config persistence so ephemeral values never rewrite server.yml.
-func applyDatabaseEnvOverrides(cfg *ApplicationConfig) {
-	if value := strings.ToLower(strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))); value != "" {
-		switch value {
-		case "sqlite2", "sqlite3":
-			value = "sqlite"
-		case "turso":
-			value = "libsql"
-		}
-		cfg.Server.Database.Driver = value
+// applyInitialConnectionEnvOverrides lets connection variables seed only a
+// first-run installation; saveInitialApplicationConfig then persists their
+// values in the owning config file or secrets file.
+func applyInitialConnectionEnvOverrides(cfg *ApplicationConfig) {
+	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	databaseDriver := normalizeDatabaseDriver(os.Getenv("DATABASE_DRIVER"))
+	savedDatabaseURL := strings.TrimSpace(cfg.Server.Database.URL)
+	if savedDatabaseURL != "" && databaseURL != "" && databaseURL != savedDatabaseURL {
+		log.Printf("Warning: DATABASE_URL differs from the saved connection and is ignored")
 	}
-	if value := os.Getenv("DATABASE_URL"); value != "" {
-		cfg.Server.Database.URL = value
+	if savedDatabaseURL == "" {
+		if databaseURL != "" {
+			cfg.Server.Database.URL = databaseURL
+			if driver := databaseDriverFromURL(databaseURL); driver != "" {
+				if databaseDriver != "" && databaseDriver != driver {
+					log.Printf("Warning: DATABASE_DRIVER disagrees with the DATABASE_URL scheme; the URL scheme wins")
+				}
+				cfg.Server.Database.Driver = driver
+			} else if databaseDriver != "" {
+				cfg.Server.Database.Driver = databaseDriver
+			}
+		} else if databaseDriver != "" {
+			cfg.Server.Database.Driver = databaseDriver
+		}
+	}
+	cacheURL := strings.TrimSpace(os.Getenv("CACHE_URL"))
+	savedCacheURL := strings.TrimSpace(cfg.Server.Cache.URL)
+	if savedCacheURL != "" && cacheURL != "" && cacheURL != savedCacheURL {
+		log.Printf("Warning: CACHE_URL differs from the saved connection and is ignored")
+	}
+	if savedCacheURL == "" && cacheURL != "" {
+		cfg.Server.Cache.URL = cacheURL
+		if cacheType := cacheTypeFromURL(cacheURL); cacheType != "" {
+			cfg.Server.Cache.Type = cacheType
+		}
 	}
 	defaults := DefaultApplicationConfig()
 	validateDatabaseDriver(&cfg.Server.Database, defaults.Server.Database.Driver)
 	validateDatabaseCache(&cfg.Server.Database.Cache, cfg.Server.Database.Driver, defaults.Server.Database.Cache)
+}
+
+func warnIgnoredConnectionEnvOverrides(cfg *ApplicationConfig) {
+	if value := strings.TrimSpace(os.Getenv("DATABASE_URL")); value != "" && value != strings.TrimSpace(cfg.Server.Database.URL) {
+		log.Printf("Warning: DATABASE_URL differs from the saved connection and is ignored after first run")
+	}
+	if value := normalizeDatabaseDriver(os.Getenv("DATABASE_DRIVER")); value != "" && value != normalizeDatabaseDriver(cfg.Server.Database.Driver) {
+		log.Printf("Warning: DATABASE_DRIVER differs from the saved connection and is ignored after first run")
+	}
+	if value := strings.TrimSpace(os.Getenv("CACHE_URL")); value != "" && value != strings.TrimSpace(cfg.Server.Cache.URL) {
+		log.Printf("Warning: CACHE_URL differs from the saved connection and is ignored after first run")
+	}
+}
+
+func normalizeDatabaseDriver(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "sqlite", "sqlite2", "sqlite3":
+		return "sqlite"
+	case "libsql", "turso":
+		return "libsql"
+	default:
+		return ""
+	}
+}
+
+func applyEnvironmentReferences(cfg *ApplicationConfig) {
+	if cfg == nil {
+		return
+	}
+	resolveEnvironmentReferences(reflect.ValueOf(cfg).Elem())
+	if strings.TrimSpace(cfg.Server.Database.URL) != "" {
+		if driver := databaseDriverFromURL(cfg.Server.Database.URL); driver != "" {
+			cfg.Server.Database.Driver = driver
+		}
+	}
+	if cacheType := cacheTypeFromURL(cfg.Server.Cache.URL); cacheType != "" {
+		cfg.Server.Cache.Type = cacheType
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.Server.Cache.URL)), "rediss://") {
+			cfg.Server.Cache.TLS = true
+		}
+	}
+}
+
+func resolveEnvironmentReferences(value reflect.Value) {
+	switch value.Kind() {
+	case reflect.Pointer:
+		if value.IsNil() {
+			return
+		}
+		resolveEnvironmentReferences(value.Elem())
+	case reflect.Interface:
+		if value.IsNil() || !value.CanSet() {
+			return
+		}
+		inner := value.Elem()
+		if inner.Kind() == reflect.String {
+			value.Set(reflect.ValueOf(expandEnvironmentReferences(inner.String())))
+			return
+		}
+		copy := reflect.New(inner.Type()).Elem()
+		copy.Set(inner)
+		resolveEnvironmentReferences(copy)
+		value.Set(copy)
+	case reflect.Struct:
+		for index := 0; index < value.NumField(); index++ {
+			field := value.Field(index)
+			if field.CanSet() {
+				resolveEnvironmentReferences(field)
+			}
+		}
+	case reflect.Map:
+		if value.IsNil() {
+			return
+		}
+		iterator := value.MapRange()
+		for iterator.Next() {
+			item := reflect.New(value.Type().Elem()).Elem()
+			item.Set(iterator.Value())
+			resolveEnvironmentReferences(item)
+			value.SetMapIndex(iterator.Key(), item)
+		}
+	case reflect.Slice, reflect.Array:
+		for index := 0; index < value.Len(); index++ {
+			resolveEnvironmentReferences(value.Index(index))
+		}
+	case reflect.String:
+		if value.CanSet() {
+			value.SetString(expandEnvironmentReferences(value.String()))
+		}
+	}
+}
+
+func expandEnvironmentReferences(value string) string {
+	return envReferencePattern.ReplaceAllStringFunc(value, func(reference string) string {
+		matches := envReferencePattern.FindStringSubmatch(reference)
+		if len(matches) != 3 {
+			return reference
+		}
+		if replacement, ok := os.LookupEnv(matches[1]); ok {
+			return replacement
+		}
+		return matches[2]
+	})
+}
+
+func databaseDriverFromURL(value string) string {
+	scheme, _, ok := strings.Cut(strings.ToLower(strings.TrimSpace(value)), "://")
+	if !ok {
+		return "sqlite"
+	}
+	switch scheme {
+	case "libsql", "https", "http":
+		return "libsql"
+	case "file":
+		return "sqlite"
+	default:
+		return ""
+	}
+}
+
+func cacheTypeFromURL(value string) string {
+	scheme, _, ok := strings.Cut(strings.ToLower(strings.TrimSpace(value)), "://")
+	if !ok {
+		return ""
+	}
+	switch scheme {
+	case "valkey":
+		return "valkey"
+	case "redis", "rediss":
+		return "redis"
+	default:
+		return ""
+	}
 }
 
 // ensureEncryptionKey generates and assigns a random AES-256-GCM key
@@ -2541,26 +2705,6 @@ func applySMTPEnvOverrides(cfg *ApplicationConfig) {
 	}
 	if v := os.Getenv("SMTP_FROM_EMAIL"); v != "" {
 		cfg.Server.Notifications.Email.From.Email = v
-	}
-}
-
-// applyCacheEnvOverrides applies CACHE_URL/CACHE_TYPE environment variable
-// overrides on top of whatever was loaded from server.yml, per AI.md PART 12
-// "Cache Configuration" (`url: ${CACHE_URL}` container-friendly override) -
-// useful for containers such as docker-compose.yml, which sets CACHE_URL but
-// otherwise relies on server.yml for cache settings. Only variables that are
-// actually set override the config value. Setting CACHE_URL alone (without
-// CACHE_TYPE) implies type "valkey" when the current type is "none"/"memory",
-// since a URL with no consumer would otherwise remain dead config.
-func applyCacheEnvOverrides(cfg *ApplicationConfig) {
-	if v := os.Getenv("CACHE_TYPE"); v != "" {
-		cfg.Server.Cache.Type = v
-	}
-	if v := os.Getenv("CACHE_URL"); v != "" {
-		cfg.Server.Cache.URL = v
-		if cfg.Server.Cache.Type == "" || cfg.Server.Cache.Type == "none" || cfg.Server.Cache.Type == "memory" {
-			cfg.Server.Cache.Type = "valkey"
-		}
 	}
 }
 
@@ -3246,6 +3390,26 @@ server:
       offline_mode: %t
       max_age: %s
 
+  # Optional shared cache
+  cache:
+    type: %q
+    url: %s
+    host: %s
+    port: %d
+    username: %s
+    password: ""
+    db: %d
+    tls: %t
+    tls_skip_verify: %t
+    tls_ca: %s
+    tls_cert: %s
+    tls_key: %s
+    pool_size: %d
+    min_idle: %d
+    timeout: %s
+    prefix: %s
+    ttl: %s
+
   # CORS
   cors:
     allowed_origins: %s
@@ -3290,9 +3454,6 @@ server:
 
   # GeoIP settings
   geoip:
-    enabled: %t
-    # Path to GeoIP database
-    database: "%s"
     # Allowed countries (empty = allow all)
     allow_countries: %s
     # Blocked countries
@@ -3300,6 +3461,9 @@ server:
     # Named, operator-authored country lists for reuse across the allow/deny
     # fields above. Ships empty and is never auto-applied.
     presets: %s
+    content_restrictions: %s
+    unknown_behavior: %q
+    tor_behavior: %q
 
   # Metrics/observability
   metrics:
@@ -3545,6 +3709,8 @@ server:
 
 %s
 web:
+  headers:
+    honor_dnt: %t
   reports:
     # Maximum accepted reports per minute from one IP.
     rate_limit_per_minute: %d
@@ -3692,6 +3858,22 @@ data:
 		strconv.Quote(cfg.Server.Database.Cache.SyncInterval),
 		cfg.Server.Database.Cache.OfflineMode == nil || *cfg.Server.Database.Cache.OfflineMode,
 		strconv.Quote(cfg.Server.Database.Cache.MaxAge),
+		strconv.Quote(cfg.Server.Cache.Type),
+		strconv.Quote(cfg.Server.Cache.URL),
+		strconv.Quote(cfg.Server.Cache.Host),
+		cfg.Server.Cache.Port,
+		strconv.Quote(cfg.Server.Cache.Username),
+		cfg.Server.Cache.DB,
+		cfg.Server.Cache.TLS,
+		cfg.Server.Cache.TLSSkipVerify,
+		strconv.Quote(cfg.Server.Cache.TLSCA),
+		strconv.Quote(cfg.Server.Cache.TLSCert),
+		strconv.Quote(cfg.Server.Cache.TLSKey),
+		cfg.Server.Cache.PoolSize,
+		cfg.Server.Cache.MinIdle,
+		strconv.Quote(cfg.Server.Cache.Timeout),
+		strconv.Quote(cfg.Server.Cache.Prefix),
+		strconv.Quote(cfg.Server.Cache.TTL),
 		formatStringSlice(cfg.Server.CORS.AllowedOrigins),
 		formatStringSlice(cfg.Server.TrustedProxies.Additional),
 		cfg.Server.Maintenance.SelfHealing.RetryInterval,
@@ -3701,11 +3883,12 @@ data:
 		cfg.Server.Maintenance.Cleanup.BackupKeepCount,
 		cfg.Server.Maintenance.Notify.OnEnter,
 		cfg.Server.Maintenance.Notify.OnExit,
-		cfg.Server.GeoIP.Enabled,
-		cfg.Server.GeoIP.Database,
 		formatStringSlice(cfg.Server.GeoIP.AllowCountries),
 		formatStringSlice(cfg.Server.GeoIP.DenyCountries),
 		formatCountryPresets(cfg.Server.GeoIP.Presets),
+		formatCountryPresets(cfg.Server.GeoIP.ContentRestrictions),
+		cfg.Server.GeoIP.UnknownBehavior,
+		cfg.Server.GeoIP.TorBehavior,
 		cfg.Server.Metrics.Enabled,
 		cfg.Server.Metrics.IncludeSystem,
 		cfg.Server.Metrics.Root.Enabled,
@@ -3799,6 +3982,7 @@ data:
 		cfg.Server.Tor.NumIntroPoints,
 		cfg.Server.Tor.VirtualPort,
 		formatServerPublicSettings(cfg.Server.Contact, cfg.Server.Pages.Contact, cfg.Server.Pages.Help, cfg.Server.Tracking, cfg.Server.Privacy),
+		cfg.Web.Headers.HonorDNT,
 		cfg.Web.Reports.RateLimitPerMinute,
 		cfg.Web.Reports.RateLimitPerIPBurst,
 		cfg.Web.UI.Notifications.Enabled,

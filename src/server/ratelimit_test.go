@@ -80,8 +80,11 @@ func TestReportRequestsUseDedicatedPerIPRateLimit(t *testing.T) {
 	minuteKey := limiter.rateLimitKey("203.0.113.27", "reports_minute")
 	burstKey := limiter.rateLimitKey("203.0.113.27", "reports_burst")
 	globalKey := limiter.rateLimitKey("203.0.113.27", "global")
-	if limiter.reportCounters[minuteKey].count != 2 || limiter.reportCounters[burstKey].count != 2 || limiter.reportCounters[globalKey].count != 2 {
-		t.Fatalf("report counters = minute:%+v burst:%+v global:%+v, want both rejected attempts counted once in every window", limiter.reportCounters[minuteKey], limiter.reportCounters[burstKey], limiter.reportCounters[globalKey])
+	minute := limiter.reportCounters[minuteKey]
+	burst := limiter.reportCounters[burstKey]
+	global := limiter.reportCounters[globalKey]
+	if minute.count != 2 || burst.count+burst.previous != 2 || global.count != 2 {
+		t.Fatalf("report counters = minute:%+v burst:%+v global:%+v, want both rejected attempts counted once in every window", minute, burst, global)
 	}
 }
 

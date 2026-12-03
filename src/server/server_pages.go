@@ -220,16 +220,17 @@ func (s *Server) handleServerPrivacy(w http.ResponseWriter, r *http.Request) {
 	services := configuredThirdPartyServices(privacy, tracking, lang)
 	dpoEmail := s.dpoEmail(r)
 	s.renderTemplate(w, r, "server_privacy", map[string]interface{}{
-		"Title":              "Privacy",
-		"Theme":              s.config.Web.UI.Theme,
-		"Privacy":            &privacy,
-		"PrivacyText":        privacyText,
-		"Tracking":           &tracking,
-		"TrackingTypeName":   trackingTypeName(tracking.Type),
-		"ThirdPartyServices": services,
-		"CCPAOptedOut":       ccpaOptOutFromRequest(r),
-		"PrivacyDPOEmail":    dpoEmail,
-		"BuildDate":          BuildDate,
+		"Title":               "Privacy",
+		"Theme":               s.config.Web.UI.Theme,
+		"Privacy":             &privacy,
+		"PrivacyText":         privacyText,
+		"Tracking":            &tracking,
+		"TrackingTypeName":    trackingTypeName(tracking.Type),
+		"ThirdPartyServices":  services,
+		"CCPAOptedOut":        ccpaOptOutFromRequest(r),
+		"PrivacySignalNotice": privacySignalNotice(r),
+		"PrivacyDPOEmail":     dpoEmail,
+		"BuildDate":           BuildDate,
 	})
 }
 
@@ -257,8 +258,9 @@ func (s *Server) handleServerPreferences(w http.ResponseWriter, r *http.Request)
 		"Languages": i18n.AvailableLanguages(), "SelectedLanguage": selected,
 		"DetectedLanguage": detected, "DetectedLanguageName": detectedName,
 		"SelectedTheme": selectedTheme, "Privacy": &s.config.Server.Privacy,
-		"PreferencePages": s.registeredPreferencePages(i18n.FromContext(r.Context())),
-		"CCPAOptedOut":    ccpaOptOutFromRequest(r),
+		"PreferencePages":     s.registeredPreferencePages(i18n.FromContext(r.Context())),
+		"CCPAOptedOut":        ccpaOptOutFromRequest(r),
+		"PrivacySignalNotice": privacySignalNotice(r),
 	})
 }
 
@@ -430,15 +432,19 @@ func (s *Server) dpoEmail(r *http.Request) string {
 func (s *Server) handleServerSecurity(w http.ResponseWriter, r *http.Request) {
 	contact := s.securityContactEmail(r)
 	securityID, _ := s.securityIDAt(time.Now())
+	reportPath := ""
+	if securityID != "" {
+		reportPath = "/server/contact?security_id=" + url.QueryEscape(securityID)
+	}
 	s.renderTemplate(w, r, "server_security", map[string]interface{}{
-		"Title":          "Security",
-		"Theme":          s.config.Web.UI.Theme,
-		"SecurityEmail":  contact,
-		"SecurityTxtURL": strings.TrimSuffix(RequestBaseURL(r), "/") + "/.well-known/security.txt",
-		"BaseURL":        strings.TrimSuffix(RequestBaseURL(r), "/"),
-		"ReportURL":      s.securityReportURL(r),
-		"SecurityID":     securityID,
-		"ReportContact":  strings.TrimSpace(s.config.Web.Security.ReportURL),
+		"Title":           "Security",
+		"Theme":           s.config.Web.UI.Theme,
+		"SecurityEmail":   contact,
+		"SecurityTxtPath": "/.well-known/security.txt",
+		"BaseURL":         strings.TrimSuffix(RequestBaseURL(r), "/"),
+		"ReportPath":      reportPath,
+		"SecurityID":      securityID,
+		"ReportContact":   strings.TrimSpace(s.config.Web.Security.ReportURL),
 		"SecurityKeyAvailable": func() bool {
 			key, err := s.pgpPublicKey()
 			return err == nil && len(key) > 0

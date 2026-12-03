@@ -1,57 +1,150 @@
 package geoip
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
+
+	"github.com/oschwald/maxminddb-golang"
 )
 
-func TestDownloadVerifiedFile(t *testing.T) {
-	content := []byte("verified GeoIP fixture")
-	sum := sha256.Sum256(content)
-	checksum := hex.EncodeToString(sum[:])
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/database":
-			_, _ = w.Write(content)
-		case "/checksum":
-			_, _ = fmt.Fprintln(w, checksum+"  fixture.mmdb")
-		case "/bad-checksum":
-			_, _ = fmt.Fprintln(w, strings.Repeat("0", sha256.Size*2))
-		default:
-			http.NotFound(w, r)
+func TestInstallGeoIPDatabaseRestoresFilesWhenMarkerCommitFails(t *testing.T) {
+	dir := t.TempDir()
+	databasePath := filepath.Join(dir, "user-country.mmdb")
+	markerPath := filepath.Join(dir, "country.last_updated")
+	stagedPath := filepath.Join(dir, ".geoip-staged.mmdb")
+	oldMarker := "2026-11-01T00:00:00Z\n"
+	for path, data := range map[string]string{
+		databasePath: "previous database",
+		markerPath:   oldMarker,
+		stagedPath:   "new database",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
 		}
+	}
+	updated := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
+	markerCommitFailed := false
+	renameFile := func(source, destination string) error {
+		if destination == markerPath && !markerCommitFailed {
+			markerCommitFailed = true
+			return errors.New("simulated marker replacement failure")
+		}
+		return os.Rename(source, destination)
+	}
+	if err := installGeoIPDatabaseWithRename(stagedPath, databasePath, markerPath, updated, renameFile); err == nil {
+		t.Fatal("marker replacement failure was ignored")
+	}
+	gotDatabase, err := os.ReadFile(databasePath)
+	if err != nil || string(gotDatabase) != "previous database" {
+		t.Fatalf("database after rollback = %q, err=%v; want previous database", gotDatabase, err)
+	}
+	gotMarker, err := os.ReadFile(markerPath)
+	if err != nil || string(gotMarker) != oldMarker {
+		t.Fatalf("marker after rollback = %q, err=%v; want previous marker", gotMarker, err)
+	}
+}
+
+func TestRecoverInterruptedGeoIPUpdateRestoresPriorFiles(t *testing.T) {
+	dir := t.TempDir()
+	rollbackDir := filepath.Join(dir, ".geoip-rollback-test")
+	if err := os.Mkdir(rollbackDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	databasePath := filepath.Join(dir, "user-country.mmdb")
+	markerPath := filepath.Join(dir, "country.last_updated")
+	files := map[string]string{
+		databasePath: "updated database",
+		markerPath:   "2026-12-03T12:00:00Z\n",
+		filepath.Join(rollbackDir, "database.mmdb"):         "previous database",
+		filepath.Join(rollbackDir, "database.last_updated"): "2026-11-01T00:00:00Z\n",
+	}
+	for path, data := range files {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := geoIPRollbackManifest{
+		DatabaseFile:    "user-country.mmdb",
+		MarkerFile:      "country.last_updated",
+		DatabaseExisted: true,
+		MarkerExisted:   true,
+	}
+	if err := writeGeoIPRollbackManifest(rollbackDir, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverInterruptedGeoIPUpdates(dir); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		databasePath: "previous database",
+		markerPath:   "2026-11-01T00:00:00Z\n",
+	} {
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Errorf("recovered %s = %q, err=%v; want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Stat(rollbackDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rollback directory still exists after recovery: err=%v", err)
+	}
+}
+
+func TestStageDatabaseRejectsInvalidMMDBWithoutReplacingLiveFile(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintln(w, "not an MMDB")
 	}))
 	defer server.Close()
 
-	dest := filepath.Join(t.TempDir(), "fixture.mmdb")
-	if err := downloadVerifiedFile(dest, server.URL+"/database", server.URL+"/checksum"); err != nil {
-		t.Fatalf("valid database download failed: %v", err)
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "origin-asn.mmdb")
+	if err := os.WriteFile(dest, []byte("live database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := currentDatabaseSpecs()[0]
+	spec.url = server.URL + "/database"
+	if _, err := stageDatabase(dir, spec, time.Now()); err == nil {
+		t.Fatal("invalid MMDB download was accepted")
 	}
 	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != "live database" {
+		t.Fatalf("invalid download replaced live database: data=%q err=%v", got, err)
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("read installed database: %v", err)
+		t.Fatal(err)
 	}
-	if string(got) != string(content) {
-		t.Fatalf("installed database = %q, want %q", got, content)
+	if len(entries) != 1 || entries[0].Name() != "origin-asn.mmdb" {
+		t.Fatalf("failed stage left temporary files: %v", entries)
 	}
+}
 
-	if err := downloadVerifiedFile(dest, server.URL+"/database", server.URL+"/bad-checksum"); err == nil {
-		t.Fatal("checksum mismatch was accepted")
+func TestValidateDatabaseMetadata(t *testing.T) {
+	now := time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC)
+	valid := maxminddb.Metadata{DatabaseType: "ASN (compat=GeoLite2-ASN)", BuildEpoch: uint(now.Unix()), NodeCount: 1, RecordSize: 28}
+	if err := validateDatabaseMetadata(valid, "ASN (compat=GeoLite2-ASN)", now); err != nil {
+		t.Fatalf("valid MMDB metadata rejected: %v", err)
 	}
-	got, err = os.ReadFile(dest)
-	if err != nil {
-		t.Fatalf("existing verified database was lost after failed download: %v", err)
-	}
-	if string(got) != string(content) {
-		t.Fatalf("existing database changed after checksum failure: %q", got)
+	for _, test := range []struct {
+		name     string
+		metadata maxminddb.Metadata
+	}{
+		{name: "wrong database type", metadata: maxminddb.Metadata{DatabaseType: "Country", BuildEpoch: valid.BuildEpoch, NodeCount: 1, RecordSize: 28}},
+		{name: "missing build time", metadata: maxminddb.Metadata{DatabaseType: valid.DatabaseType, NodeCount: 1, RecordSize: 28}},
+		{name: "missing node count", metadata: maxminddb.Metadata{DatabaseType: valid.DatabaseType, BuildEpoch: valid.BuildEpoch, RecordSize: 28}},
+		{name: "unsupported record size", metadata: maxminddb.Metadata{DatabaseType: valid.DatabaseType, BuildEpoch: valid.BuildEpoch, NodeCount: 1, RecordSize: 16}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := validateDatabaseMetadata(test.metadata, valid.DatabaseType, now); err == nil {
+				t.Fatal("invalid MMDB metadata was accepted")
+			}
+		})
 	}
 }
 
@@ -61,7 +154,7 @@ func TestNewGeoIPService(t *testing.T) {
 	if err := os.MkdirAll(geoipDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb", "iptoasn-country.mmdb", "iptoasn-asn.mmdb"} {
+	for _, name := range []string{"dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb", "user-country.mmdb", "origin-asn.mmdb"} {
 		if err := os.WriteFile(filepath.Join(geoipDir, name), []byte("invalid database"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +165,37 @@ func TestNewGeoIPService(t *testing.T) {
 	}
 	if svc.IsGeoIPAvailable() {
 		t.Fatal("service with invalid local databases must be unavailable")
+	}
+}
+
+func TestDatabaseHealthStatusUsesPerDatabaseUpdateMarker(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, time.December, 3, 12, 0, 0, 0, time.UTC)
+	s := &GeoIPService{dataDir: dir, available: true, loaded: map[string]bool{"asn": true}}
+	if err := os.WriteFile(filepath.Join(dir, "origin-asn.mmdb"), []byte("loaded"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "asn.last_updated")
+	if err := writeUpdateMarker(marker, now.Add(-20*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.DatabaseHealthStatus("asn", 21*24*time.Hour, now); got != "ok" {
+		t.Fatalf("fresh database status = %q, want ok", got)
+	}
+	if err := writeUpdateMarker(marker, now.Add(-22*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.DatabaseHealthStatus("asn", 21*24*time.Hour, now); got != "degraded" {
+		t.Fatalf("stale database status = %q, want degraded", got)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.DatabaseHealthStatus("asn", 21*24*time.Hour, now); got != "degraded" {
+		t.Fatalf("missing marker status = %q, want degraded", got)
+	}
+	if got := s.DatabaseHealthStatus("unknown", 21*24*time.Hour, now); got != "error" {
+		t.Fatalf("unknown database status = %q, want error", got)
 	}
 }
 

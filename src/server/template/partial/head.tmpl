@@ -34,19 +34,19 @@
     {{if .TwitterHandle}}<meta name="twitter:site" content="{{.TwitterHandle}}">{{end}}
     {{if .TwitterCreator}}<meta name="twitter:creator" content="{{.TwitterCreator}}">{{end}}
     {{end}}
-    <link rel="stylesheet" href="{{.BaseURL}}/static/css/common.css?v={{.AssetStamp}}">
-    {{if .RuntimeCSS}}<link rel="stylesheet" href="{{.BaseURL}}/static/css/runtime.css?v={{.RuntimeCSSStamp}}">{{end}}
-    <link rel="stylesheet" href="{{.BaseURL}}/static/css/components.css?v={{.AssetStamp}}">
-    <link rel="stylesheet" href="{{.BaseURL}}/static/css/public.css?v={{.AssetStamp}}">
-    {{if .SwaggerUI}}<link rel="stylesheet" href="{{.BaseURL}}/server/docs/swagger/theme.css">{{end}}
-    {{if .GraphiQLUI}}<link rel="stylesheet" href="{{.BaseURL}}/server/docs/graphql/theme.css">{{end}}
-    <link rel="icon" type="image/png" href="{{.Favicon16URL}}" sizes="16x16">
-    <link rel="icon" type="image/png" href="{{.FaviconURL}}" sizes="32x32">
-    <link rel="icon" type="image/png" href="{{.Favicon48URL}}" sizes="48x48">
-    <link rel="icon" type="image/png" href="{{.Favicon192URL}}" sizes="192x192">
-    <link rel="icon" type="image/png" href="{{.Favicon512URL}}" sizes="512x512">
-    <link rel="apple-touch-icon" href="{{.AppleTouchIconURL}}">
-    <link rel="manifest" href="{{.BaseURL}}/manifest.json">
+    <link rel="stylesheet" href="{{path "/static/css/common.css"}}?v={{.AssetStamp}}">
+    {{if .RuntimeCSS}}<link rel="stylesheet" href="{{path "/static/css/runtime.css"}}?v={{.RuntimeCSSStamp}}">{{end}}
+    <link rel="stylesheet" href="{{path "/static/css/components.css"}}?v={{.AssetStamp}}">
+    <link rel="stylesheet" href="{{path "/static/css/public.css"}}?v={{.AssetStamp}}">
+    {{if .SwaggerUI}}<link rel="stylesheet" href="{{path "/server/docs/swagger/theme.css"}}">{{end}}
+    {{if .GraphiQLUI}}<link rel="stylesheet" href="{{path "/server/docs/graphql/theme.css"}}">{{end}}
+    <link rel="icon" type="image/png" href="{{path .Favicon16URL}}" sizes="16x16">
+    <link rel="icon" type="image/png" href="{{path .FaviconURL}}" sizes="32x32">
+    <link rel="icon" type="image/png" href="{{path .Favicon48URL}}" sizes="48x48">
+    <link rel="icon" type="image/png" href="{{path .Favicon192URL}}" sizes="192x192">
+    <link rel="icon" type="image/png" href="{{path .Favicon512URL}}" sizes="512x512">
+    <link rel="apple-touch-icon" href="{{path .AppleTouchIconURL}}">
+    <link rel="manifest" href="{{path "/manifest.json"}}">
     <meta name="theme-color" content="{{.ThemeColor}}">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">

@@ -5,12 +5,12 @@
 {{end}}
 
 {{define "nav-links"}}
-    <a href="{{.BaseURL}}/" class="nav-link{{if eq .CanonicalURL (printf "%s/" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.home"}}</a>
-    <a href="{{.BaseURL}}/airports" class="nav-link{{if eq .CanonicalURL (printf "%s/airports" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/airports" .BaseURL)}}aria-current="page"{{end}}>{{t "airport_list.title"}}</a>
-    <a href="{{.BaseURL}}/airports/search" class="nav-link{{if eq .CanonicalURL (printf "%s/airports/search" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/airports/search" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.search"}}</a>
-    <a href="{{.BaseURL}}/airports/nearby" class="nav-link{{if eq .CanonicalURL (printf "%s/airports/nearby" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/airports/nearby" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.nearby"}}</a>
-    <a href="{{.BaseURL}}/stats" class="nav-link{{if eq .CanonicalURL (printf "%s/stats" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/stats" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.statistics"}}</a>
-    <a href="{{.BaseURL}}/geoip" class="nav-link{{if eq .CanonicalURL (printf "%s/geoip" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/geoip" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.geoip"}}</a>
+    <a href="{{path "/"}}" class="nav-link{{if eq .CanonicalURL (printf "%s/" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.home"}}</a>
+    <a href="{{path "/airports"}}" class="nav-link{{if eq .CanonicalURL (printf "%s/airports" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/airports" .BaseURL)}}aria-current="page"{{end}}>{{t "airport_list.title"}}</a>
+    <a href="{{path "/airports/search"}}" class="nav-link{{if eq .CanonicalURL (printf "%s/airports/search" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/airports/search" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.search"}}</a>
+    <a href="{{path "/airports/nearby"}}" class="nav-link{{if eq .CanonicalURL (printf "%s/airports/nearby" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/airports/nearby" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.nearby"}}</a>
+    <a href="{{path "/stats"}}" class="nav-link{{if eq .CanonicalURL (printf "%s/stats" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/stats" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.statistics"}}</a>
+    <a href="{{path "/geoip"}}" class="nav-link{{if eq .CanonicalURL (printf "%s/geoip" .BaseURL)}} active{{end}}" {{if eq .CanonicalURL (printf "%s/geoip" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.geoip"}}</a>
 {{end}}
 
 {{define "nav-panel"}}

@@ -111,7 +111,7 @@
         <h2 id="health-checked-heading">{{t "health.last_checked"}}</h2>
         <p><time>{{.Timestamp}}</time></p>
         <p>{{t "health.auto_refresh"}}</p>
-        <p><a href="{{.APIBase}}/server/healthz">{{t "health.json"}}</a> · <a href="{{.BaseURL}}/server/healthz" rel="alternate" type="text/plain">{{t "health.text"}}</a></p>
+        <p><a href="{{path (printf "%s/server/healthz" .APIBasePath)}}">{{t "health.json"}}</a> · <a href="{{path "/server/healthz"}}" rel="alternate" type="text/plain">{{t "health.text"}}</a></p>
     </section>
 </div>
 {{end}}

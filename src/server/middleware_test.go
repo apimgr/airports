@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/apimgr/airports/src/config"
 )
 
 // TestSecurityHeaders covers the securityHeaders middleware, including the
@@ -71,6 +73,60 @@ func TestSecurityHeaders(t *testing.T) {
 			}
 			if w.Header().Get("Content-Security-Policy") == "" {
 				t.Error("expected Content-Security-Policy header to be set")
+			}
+		})
+	}
+}
+
+func TestSecurityHeadersCSPProtocolAndDiscoveredOrigins(t *testing.T) {
+	t.Setenv("DOMAIN", "configured.example.test")
+	s := newTestServer(t)
+	s.proxyCIDRs = newTrustedProxyCIDRCache(func() *config.ApplicationConfig { return s.config })
+	s.configureURLResolver(s.config)
+	for _, test := range []struct {
+		name          string
+		url           string
+		remoteAddr    string
+		forwardedFor  string
+		forwardedTo   string
+		forwardedHost string
+		wantUpgrade   bool
+		wantOrigin    string
+		omitOrigin    string
+	}{
+		{name: "plain http", url: "http://airports.example.test/", wantOrigin: "http://configured.example.test", omitOrigin: "https://attacker.example.test"},
+		{name: "direct https", url: "https://airports.example.test/", wantUpgrade: true, wantOrigin: "https://configured.example.test"},
+		{name: "trusted proxy https", url: "http://airports.example.test/", remoteAddr: "10.0.0.5:443", forwardedFor: "203.0.113.5", forwardedTo: "https", forwardedHost: "proxy.example.test", wantUpgrade: true, wantOrigin: "https://configured.example.test"},
+		{name: "untrusted forwarded host", url: "http://airports.example.test/", remoteAddr: "203.0.113.8:443", forwardedFor: "203.0.113.5", forwardedTo: "https", forwardedHost: "attacker.example.test", wantOrigin: "http://configured.example.test", omitOrigin: "https://attacker.example.test"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, test.url, nil)
+			if test.remoteAddr != "" {
+				request.RemoteAddr = test.remoteAddr
+			}
+			if test.forwardedFor != "" {
+				request.Header.Set("X-Forwarded-For", test.forwardedFor)
+			}
+			if test.forwardedTo != "" {
+				request.Header.Set("X-Forwarded-Proto", test.forwardedTo)
+			}
+			if test.forwardedHost != "" {
+				request.Header.Set("X-Forwarded-Host", test.forwardedHost)
+			}
+			response := httptest.NewRecorder()
+			handler := trustedClientIPFromCIDRSource(s.proxyCIDRs.CIDRs)(trustedBaseURLMiddlewareWithCIDRSource(s.config.Server.BaseURL, s.proxyCIDRs.CIDRs)(s.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))))
+			handler.ServeHTTP(response, request)
+			policy := response.Header().Get("Content-Security-Policy")
+			if got := strings.Contains(policy, "upgrade-insecure-requests"); got != test.wantUpgrade {
+				t.Errorf("upgrade-insecure-requests present = %t, want %t; CSP=%q", got, test.wantUpgrade, policy)
+			}
+			if !strings.Contains(policy, test.wantOrigin) {
+				t.Errorf("CSP connect-src is missing %q: %q", test.wantOrigin, policy)
+			}
+			if test.omitOrigin != "" && strings.Contains(policy, test.omitOrigin) {
+				t.Errorf("CSP connect-src contains untrusted origin %q: %q", test.omitOrigin, policy)
 			}
 		})
 	}

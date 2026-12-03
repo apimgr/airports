@@ -68,6 +68,16 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Verify generated API snapshots
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/airports"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/forgejo-devel-api-XXXXXX")
+          trap 'rm -r -- "$RUN_DIR"' EXIT
+          mkdir -p "$RUN_DIR/generated-api"
+          go run ./src/swagger/cmd/openapi-gen -output "$RUN_DIR/generated-api/openapi.json" -graphql-output "$RUN_DIR/generated-api/schema.graphql"
+          cmp -- src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
+          cmp -- src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
 
       - name: Set build info
         run: |

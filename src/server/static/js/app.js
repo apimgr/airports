@@ -597,21 +597,40 @@ function quickSearch(event) {
     }, 300);
 }
 
-function detectLocation() {
+function detectLocation(fallbackURL) {
     fetch(API_BASE + '/geoip/airports/nearby')
-        .then(function(r) { return r.json(); })
+        .then(function(r) {
+            if (!r.ok) throw new Error('GeoIP lookup failed');
+            return r.json();
+        })
         .then(function(data) {
-            if (data.ok !== false && data.data) {
-                const loc = data.data.location;
-                const nearbyHref = appPath('/airports/nearby?lat=' + loc.latitude + '&lon=' + loc.longitude);
-                showModal(translate('geoip.your_location'),
-                    '<p><strong>' + escapeHtml(translate('geoip.ip_label')) + ':</strong> ' + escapeHtml(loc.ip) + '</p>' +
-                    '<p><strong>' + escapeHtml(translate('ui.location')) + ':</strong> ' + escapeHtml(loc.city || translate('ui.unknown')) + ', ' + escapeHtml(loc.country_name || loc.country) + '</p>' +
-                    '<p><strong>' + escapeHtml(translate('geoip.latitude_label')) + ' / ' + escapeHtml(translate('geoip.longitude_label')) + ':</strong> ' + escapeHtml(loc.latitude.toFixed(4)) + ', ' + escapeHtml(loc.longitude.toFixed(4)) + '</p>' +
-                    '<p><strong>' + escapeHtml(translate('geoip.nearby_heading')) + ':</strong> ' + escapeHtml(data.data.nearby_airports.length) + '</p>' +
-                    '<button data-action="navigate" data-href="' + escapeHtml(nearbyHref) + '">' + escapeHtml(translate('ui.view_nearby_airports')) + '</button>'
-                );
-            }
+            if (data.ok === false || !data.data || !data.data.location) throw new Error('GeoIP lookup unavailable');
+            const loc = data.data.location;
+            const nearbyAirports = Array.isArray(data.data.nearby_airports) ? data.data.nearby_airports : [];
+            const nearbyHref = appPath('/airports/nearby?lat=' + loc.latitude + '&lon=' + loc.longitude);
+            const nearbyList = nearbyAirports.length > 0
+                ? '<ul class="results-list">' + nearbyAirports.map(function(airport) {
+                    const airportHref = appPath('/airports/' + encodeURIComponent(airport.icao));
+                    const codes = airport.icao + (airport.iata ? ' / ' + airport.iata : '');
+                    const location = [airport.city, airport.country].filter(Boolean).join(', ');
+                    return '<li><a class="quick-result-item" href="' + escapeHtml(airportHref) + '">' +
+                        '<strong class="airport-header-title">' + escapeHtml(codes) + '</strong>' +
+                        '<span class="airport-name">' + escapeHtml(airport.name) + '</span>' +
+                        '<span class="result-location">' + escapeHtml(location) + '</span>' +
+                        '<span class="airport-dist">' + escapeHtml(airport.distance) + ' ' + escapeHtml(airport.distance_unit) + '</span>' +
+                        '</a></li>';
+                }).join('') + '</ul>'
+                : '<p>' + escapeHtml(translate('geoip.no_nearby_airports')) + '</p>';
+            showModal(translate('geoip.your_location'),
+                '<p><strong>' + escapeHtml(translate('geoip.ip_label')) + ':</strong> ' + escapeHtml(loc.ip) + '</p>' +
+                '<p><strong>' + escapeHtml(translate('ui.location')) + ':</strong> ' + escapeHtml(loc.city || translate('ui.unknown')) + ', ' + escapeHtml(loc.country_name || loc.country) + '</p>' +
+                '<p><strong>' + escapeHtml(translate('geoip.latitude_label')) + ' / ' + escapeHtml(translate('geoip.longitude_label')) + ':</strong> ' + escapeHtml(loc.latitude.toFixed(4)) + ', ' + escapeHtml(loc.longitude.toFixed(4)) + '</p>' +
+                '<h3>' + escapeHtml(translate('geoip.nearby_heading')) + '</h3>' + nearbyList +
+                '<button data-action="navigate" data-href="' + escapeHtml(nearbyHref) + '">' + escapeHtml(translate('ui.view_nearby_airports')) + '</button>'
+            );
+        })
+        .catch(function() {
+            if (fallbackURL) window.location = fallbackURL;
         });
 }
 
@@ -794,7 +813,7 @@ function dispatchAction(action, target) {
             if (href) window.location = href;
             break;
         case 'detect-location':
-            detectLocation();
+            detectLocation(target.getAttribute('href'));
             break;
         case 'view-airport':
             const code = target.getAttribute('data-code');
@@ -835,6 +854,7 @@ function showCookiePreferences() {
 document.addEventListener('click', function(e) {
     const actionTarget = e.target.closest('[data-action]');
     if (actionTarget) {
+        if (actionTarget.tagName === 'A' && actionTarget.getAttribute('data-action') === 'detect-location') e.preventDefault();
         dispatchAction(actionTarget.getAttribute('data-action'), actionTarget);
     }
 

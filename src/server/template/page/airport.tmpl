@@ -92,7 +92,7 @@
 <div class="error-page">
     <h1 class="page-title">❌ {{t "airport.not_found_title"}}</h1>
     <p>{{tf "airport.not_found_body" "code" .Code}}</p>
-    <button data-action="navigate" data-href="{{.BaseURL}}/airports/search">{{t "airport.search_airports_button"}}</button>
+    <a class="btn btn-primary" href="{{path "/airports/search"}}">{{t "airport.search_airports_button"}}</a>
 </div>
 {{end}}
 </div>

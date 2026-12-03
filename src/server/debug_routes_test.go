@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apimgr/airports/src/common/i18n"
 	"github.com/apimgr/airports/src/mode"
 )
 
@@ -91,6 +92,20 @@ func TestDebugRoutesRequireOperatorTokenAndHaveNoAPIAliases(t *testing.T) {
 		server.router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusNotFound {
 			t.Errorf("debug alias %s status = %d, want %d", path, response.Code, http.StatusNotFound)
+		}
+	}
+}
+
+func TestDebugComponentGalleryUsesRequestLanguage(t *testing.T) {
+	server := contactTestServer(t)
+	request := httptest.NewRequest(http.MethodGet, "/debug/components", nil)
+	request.Header.Set("Accept", "text/html")
+	request = request.WithContext(i18n.SetLanguage(request.Context(), "fr"))
+	response := httptest.NewRecorder()
+	server.handleDebugComponents(response, request)
+	for _, want := range []string{"<html lang=\"fr\"", "Galerie de composants", "Boutons"} {
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), want) {
+			t.Errorf("French component gallery response (%d) is missing %q", response.Code, want)
 		}
 	}
 }

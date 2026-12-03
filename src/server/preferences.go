@@ -81,18 +81,24 @@ func (s *Server) sameRequestOrigin(r *http.Request, parsed *url.URL) bool {
 
 func (s *Server) handleServerPreferencesSave(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
-	if theme := strings.TrimSpace(r.FormValue("theme")); validThemes[theme] {
-		s.setPreferenceCookie(w, r, themeCookieName, theme, preferenceCookieAge)
-	}
-	if lang := strings.TrimSpace(r.FormValue("lang")); lang != "" && lang != "auto" {
-		if normalized := normalizePreferenceLanguage(lang); normalized != "" {
-			s.setPreferenceCookie(w, r, i18n.LanguageCookieName, normalized, preferenceCookieAge)
+	if !privacyOptOut(r) {
+		if theme := strings.TrimSpace(r.FormValue("theme")); validThemes[theme] {
+			s.setPreferenceCookie(w, r, themeCookieName, theme, preferenceCookieAge)
 		}
-	} else if r.FormValue("lang") == "auto" {
-		s.setPreferenceCookie(w, r, i18n.LanguageCookieName, "", -1)
+		if lang := strings.TrimSpace(r.FormValue("lang")); lang != "" && lang != "auto" {
+			if normalized := normalizePreferenceLanguage(lang); normalized != "" {
+				s.setPreferenceCookie(w, r, i18n.LanguageCookieName, normalized, preferenceCookieAge)
+			}
+		} else if r.FormValue("lang") == "auto" {
+			s.setPreferenceCookie(w, r, i18n.LanguageCookieName, "", -1)
+		}
 	}
 	if r.FormValue("consent_form") == "1" {
 		state := ConsentState{Essential: true, Preferences: r.FormValue("consent_preferences") == "true", Analytics: r.FormValue("consent_analytics") == "true", Timestamp: time.Now().Unix()}
+		if privacyOptOut(r) {
+			state.Preferences = false
+			state.Analytics = false
+		}
 		if !s.config.Server.Privacy.Cookies.Preferences.Enabled {
 			state.Preferences = false
 		}
@@ -326,6 +332,9 @@ func parsePreferenceImport(direct url.Values, code string) url.Values {
 }
 
 func (s *Server) applyPreferenceValues(w http.ResponseWriter, r *http.Request, values url.Values) ([]string, []string) {
+	if privacyOptOut(r) {
+		return nil, sortedPreferenceKeys(values)
+	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
@@ -376,6 +385,15 @@ func (s *Server) applyPreferenceValues(w http.ResponseWriter, r *http.Request, v
 		}
 	}
 	return applied, ignored
+}
+
+func sortedPreferenceKeys(values url.Values) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func normalizePreferenceLanguage(value string) string {

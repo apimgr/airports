@@ -67,7 +67,7 @@ var pageFiles = map[string]string{
 }
 
 var pageTitleTranslationKeys = map[string]string{
-	"home":                    "home.title",
+	"home":                    "homepage.title",
 	"airport_list":            "airport_list.title",
 	"search":                  "search.title",
 	"nearby":                  "nearby.title",
@@ -122,6 +122,7 @@ var i18nPlaceholderFuncs = template.FuncMap{
 	"nextTheme":          func(string) string { return "dark" },
 	"themeLabel":         func(string) string { return "" },
 	"path":               func(string) string { return "" },
+	"pathSet":            func(string) string { return "" },
 	"operatorHTML":       func(string) template.HTML { return "" },
 	"operatorContentSet": func(string) bool { return false },
 	"markdownToHTML": func(source string) template.HTML {
@@ -510,6 +511,9 @@ func (s *Server) injectCommonTemplateData(r *http.Request, m map[string]interfac
 	if _, exists := m["APIBase"]; !exists {
 		m["APIBase"] = strings.TrimSuffix(RequestBaseURL(r), "/") + s.APIBasePath()
 	}
+	if _, exists := m["APIBasePath"]; !exists {
+		m["APIBasePath"] = s.APIBasePath()
+	}
 	if _, exists := m["APIBaseURL"]; !exists {
 		m["APIBaseURL"] = strings.TrimSuffix(s.publicBaseURL(r), "/") + s.APIBasePath()
 	}
@@ -621,13 +625,7 @@ func (s *Server) brandingAssetURL(r *http.Request, value, fallback string) strin
 	if strings.HasPrefix(path, "data:") {
 		return path
 	}
-	if s.urlResolver != nil {
-		resolved, err := url.Parse(s.urlResolver.BuildURL(r, path))
-		if err == nil {
-			return resolved.EscapedPath()
-		}
-	}
-	return strings.TrimSuffix(RequestBaseURL(r), "/") + path
+	return path
 }
 
 func (s *Server) brandingAssetVariantURL(r *http.Request, value, fallback string, width int) string {
@@ -795,6 +793,36 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 	if err != nil {
 		return err
 	}
+	templatePath := func(value string) string {
+		if s.urlResolver == nil {
+			return value
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || strings.HasPrefix(strings.ToLower(value), "data:") {
+			return value
+		}
+		if parsed.IsAbs() {
+			requestOrigin, originErr := url.Parse(s.urlResolver.BuildURL(r, ""))
+			if originErr != nil || !strings.EqualFold(parsed.Scheme, requestOrigin.Scheme) || !strings.EqualFold(parsed.Host, requestOrigin.Host) {
+				return value
+			}
+		} else if parsed.Host != "" {
+			return value
+		}
+		path := parsed.EscapedPath()
+		basePath := RequestBaseURL(r)
+		if basePath != "/" && (path == basePath || strings.HasPrefix(path, basePath+"/")) {
+			path = strings.TrimPrefix(path, basePath)
+			if path == "" {
+				path = "/"
+			}
+		}
+		resolved, err := url.Parse(s.urlResolver.BuildURL(r, path+templateURLSuffix(parsed)))
+		if err != nil {
+			return value
+		}
+		return resolved.EscapedPath() + templateURLSuffix(resolved)
+	}
 	clone = clone.Funcs(template.FuncMap{
 		"markdownToHTML": func(source string) template.HTML {
 			body := renderOperatorMarkdown(source)
@@ -856,15 +884,18 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 			}
 			return i18n.TranslateText(lang, "theme."+theme)
 		},
-		"path": func(path string) string {
-			if s.urlResolver == nil {
-				return path
+		"path": templatePath,
+		"pathSet": func(srcSet string) string {
+			candidates := strings.Split(srcSet, ",")
+			for index, candidate := range candidates {
+				parts := strings.Fields(strings.TrimSpace(candidate))
+				if len(parts) == 0 || s.urlResolver == nil {
+					continue
+				}
+				parts[0] = templatePath(parts[0])
+				candidates[index] = strings.Join(parts, " ")
 			}
-			resolved, err := url.Parse(s.urlResolver.BuildURL(r, path))
-			if err != nil {
-				return path
-			}
-			return resolved.EscapedPath()
+			return strings.Join(candidates, ", ")
 		},
 		"operatorHTML": func(name string) template.HTML {
 			return s.operatorHTML(r, name)
@@ -936,6 +967,17 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		log.Printf("executeTemplateStatus: writing %q failed after headers sent: %v", page, err)
 	}
 	return nil
+}
+
+func templateURLSuffix(parsed *url.URL) string {
+	suffix := ""
+	if parsed.RawQuery != "" {
+		suffix += "?" + parsed.RawQuery
+	}
+	if parsed.Fragment != "" {
+		suffix += "#" + parsed.EscapedFragment()
+	}
+	return suffix
 }
 
 func routePathOrAliasMatches(route Route, path string) bool {

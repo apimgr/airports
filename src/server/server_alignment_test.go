@@ -53,6 +53,42 @@ func TestServerPageAPIContracts(t *testing.T) {
 	}
 }
 
+func TestTemplatePathAndSrcsetRespectBasePathAndSuffix(t *testing.T) {
+	s := newTestServer(t)
+	s.urlResolver = urlvars.NewURLResolverManager(urlvars.URLResolverOptions{
+		DomainEnv: "airports.example.com",
+		BaseURL:   RequestBaseURL,
+	})
+	request := httptest.NewRequest(http.MethodGet, "http://airports.example.com/edge/server/about", nil)
+	request.RemoteAddr = "127.0.0.1:4321"
+	request.Header.Set("Accept", "text/html")
+	request.Header.Set("X-Forwarded-Prefix", "/edge")
+	data := map[string]interface{}{
+		"Repo":        "http://airports.example.com/edge/source?q=1#readme",
+		"Tagline":     "",
+		"Description": "",
+		"Features":    []string{},
+		"License":     "MIT",
+		"Version":     "test",
+		"LogoURL":     "http://airports.example.com/edge/assets/logo.png?v=2#brand",
+		"LogoSrcSet":  "http://airports.example.com/edge/assets/logo-small.png?v=1#small 50w, /edge/assets/logo-large.png 200w",
+	}
+	handler := TrustedBaseURLMiddleware("/", "127.0.0.0/8")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.renderTemplate(w, r, "server_about", data)
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	for _, want := range []string{
+		"href=\"/edge/source?q=1#readme\"",
+		"src=\"/edge/assets/logo.png?v=2#brand\"",
+		"srcset=\"/edge/assets/logo-small.png?v=1#small 50w, /edge/assets/logo-large.png 200w\"",
+	} {
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), want) {
+			t.Errorf("base-path template response (%d) is missing %q", response.Code, want)
+		}
+	}
+}
+
 func TestDefaultAboutAPIIsIDEADerivedAndProjectSpecific(t *testing.T) {
 	s := newTestServer(t)
 	w := httptest.NewRecorder()

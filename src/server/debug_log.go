@@ -42,6 +42,7 @@ func (s *Server) debugMiddleware(next http.Handler) http.Handler {
 		}
 
 		wrapped := &debugResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		wrapped.started = started
 		if debugConfig.LogBodies {
 			wrapped.bodyLimit = debugBodyLogLimit(debugConfig.MaxBodyLogSize)
 		}
@@ -116,6 +117,7 @@ func (s *Server) debugOptionEnabled(enabled func(config.DebugConfig) bool) bool 
 
 type debugResponseWriter struct {
 	http.ResponseWriter
+	started       time.Time
 	status        int
 	size          int
 	bodyLimit     int64
@@ -125,10 +127,19 @@ type debugResponseWriter struct {
 
 func (w *debugResponseWriter) WriteHeader(status int) {
 	w.status = status
+	w.setServerTiming()
 	w.ResponseWriter.WriteHeader(status)
 }
 
+func (w *debugResponseWriter) setServerTiming() {
+	if w.started.IsZero() || w.Header().Get("Server-Timing") != "" {
+		return
+	}
+	w.Header().Set("Server-Timing", "total;dur="+strconv.FormatFloat(float64(time.Since(w.started))/float64(time.Millisecond), 'f', 1, 64))
+}
+
 func (w *debugResponseWriter) Write(data []byte) (int, error) {
+	w.setServerTiming()
 	n, err := w.ResponseWriter.Write(data)
 	w.size += n
 	if w.bodyLimit > 0 && len(w.body) <= int(w.bodyLimit) {

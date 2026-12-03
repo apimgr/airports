@@ -210,7 +210,7 @@ func (m *SSLManager) obtainDNS01Certificate(domains []string) (*tls.Certificate,
 
 // RenewIfNeeded proactively triggers Let's Encrypt issuance/renewal checks
 // for the given domains, per AI.md PART 22's daily ssl_renewal scheduled
-// task (auto-renew app-managed certs 7 days before expiry). Only applies
+// task (auto-renew app-managed certs when 30 days or fewer remain). Only applies
 // to app-managed autocert certificates — certs found under
 // /etc/letsencrypt/live/** (certbot-managed) or manually placed certs are
 // never touched here, per PART 22 "never auto-renew certs found under
@@ -231,12 +231,12 @@ func (m *SSLManager) RenewIfNeeded(domains []string) (bool, error) {
 	}
 
 	if dns01Active {
-		if time.Until(dns01Expiry) > 7*24*time.Hour {
+		if time.Until(dns01Expiry) > 30*24*time.Hour {
 			return false, nil
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if time.Until(m.dns01Expiry) > 7*24*time.Hour {
+		if time.Until(m.dns01Expiry) > 30*24*time.Hour {
 			return false, nil
 		}
 		if _, err := m.obtainDNS01Certificate(domains); err != nil {

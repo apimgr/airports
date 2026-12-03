@@ -114,7 +114,7 @@ func newFakeGeoIPSource() *fakeGeoIPSource {
 	}
 }
 
-// TestQueryHandler_AirportQuery covers the `airport(code:)` resolver path,
+// TestQueryHandler_AirportQuery covers the `airport(ident:)` resolver path,
 // both found and not-found cases.
 func TestQueryHandler_AirportQuery(t *testing.T) {
 	src := newFakeSource()
@@ -128,13 +128,13 @@ func TestQueryHandler_AirportQuery(t *testing.T) {
 	}{
 		{
 			name:       "found",
-			query:      `{"query":"query { airport(code: \"KJFK\") { icao name } }"}`,
+			query:      `{"query":"query { airport(ident: \"KJFK\") { icao name } }"}`,
 			wantStatus: http.StatusOK,
 			wantError:  false,
 		},
 		{
 			name:       "not found",
-			query:      `{"query":"query { airport(code: \"ZZZZ\") { icao } }"}`,
+			query:      `{"query":"query { airport(ident: \"ZZZZ\") { icao } }"}`,
 			wantStatus: http.StatusOK,
 			wantError:  true,
 		},
@@ -166,9 +166,9 @@ func TestQueryHandler_AirportQuery(t *testing.T) {
 
 func TestQueryHandler_GetQueryAndVariables(t *testing.T) {
 	values := url.Values{
-		"query":         {`query Airport($code: String!) { airport(code: $code) { icao name } }`},
+		"query":         {`query Airport($ident: String!) { airport(ident: $ident) { icao name } }`},
 		"operationName": {"Airport"},
-		"variables":     {`{"code":"KJFK"}`},
+		"variables":     {`{"ident":"KJFK"}`},
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/graphql?"+values.Encode(), nil)
 	rec := httptest.NewRecorder()
@@ -186,17 +186,17 @@ func TestQueryHandler_GetQueryAndVariables(t *testing.T) {
 }
 
 func TestApplyGraphQLVariablesPreservesDeclarationsCommentsAndStrings(t *testing.T) {
-	query := "query Airport($code: String!, $unused: Boolean = false) { airport(code: $code) { icao } } # $comment\n"
-	query += `query Literal { airport(code: "$not_a_variable") { icao } }`
-	got, err := applyGraphQLVariables(query, map[string]interface{}{"code": "KJFK"})
+	query := "query Airport($ident: String!, $unused: Boolean = false) { airport(ident: $ident) { icao } } # $comment\n"
+	query += `query Literal { airport(ident: "$not_a_variable") { icao } }`
+	got, err := applyGraphQLVariables(query, map[string]interface{}{"ident": "KJFK"})
 	if err != nil {
 		t.Fatalf("apply variables: %v", err)
 	}
 	for _, want := range []string{
-		"query Airport($code: String!, $unused: Boolean = false)",
-		`airport(code: "KJFK")`,
+		"query Airport($ident: String!, $unused: Boolean = false)",
+		`airport(ident: "KJFK")`,
 		"# $comment",
-		`airport(code: "$not_a_variable")`,
+		`airport(ident: "$not_a_variable")`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("bound query %q does not contain %q", got, want)
@@ -205,7 +205,7 @@ func TestApplyGraphQLVariablesPreservesDeclarationsCommentsAndStrings(t *testing
 }
 
 func TestApplyGraphQLVariablesRejectsMissingUsedVariable(t *testing.T) {
-	if _, err := applyGraphQLVariables(`{ airport(code: $code) { icao } }`, nil); err == nil {
+	if _, err := applyGraphQLVariables(`{ airport(ident: $ident) { icao } }`, nil); err == nil {
 		t.Fatal("missing used variable was accepted")
 	}
 }
@@ -214,12 +214,15 @@ func TestQueryHandler_GetMissingQueryReturnsUsageError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/graphql", nil)
 	rec := httptest.NewRecorder()
 	QueryHandler(newFakeSource(), newFakeGeoIPSource()).ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "errors") {
-		t.Fatalf("GET without query = %d %s, want a short usage error", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Missing required query parameter: query") {
+		t.Fatalf("GET without query = %d %s, want a 422 usage error", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/graphql-response+json" {
+		t.Fatalf("GET without query Content-Type = %q, want application/graphql-response+json", got)
 	}
 }
 
-// TestQueryHandler_NearbyQuery covers the `nearby(lat:, lon:, radius:)`
+// TestQueryHandler_NearbyQuery covers the `nearbyAirports(lat:, lon:, radius:)`
 // resolver, including the default-radius branch and the missing-lon error.
 func TestQueryHandler_NearbyQuery(t *testing.T) {
 	src := newFakeSource()
@@ -233,20 +236,20 @@ func TestQueryHandler_NearbyQuery(t *testing.T) {
 	}{
 		{
 			name:       "lat and lon and radius",
-			query:      `{"query":"query { nearby(lat: 40.64, lon: -73.78, radius: 25) { icao distance } }"}`,
+			query:      `{"query":"query { nearbyAirports(lat: 40.64, lon: -73.78, radius: 25) { icao distance } }"}`,
 			wantStatus: http.StatusOK,
 			wantError:  false,
 		},
 		{
 			name:       "lat and lon without radius uses default",
-			query:      `{"query":"query { nearby(lat: 40.64, lon: -73.78) { icao } }"}`,
+			query:      `{"query":"query { nearbyAirports(lat: 40.64, lon: -73.78) { icao } }"}`,
 			wantStatus: http.StatusOK,
 			wantError:  false,
 		},
 		{
 			name:       "lat without lon is an error",
-			query:      `{"query":"query { nearby(lat: 40.64) { icao } }"}`,
-			wantStatus: http.StatusBadRequest,
+			query:      `{"query":"query { nearbyAirports(lat: 40.64) { icao } }"}`,
+			wantStatus: http.StatusOK,
 			wantError:  true,
 		},
 	}
@@ -286,7 +289,7 @@ func TestQueryHandler_Errors(t *testing.T) {
 		{"malformed json", `{"query":`, http.StatusBadRequest},
 		{"empty query", `{"query":"   "}`, http.StatusBadRequest},
 		{"missing query field", `{}`, http.StatusBadRequest},
-		{"unknown field rejected", `{"query":"{ airport(code: \"KJFK\") }","bogus":1}`, http.StatusBadRequest},
+		{"unknown field rejected", `{"query":"{ airport(ident: \"KJFK\") }","bogus":1}`, http.StatusBadRequest},
 		{"unsupported query", `{"query":"{ somethingElse }"}`, http.StatusOK},
 	}
 
@@ -307,7 +310,7 @@ func TestQueryHandler_Errors(t *testing.T) {
 func TestQueryHandler_ContentType(t *testing.T) {
 	src := newFakeSource()
 	h := QueryHandler(src, newFakeGeoIPSource())
-	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(`{"query":"{ airport(code: \"KJFK\") { icao } }"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(`{"query":"{ airport(ident: \"KJFK\") { icao } }"}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
@@ -322,7 +325,7 @@ func TestQueryHandler_ContentType(t *testing.T) {
 func TestQueryHandler_Idempotent(t *testing.T) {
 	src := newFakeSource()
 	h := QueryHandler(src, newFakeGeoIPSource())
-	body := `{"query":"{ airport(code: \"KJFK\") { icao name } }"}`
+	body := `{"query":"{ airport(ident: \"KJFK\") { icao name } }"}`
 
 	var first, second string
 	for i, dst := range []*string{&first, &second} {
@@ -339,7 +342,7 @@ func TestQueryHandler_Idempotent(t *testing.T) {
 	}
 }
 
-// TestQueryHandler_AirportsQuery covers the `airports(limit:, page:)`
+// TestQueryHandler_AirportsQuery covers the operation-derived `airports(limit:, page:)`
 // paginated-list resolver, including the default-args branch.
 func TestQueryHandler_AirportsQuery(t *testing.T) {
 	src := newFakeSource()
@@ -374,13 +377,13 @@ func TestQueryHandler_AirportsQuery(t *testing.T) {
 	}
 }
 
-// TestQueryHandler_SearchQuery covers the `search(q:, limit:, page:)`
+// TestQueryHandler_SearchQuery covers the `searchAirports(q:, limit:, page:)`
 // resolver.
 func TestQueryHandler_SearchQuery(t *testing.T) {
 	src := newFakeSource()
 	h := QueryHandler(src, newFakeGeoIPSource())
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(
-		`{"query":"{ search(q: \"jfk\", limit: 5) { icao } }"}`))
+		`{"query":"{ searchAirports(q: \"jfk\", limit: 5) { icao } }"}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -409,14 +412,14 @@ func TestQueryHandler_WithinQuery(t *testing.T) {
 	}{
 		{
 			name:       "all bounds supplied",
-			query:      `{"query":"{ within(latMin: 40, latMax: 41, lonMin: -74, lonMax: -73) { icao } }"}`,
+			query:      `{"query":"{ airportsWithin(latMin: 40, latMax: 41, lonMin: -74, lonMax: -73) { icao } }"}`,
 			wantStatus: http.StatusOK,
 			wantError:  false,
 		},
 		{
 			name:       "missing bounds is an error",
-			query:      `{"query":"{ within(latMin: 40) { icao } }"}`,
-			wantStatus: http.StatusBadRequest,
+			query:      `{"query":"{ airportsWithin(latMin: 40) { icao } }"}`,
+			wantStatus: http.StatusOK,
 			wantError:  true,
 		},
 	}
@@ -454,14 +457,14 @@ func TestQueryHandler_AutocompleteQuery(t *testing.T) {
 	}{
 		{
 			name:       "valid query",
-			query:      `{"query":"{ autocomplete(q: \"jf\", limit: 5) { icao } }"}`,
+			query:      `{"query":"{ autocompleteAirports(q: \"jf\", limit: 5) { icao } }"}`,
 			wantStatus: http.StatusOK,
 			wantError:  false,
 		},
 		{
 			name:       "too short is an error",
-			query:      `{"query":"{ autocomplete(q: \"j\") { icao } }"}`,
-			wantStatus: http.StatusBadRequest,
+			query:      `{"query":"{ autocompleteAirports(q: \"j\") { icao } }"}`,
+			wantStatus: http.StatusOK,
 			wantError:  true,
 		},
 	}
@@ -505,12 +508,12 @@ func TestQueryHandler_CountriesQuery(t *testing.T) {
 	}
 }
 
-// TestQueryHandler_StatesQuery covers the `states(country:)` resolver.
+// TestQueryHandler_StatesQuery covers the `statesCountry(country:)` resolver.
 func TestQueryHandler_StatesQuery(t *testing.T) {
 	src := newFakeSource()
 	h := QueryHandler(src, newFakeGeoIPSource())
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(
-		`{"query":"{ states(country: \"US\") { name count } }"}`))
+		`{"query":"{ statesCountry(country: \"US\") }"}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -530,7 +533,7 @@ func TestQueryHandler_StatsQuery(t *testing.T) {
 	src := newFakeSource()
 	h := QueryHandler(src, newFakeGeoIPSource())
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(
-		`{"query":"{ stats { totalAirports countries cities withIata } }"}`))
+		`{"query":"{ airportStats { totalAirports countries cities withIata } }"}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -560,19 +563,24 @@ func TestQueryHandler_GeoIPQuery(t *testing.T) {
 	}{
 		{
 			name:      "known ip",
-			query:     `{"query":"{ geoip(ip: \"1.2.3.4\") { ip country } }"}`,
+			query:     `{"query":"{ geoipLookup(ip: \"1.2.3.4\") { ip country } }"}`,
 			wantError: false,
 		},
 		{
 			name:      "unknown ip",
-			query:     `{"query":"{ geoip(ip: \"9.9.9.9\") { ip } }"}`,
+			query:     `{"query":"{ geoipLookup(ip: \"9.9.9.9\") { ip } }"}`,
 			wantError: true,
 		},
 		{
 			name:       "omitted ip falls back to remote addr",
-			query:      `{"query":"{ geoip { ip } }"}`,
+			query:      `{"query":"{ geoipCaller { ip } }"}`,
 			remoteAddr: "1.2.3.4:5555",
 			wantError:  false,
+		},
+		{
+			name:      "lookup requires an ip argument",
+			query:     `{"query":"{ geoipLookup { ip } }"}`,
+			wantError: true,
 		},
 	}
 	for _, tt := range tests {
@@ -598,13 +606,50 @@ func TestQueryHandler_GeoIPQuery(t *testing.T) {
 	}
 }
 
+func TestQueryHandler_GeoIPAirportsNearby(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(
+		`{"query":"{ geoipAirportsNearby(ip: \"1.2.3.4\", radius: 40, limit: 5, units: \"metric\") { radius radiusUnit units location { ip } nearbyAirports { icao } } }"}`))
+	rec := httptest.NewRecorder()
+	QueryHandler(newFakeSource(), newFakeGeoIPSource()).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var resp response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.Errors) != 0 || resp.Data == nil {
+		t.Fatalf("response = %+v, want GeoIP nearby data", resp)
+	}
+}
+
+func TestQueryHandler_PublicSettings(t *testing.T) {
+	want := map[string]interface{}{"theme": "auto", "cors": []string{}, "metrics": false}
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(
+		`{"query":"{ settings { theme cors metrics } }"}`))
+	rec := httptest.NewRecorder()
+	QueryHandler(newFakeSource(), newFakeGeoIPSource(), QueryOptions{
+		Settings: func() interface{} { return want },
+	}).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var resp response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(resp.Errors) != 0 || resp.Data == nil {
+		t.Fatalf("response = %+v, want settings data", resp)
+	}
+}
+
 // TestQueryHandler_GeoIPNilSource covers the geo == nil fallback path
 // (e.g. GeoIP disabled at startup) — it must report an error, not panic.
 func TestQueryHandler_GeoIPNilSource(t *testing.T) {
 	src := newFakeSource()
 	h := QueryHandler(src, nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString(
-		`{"query":"{ geoip(ip: \"1.2.3.4\") { ip } }"}`))
+		`{"query":"{ geoipLookup(ip: \"1.2.3.4\") { ip } }"}`))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

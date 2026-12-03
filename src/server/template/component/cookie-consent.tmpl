@@ -3,21 +3,21 @@
 <div id="cookie-consent" class="cookie-banner" data-sold="{{.ConsentDataSold}}" data-position="{{.ConsentPosition}}">
     <div class="cookie-banner-content">
         <span class="cookie-message">
-            {{.ConsentMessage}} - <a href="{{.ConsentPolicyURL}}" class="policy-link">{{.ConsentPolicyText}}</a>
+            {{.ConsentMessage}} - <a href="{{path .ConsentPolicyURL}}" class="policy-link">{{.ConsentPolicyText}}</a>
         </span>
         <div class="cookie-buttons">
-            <form method="post" action="{{.BaseURL}}/server/consent" class="cookie-consent-form">
+            <form method="post" action="{{path "/server/consent"}}" class="cookie-consent-form">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 <input type="hidden" name="choice" value="decline">
                 <button type="submit" class="btn btn-decline">{{.ConsentDeclineText}}</button>
             </form>
-            <form method="post" action="{{.BaseURL}}/server/consent" class="cookie-consent-form">
+            <form method="post" action="{{path "/server/consent"}}" class="cookie-consent-form">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 <input type="hidden" name="choice" value="accept">
                 <button type="submit" class="btn btn-accept">{{.ConsentAcceptText}}</button>
             </form>
             {{if .ConsentShowPreferences}}
-            <form method="post" action="{{.BaseURL}}/server/consent" class="cookie-preferences-form cookie-consent-form">
+        <form method="post" action="{{path "/server/consent"}}" class="cookie-preferences-form cookie-consent-form">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 <input type="hidden" name="choice" value="save">
                 <label class="check"><input class="check-box" type="checkbox" name="preferences" value="true" {{if .ConsentPreferences}}checked{{end}} {{if not .PreferencesCategoryEnabled}}disabled{{end}}><span class="check-label">{{.ConsentPreferencesDescription}}</span></label>
@@ -38,7 +38,7 @@
         <form method="dialog" class="cookie-consent-form"><button class="btn btn-icon" aria-label="{{t "common.close"}}">×</button></form>
     </header>
     <div class="modal-body">
-        <form method="post" action="{{.BaseURL}}/server/consent" class="cookie-consent-form">
+        <form method="post" action="{{path "/server/consent"}}" class="cookie-consent-form">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="choice" value="save">
             <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{t "privacy.essential_label"}} — {{.EssentialCookieDescription}}</span></label>

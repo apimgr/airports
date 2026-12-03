@@ -17,7 +17,7 @@ import (
 	"github.com/apimgr/airports/src/logging"
 	"github.com/apimgr/airports/src/security/pgp"
 	"github.com/apimgr/airports/src/server"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 func closeTestResource(t *testing.T, name string, closeResource func() error) {
@@ -182,7 +182,7 @@ func TestSecretEncryptionKeyHelpers(t *testing.T) {
 }
 
 func TestRunMaintenanceSecretRotateEncryptionKey(t *testing.T) {
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		t.Skip("secret rotation test requires administrator authorization")
 	}
 	root := newMainTestDir(t)
@@ -593,7 +593,7 @@ func TestPGPKeyserverFailureIsRecordedAndRemovedTargetCleared(t *testing.T) {
 }
 
 func TestRunMaintenancePGPRejectsUnknownActionAfterAuthorization(t *testing.T) {
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		t.Skip("maintenance command test requires administrator authorization")
 	}
 	root := newMainTestDir(t)
@@ -891,7 +891,7 @@ func TestComplianceCountsAndAuditEvents(t *testing.T) {
 	if strings.Contains(string(export), "hash-a") || strings.Contains(string(export), "encrypted") || !strings.Contains(string(export), `"prefix": "own_12345678"`) {
 		t.Fatalf("owner export exposes secret material or omits token metadata: %s", export)
 	}
-	if service.IsElevated() {
+	if svcmgr.IsElevated() {
 		configDir := filepath.Join(root, "config")
 		cfg := config.DefaultApplicationConfig()
 		cfg.Server.Database.URL = databasePath

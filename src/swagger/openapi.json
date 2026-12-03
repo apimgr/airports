@@ -1,6 +1,107 @@
 {
   "components": {
     "schemas": {
+      "APIInfoData": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "documentation": {
+            "type": "string"
+          },
+          "endpoints": {
+            "$ref": "#/components/schemas/APIInfoEndpoints"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "description",
+          "endpoints",
+          "documentation"
+        ],
+        "type": "object"
+      },
+      "APIInfoEndpoints": {
+        "properties": {
+          "airport": {
+            "type": "string"
+          },
+          "airports": {
+            "type": "string"
+          },
+          "autocomplete": {
+            "type": "string"
+          },
+          "autodiscover": {
+            "type": "string"
+          },
+          "countries": {
+            "type": "string"
+          },
+          "geoip": {
+            "type": "string"
+          },
+          "graphql": {
+            "type": "string"
+          },
+          "healthz": {
+            "type": "string"
+          },
+          "nearby": {
+            "type": "string"
+          },
+          "search": {
+            "type": "string"
+          },
+          "stats": {
+            "type": "string"
+          },
+          "swagger": {
+            "type": "string"
+          },
+          "within": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "airports",
+          "search",
+          "nearby",
+          "within",
+          "autocomplete",
+          "airport",
+          "geoip",
+          "stats",
+          "countries",
+          "swagger",
+          "graphql",
+          "healthz",
+          "autodiscover"
+        ],
+        "type": "object"
+      },
+      "APIInfoResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/APIInfoData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
       "Airport": {
         "properties": {
           "city": {
@@ -120,6 +221,108 @@
           }
         ]
       },
+      "AutocompleteData": {
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/Airport"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "suggestions",
+          "query"
+        ],
+        "type": "object"
+      },
+      "AutocompleteResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AutocompleteData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "AutodiscoverAPI": {
+        "properties": {
+          "current_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_version"
+        ],
+        "type": "object"
+      },
+      "AutodiscoverData": {
+        "properties": {
+          "api": {
+            "$ref": "#/components/schemas/AutodiscoverAPI"
+          },
+          "cli_min_version": {
+            "type": "string"
+          },
+          "cli_versions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CLIRelease"
+            },
+            "type": "object"
+          },
+          "i2p": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "onion": {
+            "type": "string"
+          },
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "api",
+          "cli_versions",
+          "cli_min_version",
+          "urls"
+        ],
+        "type": "object"
+      },
+      "AutodiscoverResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AutodiscoverData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
       "BoundingBoxResponse": {
         "properties": {
           "data": {
@@ -153,6 +356,57 @@
         ],
         "type": "object"
       },
+      "CLIRelease": {
+        "properties": {
+          "sha256": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "url",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "ContactCondition": {
+        "properties": {
+          "equals": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "in": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ContactLengthCondition": {
+        "properties": {
+          "max_length": {
+            "type": "integer"
+          },
+          "prefix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "max_length"
+        ],
+        "type": "object"
+      },
       "Coordinate": {
         "properties": {
           "lat": {
@@ -167,6 +421,568 @@
         "required": [
           "lat",
           "lon"
+        ],
+        "type": "object"
+      },
+      "CountryCountsData": {
+        "additionalProperties": {
+          "type": "integer"
+        },
+        "type": "object"
+      },
+      "CountryCountsResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CountryCountsData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "DPOContactData": {
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "privacy_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "email",
+          "privacy_url"
+        ],
+        "type": "object"
+      },
+      "DPOContactResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DPOContactData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "GeoIPAirportsNearbyData": {
+        "properties": {
+          "location": {
+            "$ref": "#/components/schemas/GeoLocationData"
+          },
+          "nearby_airports": {
+            "items": {
+              "$ref": "#/components/schemas/AirportWithDistance"
+            },
+            "type": "array"
+          },
+          "radius": {
+            "type": "number"
+          },
+          "radius_unit": {
+            "type": "string"
+          },
+          "units": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "location",
+          "nearby_airports",
+          "radius",
+          "radius_unit",
+          "units"
+        ],
+        "type": "object"
+      },
+      "GeoIPAirportsNearbyResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GeoIPAirportsNearbyData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "GeoLocationData": {
+        "properties": {
+          "asn": {
+            "type": "integer"
+          },
+          "asn_org": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "country_name": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          },
+          "postal_code": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "region_name": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ip",
+          "country",
+          "country_name"
+        ],
+        "type": "object"
+      },
+      "GeoLocationResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/GeoLocationData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "HealthBuild": {
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit",
+          "date"
+        ],
+        "type": "object"
+      },
+      "HealthCache": {
+        "properties": {
+          "fallback": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fallback"
+        ],
+        "type": "object"
+      },
+      "HealthCheckEntry": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HealthFeatures": {
+        "properties": {
+          "cache": {
+            "$ref": "#/components/schemas/HealthCache"
+          },
+          "geoip": {
+            "type": "boolean"
+          },
+          "i2p": {
+            "$ref": "#/components/schemas/HealthI2P"
+          },
+          "tor": {
+            "$ref": "#/components/schemas/HealthTor"
+          }
+        },
+        "required": [
+          "tor",
+          "i2p",
+          "geoip",
+          "cache"
+        ],
+        "type": "object"
+      },
+      "HealthI2P": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "running",
+          "status",
+          "state",
+          "hostname",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "HealthMaintenance": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "self_healing": {
+            "$ref": "#/components/schemas/HealthSelfHealing"
+          },
+          "since": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "message",
+          "since",
+          "self_healing"
+        ],
+        "type": "object"
+      },
+      "HealthProject": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tagline",
+          "description"
+        ],
+        "type": "object"
+      },
+      "HealthResponse": {
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/HealthBuild"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCheckEntry"
+            },
+            "type": "array"
+          },
+          "features": {
+            "$ref": "#/components/schemas/HealthFeatures"
+          },
+          "go_version": {
+            "type": "string"
+          },
+          "maintenance": {
+            "$ref": "#/components/schemas/HealthMaintenance"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "pending_restart": {
+            "type": "boolean"
+          },
+          "project": {
+            "$ref": "#/components/schemas/HealthProject"
+          },
+          "restart_reason": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stats": {
+            "items": {
+              "$ref": "#/components/schemas/HealthStatEntry"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string"
+          },
+          "uptime": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "status",
+          "version",
+          "go_version",
+          "build",
+          "uptime",
+          "mode",
+          "timestamp",
+          "features",
+          "checks",
+          "stats"
+        ],
+        "type": "object"
+      },
+      "HealthSelfHealing": {
+        "properties": {
+          "attempts": {
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "exhausted": {
+            "type": "boolean"
+          },
+          "last_attempt": {
+            "type": "string"
+          },
+          "next_attempt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "exhausted",
+          "attempts",
+          "next_attempt"
+        ],
+        "type": "object"
+      },
+      "HealthStatEntry": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "HealthTor": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "running",
+          "status",
+          "hostname"
+        ],
+        "type": "object"
+      },
+      "HelpPage": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "path"
+        ],
+        "type": "object"
+      },
+      "HomepageData": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/HomepageSection"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "sections"
+        ],
+        "type": "object"
+      },
+      "HomepageItem": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "format": "uri-reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "url",
+          "description"
+        ],
+        "type": "object"
+      },
+      "HomepageResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HomepageData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "HomepageSection": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomepageItem"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "items"
+        ],
+        "type": "object"
+      },
+      "MCPAuth": {
+        "properties": {
+          "scheme": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheme"
+        ],
+        "type": "object"
+      },
+      "MCPTool": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description"
         ],
         "type": "object"
       },
@@ -220,6 +1036,351 @@
         ],
         "type": "object"
       },
+      "OpenAPIComponents": {
+        "properties": {
+          "schemas": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpenAPISchema"
+            },
+            "type": "object"
+          },
+          "securitySchemes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpenAPISecurityScheme"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "schemas",
+          "securitySchemes"
+        ],
+        "type": "object"
+      },
+      "OpenAPIContent": {
+        "properties": {
+          "schema": {
+            "$ref": "#/components/schemas/OpenAPISchema"
+          }
+        },
+        "type": "object"
+      },
+      "OpenAPIDocument": {
+        "properties": {
+          "components": {
+            "$ref": "#/components/schemas/OpenAPIComponents"
+          },
+          "info": {
+            "$ref": "#/components/schemas/OpenAPIInfo"
+          },
+          "openapi": {
+            "type": "string"
+          },
+          "paths": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpenAPIPathItem"
+            },
+            "type": "object"
+          },
+          "security": {
+            "items": {
+              "$ref": "#/components/schemas/OpenAPISecurityRequirement"
+            },
+            "type": "array"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/OpenAPIServer"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/OpenAPITag"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "openapi",
+          "info",
+          "servers",
+          "paths",
+          "components"
+        ],
+        "type": "object"
+      },
+      "OpenAPIInfo": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "termsOfService": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "version"
+        ],
+        "type": "object"
+      },
+      "OpenAPIOperation": {
+        "properties": {
+          "deprecated": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/OpenAPIParameter"
+            },
+            "type": "array"
+          },
+          "requestBody": {
+            "$ref": "#/components/schemas/OpenAPIRequestBody"
+          },
+          "responses": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpenAPIResponse"
+            },
+            "type": "object"
+          },
+          "security": {
+            "items": {
+              "$ref": "#/components/schemas/OpenAPISecurityRequirement"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "x-binary": {
+            "type": "string"
+          },
+          "x-mounted-when": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OpenAPIParameter": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "in": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/OpenAPISchema"
+          }
+        },
+        "required": [
+          "name",
+          "in"
+        ],
+        "type": "object"
+      },
+      "OpenAPIPathItem": {
+        "properties": {
+          "delete": {
+            "$ref": "#/components/schemas/OpenAPIOperation"
+          },
+          "description": {
+            "type": "string"
+          },
+          "get": {
+            "$ref": "#/components/schemas/OpenAPIOperation"
+          },
+          "head": {
+            "$ref": "#/components/schemas/OpenAPIOperation"
+          },
+          "options": {
+            "$ref": "#/components/schemas/OpenAPIOperation"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/OpenAPIParameter"
+            },
+            "type": "array"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/OpenAPIOperation"
+          },
+          "post": {
+            "$ref": "#/components/schemas/OpenAPIOperation"
+          },
+          "put": {
+            "$ref": "#/components/schemas/OpenAPIOperation"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OpenAPIRequestBody": {
+        "properties": {
+          "content": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpenAPIContent"
+            },
+            "type": "object"
+          },
+          "description": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
+      "OpenAPIResponse": {
+        "properties": {
+          "content": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpenAPIContent"
+            },
+            "type": "object"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "type": "object"
+      },
+      "OpenAPISchema": {
+        "properties": {
+          "$ref": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/components/schemas/OpenAPISchema"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enum": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "format": {
+            "type": "string"
+          },
+          "items": {
+            "$ref": "#/components/schemas/OpenAPISchema"
+          },
+          "nullable": {
+            "type": "boolean"
+          },
+          "properties": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpenAPISchema"
+            },
+            "type": "object"
+          },
+          "required": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OpenAPISecurityRequirement": {
+        "additionalProperties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": "object"
+      },
+      "OpenAPISecurityScheme": {
+        "properties": {
+          "bearerFormat": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "scheme": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "OpenAPIServer": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "OpenAPITag": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "Pagination": {
         "properties": {
           "limit": {
@@ -240,6 +1401,903 @@
           "limit",
           "total",
           "pages"
+        ],
+        "type": "object"
+      },
+      "PreferenceData": {
+        "properties": {
+          "lang": {
+            "type": "string"
+          },
+          "prefs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "theme": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme",
+          "lang",
+          "prefs"
+        ],
+        "type": "object"
+      },
+      "PreferenceDataResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PreferenceData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PreferenceImportData": {
+        "properties": {
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ignored": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "prefs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "theme": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme",
+          "lang",
+          "prefs",
+          "applied",
+          "ignored"
+        ],
+        "type": "object"
+      },
+      "PreferenceImportResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PreferenceImportData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PreferenceSyncData": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "prefs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "theme": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme",
+          "lang",
+          "prefs",
+          "url",
+          "code"
+        ],
+        "type": "object"
+      },
+      "PreferenceSyncResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PreferenceSyncData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PrivacyCCPA": {
+        "properties": {
+          "applicable": {
+            "type": "boolean"
+          },
+          "opt_out_url": {
+            "type": "string"
+          },
+          "user_opted_out": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "applicable",
+          "opt_out_url",
+          "user_opted_out"
+        ],
+        "type": "object"
+      },
+      "PrivacyContent": {
+        "properties": {
+          "consent_message": {
+            "type": "string"
+          },
+          "data_security": {
+            "type": "string"
+          },
+          "data_usage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "consent_message",
+          "data_usage",
+          "data_security"
+        ],
+        "type": "object"
+      },
+      "PrivacyCookieCategory": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "description"
+        ],
+        "type": "object"
+      },
+      "PrivacyCookies": {
+        "properties": {
+          "analytics": {
+            "$ref": "#/components/schemas/PrivacyCookieCategory"
+          },
+          "essential": {
+            "$ref": "#/components/schemas/PrivacyCookieCategory"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/PrivacyCookieCategory"
+          }
+        },
+        "required": [
+          "essential",
+          "preferences",
+          "analytics"
+        ],
+        "type": "object"
+      },
+      "PrivacyData": {
+        "properties": {
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/PrivacySharing"
+            },
+            "type": "array"
+          },
+          "sold": {
+            "type": "boolean"
+          },
+          "stored_on_server": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sold",
+          "stored_on_server",
+          "sharing"
+        ],
+        "type": "object"
+      },
+      "PrivacyRetention": {
+        "properties": {
+          "deletion_available": {
+            "type": "boolean"
+          },
+          "export_available": {
+            "type": "boolean"
+          },
+          "period": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "period",
+          "export_available",
+          "deletion_available"
+        ],
+        "type": "object"
+      },
+      "PrivacyService": {
+        "properties": {
+          "data_sent": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "policy_url": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "purpose",
+          "data_sent"
+        ],
+        "type": "object"
+      },
+      "PrivacySharing": {
+        "properties": {
+          "condition": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "condition",
+          "when",
+          "data",
+          "description"
+        ],
+        "type": "object"
+      },
+      "PrivacySummary": {
+        "properties": {
+          "data_sold": {
+            "type": "boolean"
+          },
+          "data_stored_on_server": {
+            "type": "boolean"
+          },
+          "user_control": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data_stored_on_server",
+          "data_sold",
+          "user_control"
+        ],
+        "type": "object"
+      },
+      "PrivacyThirdParty": {
+        "properties": {
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/PrivacyService"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "services"
+        ],
+        "type": "object"
+      },
+      "PrivacyTracking": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "type": {
+            "type": "string"
+          },
+          "type_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "type",
+          "type_name"
+        ],
+        "type": "object"
+      },
+      "PublicPrivacyData": {
+        "properties": {
+          "ccpa": {
+            "$ref": "#/components/schemas/PrivacyCCPA"
+          },
+          "content": {
+            "$ref": "#/components/schemas/PrivacyContent"
+          },
+          "cookies": {
+            "$ref": "#/components/schemas/PrivacyCookies"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PrivacyData"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/PrivacyRetention"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/PrivacySummary"
+          },
+          "third_party": {
+            "$ref": "#/components/schemas/PrivacyThirdParty"
+          },
+          "tracking": {
+            "$ref": "#/components/schemas/PrivacyTracking"
+          }
+        },
+        "required": [
+          "summary",
+          "cookies",
+          "data",
+          "tracking",
+          "retention",
+          "third_party",
+          "ccpa",
+          "content"
+        ],
+        "type": "object"
+      },
+      "PublicPrivacyResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PublicPrivacyData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "SecurityAcknowledgment": {
+        "properties": {
+          "credit": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "credit",
+          "date",
+          "severity"
+        ],
+        "type": "object"
+      },
+      "ServerContactCaptcha": {
+        "properties": {
+          "captcha_id": {
+            "type": "string"
+          },
+          "fallback": {
+            "properties": {
+              "captcha_id": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "question": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "site_key": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ServerContactData": {
+        "properties": {
+          "abuse_email": {
+            "type": "string"
+          },
+          "captcha": {
+            "$ref": "#/components/schemas/ServerContactCaptcha"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ServerContactField"
+            },
+            "type": "array"
+          },
+          "form_token": {
+            "type": "string"
+          },
+          "security_url": {
+            "type": "string"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "captcha",
+          "form_token",
+          "types"
+        ],
+        "type": "object"
+      },
+      "ServerContactField": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "max_length": {
+            "type": "integer"
+          },
+          "max_length_when": {
+            "items": {
+              "$ref": "#/components/schemas/ContactLengthCondition"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "required_when": {
+            "$ref": "#/components/schemas/ContactCondition"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "required"
+        ],
+        "type": "object"
+      },
+      "ServerContactResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerContactData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ServerDocumentData": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "format"
+        ],
+        "type": "object"
+      },
+      "ServerDocumentResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerDocumentData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ServerHelpData": {
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/HelpPage"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "content",
+          "format",
+          "pages"
+        ],
+        "type": "object"
+      },
+      "ServerHelpResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerHelpData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ServerMCPHelpData": {
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "auth": {
+            "$ref": "#/components/schemas/MCPAuth"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "project": {
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/MCPTool"
+            },
+            "type": "array"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "url",
+          "aliases",
+          "auth",
+          "tools",
+          "project"
+        ],
+        "type": "object"
+      },
+      "ServerMCPHelpResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerMCPHelpData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityContact": {
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityData": {
+        "properties": {
+          "contacts": {
+            "items": {
+              "$ref": "#/components/schemas/ServerSecurityContact"
+            },
+            "type": "array"
+          },
+          "expires": {
+            "type": "string"
+          },
+          "pgp": {
+            "$ref": "#/components/schemas/ServerSecurityPGP"
+          },
+          "policy_url": {
+            "type": "string"
+          },
+          "report_url": {
+            "type": "string"
+          },
+          "thanks_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contacts",
+          "expires",
+          "pgp",
+          "policy_url",
+          "thanks_url"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityPGP": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "fingerprint": {
+            "nullable": true,
+            "type": "string"
+          },
+          "url": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityPolicyData": {
+        "properties": {
+          "policy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityPolicyResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerSecurityPolicyData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerSecurityData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityThanksData": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SecurityAcknowledgment"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
+      "ServerSecurityThanksResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServerSecurityThanksData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "SettingsData": {
+        "properties": {
+          "cors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "metrics": {
+            "type": "boolean"
+          },
+          "theme": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "theme",
+          "cors",
+          "metrics"
+        ],
+        "type": "object"
+      },
+      "SettingsResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SettingsData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "StateCountsData": {
+        "additionalProperties": {
+          "type": "integer"
+        },
+        "type": "object"
+      },
+      "StateCountsResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StateCountsData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "StatsData": {
+        "properties": {
+          "cities": {
+            "type": "integer"
+          },
+          "countries": {
+            "type": "integer"
+          },
+          "total_airports": {
+            "type": "integer"
+          },
+          "with_iata": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_airports",
+          "countries",
+          "cities",
+          "with_iata"
+        ],
+        "type": "object"
+      },
+      "StatsResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StatsData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
         ],
         "type": "object"
       }
@@ -272,6 +2330,13 @@
         "operationId": "get",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIInfoResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -290,6 +2355,13 @@
         "operationId": "getWellKnownLlmsTxt",
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -318,6 +2390,7 @@
         "tags": [
           "server"
         ],
+        "x-binary": "application/pgp-keys",
         "x-mounted-when": "security keypair exists"
       }
     },
@@ -327,6 +2400,13 @@
         "operationId": "getSecurityTxt",
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -358,14 +2438,6 @@
             "name": "limit",
             "schema": {
               "type": "integer"
-            }
-          },
-          {
-            "description": "Response format: json, csv, geojson",
-            "in": "query",
-            "name": "format",
-            "schema": {
-              "type": "string"
             }
           }
         ],
@@ -402,7 +2474,8 @@
         "summary": "GET /airports.csv",
         "tags": [
           "server"
-        ]
+        ],
+        "x-binary": "text/csv"
       }
     },
     "/airports.geojson": {
@@ -420,7 +2493,8 @@
         "summary": "GET /airports.geojson",
         "tags": [
           "server"
-        ]
+        ],
+        "x-binary": "application/geo+json"
       }
     },
     "/airports.json": {
@@ -445,7 +2519,8 @@
         "summary": "GET /airports.json",
         "tags": [
           "server"
-        ]
+        ],
+        "x-binary": "application/json"
       }
     },
     "/airports/autocomplete": {
@@ -473,6 +2548,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutocompleteResponse"
+                }
+              }
+            },
             "description": "Autocomplete suggestions"
           }
         },
@@ -552,8 +2634,59 @@
       "get": {
         "description": "Operation generated from the routes active on this server.",
         "operationId": "getAirportsNearbyTxt",
+        "parameters": [
+          {
+            "description": "Latitude",
+            "in": "query",
+            "name": "lat",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Longitude",
+            "in": "query",
+            "name": "lon",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Radius in km (default: 50)",
+            "in": "query",
+            "name": "radius",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Max results (default: 20)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Distance units: metric (km) or imperial (mi)",
+            "in": "query",
+            "name": "units",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -589,11 +2722,11 @@
             }
           },
           {
-            "description": "Response format: json, csv, geojson, text",
+            "description": "Page number (default: 1)",
             "in": "query",
-            "name": "format",
+            "name": "page",
             "schema": {
-              "type": "string"
+              "type": "integer"
             }
           }
         ],
@@ -619,8 +2752,42 @@
       "get": {
         "description": "Operation generated from the routes active on this server.",
         "operationId": "getAirportsSearchTxt",
+        "parameters": [
+          {
+            "description": "Search query",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Max results (default: 50)",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number (default: 1)",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -705,14 +2872,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Response format: json, csv, geojson, text",
-            "in": "query",
-            "name": "format",
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -752,6 +2911,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -770,6 +2936,13 @@
         "operationId": "getApiAutodiscover",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutodiscoverResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -873,6 +3046,13 @@
         "operationId": "getApiHealthz",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
             "description": "Health status"
           }
         },
@@ -922,6 +3102,13 @@
         "operationId": "getApiSwagger",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIDocument"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -940,6 +3127,13 @@
         "operationId": "listCountries",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountryCountsResponse"
+                }
+              }
+            },
             "description": "List of countries"
           }
         },
@@ -955,6 +3149,13 @@
         "operationId": "getCountriesTxt",
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -973,6 +3174,13 @@
         "operationId": "geoipCaller",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoLocationResponse"
+                }
+              }
+            },
             "description": "GeoIP result"
           }
         },
@@ -988,6 +3196,13 @@
         "operationId": "getGeoipTxt",
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1004,8 +3219,49 @@
       "get": {
         "description": "Operation generated from the routes active on this server.",
         "operationId": "getGeoipAirportsNearby",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ip",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "radius",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "units",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoIPAirportsNearbyResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1034,6 +3290,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoLocationResponse"
+                }
+              }
+            },
             "description": "GeoIP result"
           }
         },
@@ -1059,6 +3322,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1077,6 +3347,13 @@
         "operationId": "getRootHealthz",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1090,12 +3367,40 @@
         "x-mounted-when": "server.healthz.root.enabled"
       }
     },
+    "/homepage": {
+      "get": {
+        "operationId": "getHomepage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomepageResponse"
+                }
+              }
+            },
+            "description": "swagger.homepage_description"
+          }
+        },
+        "summary": "swagger.homepage_summary",
+        "tags": [
+          "server"
+        ]
+      }
+    },
     "/llms.txt": {
       "get": {
         "description": "Operation generated from the routes active on this server.",
         "operationId": "getLlmsTxt",
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1148,6 +3453,13 @@
         "operationId": "serverAbout",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerDocumentResponse"
+                }
+              }
+            },
             "description": "Server metadata"
           }
         },
@@ -1187,8 +3499,33 @@
       "get": {
         "description": "Operation generated from the routes active on this server.",
         "operationId": "getServerContact",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "security_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerContactResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1347,6 +3684,13 @@
         "operationId": "getServerDpo",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DPOContactResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1450,6 +3794,13 @@
         "operationId": "healthCheck",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
             "description": "Health status"
           }
         },
@@ -1465,6 +3816,13 @@
         "operationId": "getServerHealthzTxt",
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1483,6 +3841,13 @@
         "operationId": "getServerHelp",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerHelpResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1501,6 +3866,13 @@
         "operationId": "getServerHelpMcp",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerMCPHelpResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1553,6 +3925,13 @@
         "operationId": "getServerPreferences",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceDataResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1606,6 +3985,13 @@
         "operationId": "getServerPreferencesSync",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceSyncResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1622,8 +4008,25 @@
       "get": {
         "description": "Operation generated from the routes active on this server.",
         "operationId": "getServerPreferencesSyncImport",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceImportResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -1978,6 +4381,13 @@
         "operationId": "getServerPrivacy",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicPrivacyResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2050,6 +4460,13 @@
         "operationId": "getServerSecurity",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerSecurityResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2068,6 +4485,13 @@
         "operationId": "getServerSecurityPolicy",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerSecurityPolicyResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2086,6 +4510,13 @@
         "operationId": "getServerSecurityThanks",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerSecurityThanksResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2104,6 +4535,13 @@
         "operationId": "getServerSwagger",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPIDocument"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2122,6 +4560,13 @@
         "operationId": "getServerTerms",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerDocumentResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2140,6 +4585,13 @@
         "operationId": "getSettings",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2168,6 +4620,13 @@
         ],
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateCountsResponse"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {
@@ -2186,6 +4645,13 @@
         "operationId": "airportStats",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsResponse"
+                }
+              }
+            },
             "description": "Statistics object"
           }
         },
@@ -2201,6 +4667,13 @@
         "operationId": "getStatsTxt",
         "responses": {
           "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "description": "Successful response"
           },
           "400": {

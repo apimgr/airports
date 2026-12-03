@@ -43,6 +43,12 @@ type ipLimiter struct {
 	floodTriggered bool
 }
 
+type ownerTokenActivity struct {
+	ownerID  string
+	idColumn string
+	usedAt   int64
+}
+
 // RateLimiter is a per-identity rate limiter store. When cfg/blockStore are set
 // (via NewRateLimiter) it also implements the request-flood abuse-detection
 // auto-block/auto-alert trigger from AI.md PART 11 "Abuse Detection".
@@ -56,6 +62,7 @@ type RateLimiter struct {
 	windows            map[string]map[string][]time.Time
 	reportCounters     map[string]rateWindowCounter
 	counterMirror      map[string]rateWindowCounter
+	pendingOwnerTokens map[string]ownerTokenActivity
 	r                  rate.Limit
 	b                  int
 	read               config.RateLimitBucket
@@ -212,12 +219,16 @@ func (rl *RateLimiter) SetPersistence(database dbmetrics.Handle, cache cachepkg.
 	return nil
 }
 
-func (rl *RateLimiter) seedRateLimitCounters(database dbmetrics.Handle) error {
+func (rl *RateLimiter) seedRateLimitCounters(database dbmetrics.Handle) (resultErr error) {
 	rows, err := database.Query(`SELECT key,count,prev_count,window_start FROM rate_limits`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); resultErr == nil && err != nil {
+			resultErr = err
+		}
+	}()
 	seeded := make(map[string]rateWindowCounter)
 	for rows.Next() {
 		var key string
@@ -272,20 +283,70 @@ func (rl *RateLimiter) flushRateLimitCounters() error {
 		}
 		snapshot[key] = counter
 	}
+	tokenSnapshot := make(map[string]ownerTokenActivity, len(rl.pendingOwnerTokens))
+	for tokenID, activity := range rl.pendingOwnerTokens {
+		tokenSnapshot[tokenID] = activity
+	}
 	rl.mu.Unlock()
-	if database == nil || len(snapshot) == 0 {
+	if database == nil || len(snapshot) == 0 && len(tokenSnapshot) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return dbmetrics.Transaction(ctx, database, func(tx *dbmetrics.TransactionHandle) error {
+	err := dbmetrics.Transaction(ctx, database, func(tx *dbmetrics.TransactionHandle) error {
 		for key, counter := range snapshot {
 			if err := saveRateCounter(tx, ctx, key, counter, time.Now()); err != nil {
 				return err
 			}
 		}
+		for tokenID, activity := range tokenSnapshot {
+			query := fmt.Sprintf("UPDATE api_tokens SET last_used_at = CASE WHEN last_used_at IS NULL OR last_used_at < ? THEN ? ELSE last_used_at END WHERE %s = ? AND revoked_at IS NULL", activity.idColumn)
+			result, err := tx.ExecContext(ctx, query, activity.usedAt, activity.usedAt, tokenID)
+			if err != nil {
+				return err
+			}
+			updated, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if updated == 0 {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE owners SET last_seen_at = ? WHERE id = ? AND last_seen_at < ?", activity.usedAt, activity.ownerID, activity.usedAt); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	rl.mu.Lock()
+	for tokenID, activity := range tokenSnapshot {
+		if rl.pendingOwnerTokens[tokenID] == activity {
+			delete(rl.pendingOwnerTokens, tokenID)
+		}
+	}
+	rl.mu.Unlock()
+	return nil
+}
+
+func (rl *RateLimiter) recordOwnerTokenUse(tokenID, ownerID, idColumn string, lastUsed, ownerLastSeen sql.NullInt64, now time.Time) {
+	if rl == nil || tokenID == "" || ownerID == "" || (idColumn != "id" && idColumn != "public_id") {
+		return
+	}
+	nowUnix := now.Unix()
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if pending, ok := rl.pendingOwnerTokens[tokenID]; ok && nowUnix-pending.usedAt < 60 {
+		return
+	}
+	if !lastUsed.Valid || nowUnix-lastUsed.Int64 >= 60 || !ownerLastSeen.Valid || nowUnix-ownerLastSeen.Int64 >= 60 {
+		if rl.pendingOwnerTokens == nil {
+			rl.pendingOwnerTokens = make(map[string]ownerTokenActivity)
+		}
+		rl.pendingOwnerTokens[tokenID] = ownerTokenActivity{ownerID: ownerID, idColumn: idColumn, usedAt: nowUnix}
+	}
 }
 
 func (rl *RateLimiter) rateLimitKey(identity, class string) string {

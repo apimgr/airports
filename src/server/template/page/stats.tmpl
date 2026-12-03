@@ -31,7 +31,7 @@
     <h2 class="countries-section-title">{{t "stats.by_country_heading"}}</h2>
     <div class="countries-grid">
         {{range $country, $count := .Countries}}
-        <a class="country-item" href="{{$.BaseURL}}/airports/search?q={{$country}}">
+        <a class="country-item" href="{{path "/airports/search"}}?q={{urlquery $country}}">
             <span class="country-code">{{$country}}</span>
             <span class="country-count">{{tf "stats.airports_count" "count" $count}}</span>
         </a>

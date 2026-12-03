@@ -3,6 +3,7 @@ package graphql
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -10,7 +11,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/apimgr/airports/src/airports"
 	"github.com/apimgr/airports/src/common/i18n"
+	gqlast "github.com/vektah/gqlparser/v2/ast"
+	"github.com/vektah/gqlparser/v2/parser"
 )
 
 // graphQLArgPattern builds a regex that matches `field(... name: VALUE ...)`.
@@ -62,31 +66,25 @@ func extractIntArg(query, field, arg string) (int, bool) {
 // set (`field { ... }`). Used for no-arg or optional-arg fields where
 // extractStringArg/extractFloatArg can't anchor on a required argument.
 func fieldPresent(query, field string) bool {
-	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(field) + `\b\s*[({]`)
-	return re.MatchString(query)
-}
-
-// nameCount pairs a name (country or state) with its airport count —
-// the shape returned by the `countries` and `states` GraphQL queries.
-type nameCount struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
-}
-
-// sortedNameCounts converts a name->count map into a slice sorted by
-// name, giving deterministic output for the `countries`/`states` queries.
-func sortedNameCounts(counts map[string]int) []nameCount {
-	names := make([]string, 0, len(counts))
-	for name := range counts {
-		names = append(names, name)
+	depth := 0
+	tokens := tokenizeGraphQL(query)
+	for i, token := range tokens {
+		if token.kind == '{' {
+			depth++
+			continue
+		}
+		if token.kind == '}' {
+			depth--
+			continue
+		}
+		if depth != 1 || token.kind != 'n' || token.value != field || i+1 >= len(tokens) {
+			continue
+		}
+		if tokens[i+1].kind == '(' || tokens[i+1].kind == '{' {
+			return true
+		}
 	}
-	sort.Strings(names)
-
-	results := make([]nameCount, 0, len(names))
-	for _, name := range names {
-		results = append(results, nameCount{Name: name, Count: counts[name]})
-	}
-	return results
+	return false
 }
 
 type graphQLToken struct {
@@ -248,7 +246,7 @@ func inGraphQLRange(position int, ranges []graphQLRange) bool {
 }
 
 // serveQuery is the resolver entry point invoked by QueryHandler.
-func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo GeoIPSource) {
+func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo GeoIPSource, options QueryOptions) {
 	lang := i18n.FromContext(r.Context())
 
 	var req request
@@ -282,7 +280,10 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 	}
 
 	q := strings.TrimSpace(req.Query)
-	if q != "" {
+	if queryUsesCallerIP(req) {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
+	if q != "" && len(options.PublicReads) == 0 {
 		var err error
 		q, err = applyGraphQLVariables(q, req.Variables)
 		if err != nil {
@@ -293,18 +294,62 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 		}
 	}
 	if q == "" {
-		writeJSON(w, http.StatusBadRequest, response{
-			Errors: []errorMessage{{Message: i18n.TranslateText(lang, "graphql.err_query_required")}},
-		})
+		status := http.StatusBadRequest
+		message := i18n.TranslateText(lang, "graphql.err_query_required")
+		if r.Method == http.MethodGet {
+			status = http.StatusUnprocessableEntity
+			message = "Missing required query parameter: query"
+			w.Header().Set("Content-Type", "application/graphql-response+json")
+		}
+		writeJSON(w, status, response{Errors: []errorMessage{{
+			Message:    message,
+			Extensions: map[string]interface{}{"code": "GRAPHQL_QUERY_REQUIRED", "status": status},
+		}}})
+		return
+	}
+	if isGraphQLMutation(q) {
+		status := http.StatusBadRequest
+		if r.Method == http.MethodGet {
+			status = http.StatusMethodNotAllowed
+		}
+		writeJSON(w, status, response{Errors: []errorMessage{{
+			Message:    "GraphQL operations are read-only",
+			Extensions: map[string]interface{}{"code": "GRAPHQL_VALIDATION_FAILED", "status": status},
+		}}})
+		return
+	}
+	if !withinGraphQLLimits(q) {
+		writeJSON(w, http.StatusBadRequest, response{Errors: []errorMessage{{
+			Message:    "GraphQL query exceeds the complexity limit",
+			Extensions: map[string]interface{}{"code": "GRAPHQL_COMPLEXITY_LIMIT", "status": http.StatusBadRequest},
+		}}})
+		return
+	}
+	if len(options.PublicReads) > 0 {
+		req.Query = q
+		executePublicQuery(w, r, lang, req, options)
 		return
 	}
 
-	// `airport(code: "XXXX") { ... }` — extract the code argument.
-	if code := extractStringArg(q, "airport", "code"); code != "" {
-		apt, err := src.GetByCode(code)
+	if fieldPresent(q, "homepage") && options.Homepage != nil {
+		writeJSON(w, http.StatusOK, response{Data: map[string]interface{}{"homepage": options.Homepage(r)}})
+		return
+	}
+	if fieldPresent(q, "settings") && options.Settings != nil {
+		writeJSON(w, http.StatusOK, response{Data: map[string]interface{}{"settings": options.Settings()}})
+		return
+	}
+
+	// `airport(ident: "XXXX") { ... }` mirrors GET /airports/{ident}.
+	if ident := extractStringArg(q, "airport", "ident"); ident != "" {
+		apt, err := src.GetByCode(ident)
 		if err != nil {
 			writeJSON(w, http.StatusOK, response{
-				Errors: []errorMessage{{Message: i18n.TranslateFormattedText(lang, "graphql.err_airport_not_found", "code", code)}},
+				Data: map[string]interface{}{"airport": nil},
+				Errors: []errorMessage{{
+					Message:    i18n.TranslateFormattedText(lang, "graphql.err_airport_not_found", "code", ident),
+					Extensions: map[string]interface{}{"code": "NOT_FOUND", "status": http.StatusNotFound},
+				}},
 			})
 			return
 		}
@@ -314,16 +359,19 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 		return
 	}
 
-	// `nearby(lat: N, lon: N, radius: N) { ... }` — extract numeric args.
-	if lat, latOK := extractFloatArg(q, "nearby", "lat"); latOK {
-		lon, lonOK := extractFloatArg(q, "nearby", "lon")
-		if !lonOK {
-			writeJSON(w, http.StatusBadRequest, response{
-				Errors: []errorMessage{{Message: i18n.TranslateText(lang, "graphql.err_nearby_requires_lon")}},
-			})
+	// `nearbyAirports` returns the complete REST data object.
+	if fieldPresent(q, "nearbyAirports") {
+		lat, latOK := extractFloatArg(q, "nearbyAirports", "lat")
+		lon, lonOK := extractFloatArg(q, "nearbyAirports", "lon")
+		if !latOK || !lonOK {
+			writeGraphQLError(w, "nearbyAirports", i18n.TranslateText(lang, "graphql.err_nearby_requires_lon"), "BAD_REQUEST", http.StatusBadRequest)
 			return
 		}
-		radius, ok := extractFloatArg(q, "nearby", "radius")
+		if math.IsNaN(lat) || math.IsInf(lat, 0) || lat < -90 || lat > 90 || math.IsNaN(lon) || math.IsInf(lon, 0) || lon < -180 || lon > 180 {
+			writeGraphQLError(w, "nearbyAirports", "Invalid coordinates", "BAD_REQUEST", http.StatusBadRequest)
+			return
+		}
+		radius, ok := extractFloatArg(q, "nearbyAirports", "radius")
 		if !ok {
 			radius = 50
 		}
@@ -335,9 +383,18 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 		if radius > 500 {
 			radius = 500
 		}
-		results := src.GetNearbyWithDistance(lat, lon, radius, 20, "metric")
+		limit, ok := extractIntArg(q, "nearbyAirports", "limit")
+		if !ok || limit <= 0 || limit > 100 {
+			limit = 20
+		}
+		units := airports.ParseUnits(extractStringArg(q, "nearbyAirports", "units"))
+		results := src.GetNearbyWithDistance(lat, lon, radius, limit, units)
+		displayRadius, radiusUnit := airports.ConvertDistance(radius, units)
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"nearby": results},
+			Data: map[string]interface{}{"nearbyAirports": map[string]interface{}{
+				"data": results, "center": map[string]float64{"lat": lat, "lon": lon},
+				"radius": displayRadius, "radius_unit": radiusUnit, "units": units, "count": len(results),
+			}},
 		})
 		return
 	}
@@ -368,14 +425,14 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 		return
 	}
 
-	// `search(q: "...", limit: N, page: N)` — mirrors
+	// `searchAirports(q: "...", limit: N, page: N)` — mirrors
 	// GET /api/{api_version}/airports/search.
-	if term := extractStringArg(q, "search", "q"); term != "" {
-		limit, ok := extractIntArg(q, "search", "limit")
+	if term := extractStringArg(q, "searchAirports", "q"); term != "" {
+		limit, ok := extractIntArg(q, "searchAirports", "limit")
 		if !ok || limit <= 0 || limit > 1000 {
 			limit = 50
 		}
-		page, ok := extractIntArg(q, "search", "page")
+		page, ok := extractIntArg(q, "searchAirports", "page")
 		if !ok || page < 1 {
 			page = 1
 		}
@@ -389,70 +446,71 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 			results = src.Search(term, limit, int(offset))
 		}
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"search": results},
+			Data: map[string]interface{}{"searchAirports": results},
 		})
 		return
 	}
 
-	// `within(latMin:, latMax:, lonMin:, lonMax:)` — bounding-box lookup,
+	// `airportsWithin(latMin:, latMax:, lonMin:, lonMax:)` — bounding-box lookup,
 	// mirrors GET /api/{api_version}/airports/within.
-	if latMin, ok := extractFloatArg(q, "within", "latMin"); ok {
-		latMax, latMaxOK := extractFloatArg(q, "within", "latMax")
-		lonMin, lonMinOK := extractFloatArg(q, "within", "lonMin")
-		lonMax, lonMaxOK := extractFloatArg(q, "within", "lonMax")
-		if !latMaxOK || !lonMinOK || !lonMaxOK {
-			writeJSON(w, http.StatusBadRequest, response{
-				Errors: []errorMessage{{Message: i18n.TranslateText(lang, "graphql.err_within_requires_bounds")}},
-			})
+	if fieldPresent(q, "airportsWithin") {
+		latMin, latMinOK := extractFloatArg(q, "airportsWithin", "latMin")
+		latMax, latMaxOK := extractFloatArg(q, "airportsWithin", "latMax")
+		lonMin, lonMinOK := extractFloatArg(q, "airportsWithin", "lonMin")
+		lonMax, lonMaxOK := extractFloatArg(q, "airportsWithin", "lonMax")
+		if !latMinOK || !latMaxOK || !lonMinOK || !lonMaxOK {
+			writeGraphQLError(w, "airportsWithin", i18n.TranslateText(lang, "graphql.err_within_requires_bounds"), "BAD_REQUEST", http.StatusBadRequest)
 			return
 		}
 		results := src.GetInBoundingBox(latMin, latMax, lonMin, lonMax)
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"within": results},
+			Data: map[string]interface{}{"airportsWithin": map[string]interface{}{"data": results, "count": len(results)}},
 		})
 		return
 	}
 
-	// `autocomplete(q: "...", limit: N)` — mirrors
+	// `autocompleteAirports(q: "...", limit: N)` — mirrors
 	// GET /api/{api_version}/airports/autocomplete.
-	if term := extractStringArg(q, "autocomplete", "q"); term != "" {
+	if fieldPresent(q, "autocompleteAirports") {
+		term := extractStringArg(q, "autocompleteAirports", "q")
 		if len(term) < 2 {
-			writeJSON(w, http.StatusBadRequest, response{
-				Errors: []errorMessage{{Message: i18n.TranslateText(lang, "graphql.err_query_too_short")}},
-			})
+			writeGraphQLError(w, "autocompleteAirports", i18n.TranslateText(lang, "graphql.err_query_too_short"), "BAD_REQUEST", http.StatusBadRequest)
 			return
 		}
-		limit, ok := extractIntArg(q, "autocomplete", "limit")
+		limit, ok := extractIntArg(q, "autocompleteAirports", "limit")
 		if !ok || limit <= 0 || limit > 50 {
 			limit = 10
 		}
 		results := src.Search(term, limit, 0)
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"autocomplete": results},
+			Data: map[string]interface{}{"autocompleteAirports": map[string]interface{}{"suggestions": results, "query": term}},
 		})
 		return
 	}
 
 	// `countries` — mirrors GET /api/{api_version}/countries.
 	if fieldPresent(q, "countries") {
-		results := sortedNameCounts(src.GetCountries())
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"countries": results},
+			Data: map[string]interface{}{"countries": src.GetCountries()},
 		})
 		return
 	}
 
-	// `states(country: "...")` — mirrors GET /api/{api_version}/states/{country}.
-	if country := extractStringArg(q, "states", "country"); country != "" {
-		results := sortedNameCounts(src.GetStatesInCountry(country))
+	// `statesCountry(country: "...")` — mirrors GET /api/{api_version}/states/{country}.
+	if fieldPresent(q, "statesCountry") {
+		country := extractStringArg(q, "statesCountry", "country")
+		if country == "" {
+			writeGraphQLError(w, "statesCountry", i18n.TranslateText(lang, "graphql.err_query_required"), "BAD_REQUEST", http.StatusBadRequest)
+			return
+		}
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"states": results},
+			Data: map[string]interface{}{"statesCountry": src.GetStatesInCountry(country)},
 		})
 		return
 	}
 
-	// `stats` — mirrors GET /api/{api_version}/stats.
-	if fieldPresent(q, "stats") {
+	// `airportStats` — mirrors GET /api/{api_version}/stats.
+	if fieldPresent(q, "airportStats") {
 		raw := src.Stats()
 		stats := map[string]interface{}{
 			"totalAirports": raw["total_airports"],
@@ -461,22 +519,25 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 			"withIata":      raw["with_iata"],
 		}
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"stats": stats},
+			Data: map[string]interface{}{"airportStats": stats},
 		})
 		return
 	}
 
-	// `geoip(ip: "...")` — mirrors GET /api/{api_version}/geoip and
-	// GET /api/{api_version}/geoip/{ip}. When `ip` is omitted, falls back
-	// to the requester's own address, like the REST endpoint does.
-	if fieldPresent(q, "geoip") {
-		ipArg := extractStringArg(q, "geoip", "ip")
-		if ipArg == "" {
-			if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-				ipArg = host
-			} else {
-				ipArg = r.RemoteAddr
-			}
+	// `geoipCaller` and `geoipLookup(ip: "...")` mirror the caller and IP routes.
+	if fieldPresent(q, "geoipCaller") || fieldPresent(q, "geoipLookup") {
+		field := "geoipLookup"
+		if fieldPresent(q, "geoipCaller") {
+			field = "geoipCaller"
+		}
+		ipArg := extractStringArg(q, field, "ip")
+		if field == "geoipCaller" {
+			ipArg = requestClientIP(r, options)
+		} else if ipArg == "" {
+			writeJSON(w, http.StatusOK, response{
+				Errors: []errorMessage{{Message: i18n.TranslateText(lang, "graphql.err_query_required")}},
+			})
+			return
 		}
 		if geo == nil {
 			writeJSON(w, http.StatusOK, response{
@@ -492,8 +553,43 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 			return
 		}
 		writeJSON(w, http.StatusOK, response{
-			Data: map[string]interface{}{"geoip": location},
+			Data: map[string]interface{}{field: location},
 		})
+		return
+	}
+
+	if fieldPresent(q, "geoipAirportsNearby") {
+		ipArg := extractStringArg(q, "geoipAirportsNearby", "ip")
+		if ipArg == "" {
+			ipArg = requestClientIP(r, options)
+		}
+		radius, ok := extractFloatArg(q, "geoipAirportsNearby", "radius")
+		if !ok || radius <= 0 {
+			radius = 100
+		}
+		if radius > 500 {
+			radius = 500
+		}
+		limit, ok := extractIntArg(q, "geoipAirportsNearby", "limit")
+		if !ok || limit <= 0 || limit > 100 {
+			limit = 10
+		}
+		units := airports.ParseUnits(extractStringArg(q, "geoipAirportsNearby", "units"))
+		if geo == nil {
+			writeJSON(w, http.StatusOK, response{Errors: []errorMessage{{Message: i18n.TranslateFormattedText(lang, "graphql.err_geoip_lookup_failed", "ip", ipArg)}}})
+			return
+		}
+		location, err := geo.LookupString(ipArg)
+		if err != nil {
+			writeJSON(w, http.StatusOK, response{Errors: []errorMessage{{Message: i18n.TranslateFormattedText(lang, "graphql.err_geoip_lookup_failed", "ip", ipArg)}}})
+			return
+		}
+		results := src.GetNearbyWithDistance(location.Latitude, location.Longitude, radius, limit, units)
+		displayRadius, radiusUnit := airports.ConvertDistance(radius, units)
+		writeJSON(w, http.StatusOK, response{Data: map[string]interface{}{"geoipAirportsNearby": map[string]interface{}{
+			"location": location, "nearbyAirports": results, "radius": displayRadius,
+			"radiusUnit": radiusUnit, "units": units,
+		}}})
 		return
 	}
 
@@ -502,8 +598,348 @@ func serveQuery(w http.ResponseWriter, r *http.Request, src AirportSource, geo G
 	})
 }
 
+func queryUsesCallerIP(req request) bool {
+	document, err := parser.ParseQuery(&gqlast.Source{Input: req.Query})
+	if err != nil {
+		return false
+	}
+	fragments := make(map[string]*gqlast.FragmentDefinition, len(document.Fragments))
+	for _, fragment := range document.Fragments {
+		fragments[fragment.Name] = fragment
+	}
+	var selected []*gqlast.OperationDefinition
+	for _, operation := range document.Operations {
+		if req.OperationName == "" || operation.Name == req.OperationName {
+			selected = append(selected, operation)
+		}
+	}
+	for _, operation := range selected {
+		if selectionUsesCallerIP(operation.SelectionSet, fragments, req.Variables, make(map[string]bool)) {
+			return true
+		}
+	}
+	return false
+}
+
+func selectionUsesCallerIP(selection gqlast.SelectionSet, fragments map[string]*gqlast.FragmentDefinition, variables map[string]interface{}, visited map[string]bool) bool {
+	for _, item := range selection {
+		switch current := item.(type) {
+		case *gqlast.Field:
+			if current.Name == "geoipCaller" {
+				return true
+			}
+			if current.Name == "geoipAirportsNearby" {
+				ip := current.Arguments.ForName("ip")
+				if ip == nil {
+					return true
+				}
+				value, err := ip.Value.Value(variables)
+				if err != nil || value == nil || value == "" {
+					return true
+				}
+			}
+			if selectionUsesCallerIP(current.SelectionSet, fragments, variables, visited) {
+				return true
+			}
+		case *gqlast.InlineFragment:
+			if selectionUsesCallerIP(current.SelectionSet, fragments, variables, visited) {
+				return true
+			}
+		case *gqlast.FragmentSpread:
+			if !visited[current.Name] {
+				visited[current.Name] = true
+				if fragment := fragments[current.Name]; fragment != nil && selectionUsesCallerIP(fragment.SelectionSet, fragments, variables, visited) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isGraphQLMutation(query string) bool {
+	tokens := tokenizeGraphQL(query)
+	return len(tokens) > 0 && tokens[0].kind == 'n' && tokens[0].value == "mutation"
+}
+
+func withinGraphQLLimits(query string) bool {
+	if len(query) > 64*1024 {
+		return false
+	}
+	depth, maxDepth, selections := 0, 0, 0
+	for _, token := range tokenizeGraphQL(query) {
+		if token.kind == '{' {
+			depth++
+			if depth > maxDepth {
+				maxDepth = depth
+			}
+		} else if token.kind == '}' {
+			depth--
+		} else if token.kind == 'n' && depth > 0 && token.value != "true" && token.value != "false" && token.value != "null" {
+			selections++
+		}
+		if depth < 0 || selections > 500 {
+			return false
+		}
+	}
+	return depth == 0 && maxDepth <= 12
+}
+
+func requestClientIP(r *http.Request, options QueryOptions) string {
+	if options.ClientIP != nil {
+		return options.ClientIP(r)
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func writeGraphQLError(w http.ResponseWriter, field, message, code string, status int) {
+	writeJSON(w, http.StatusOK, response{
+		Data: map[string]interface{}{field: nil},
+		Errors: []errorMessage{{
+			Message:    message,
+			Extensions: map[string]interface{}{"code": code, "status": status},
+		}},
+	})
+}
+
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
-	w.Header().Set("Content-Type", "application/json")
+	if value, ok := v.(response); ok && len(value.Errors) > 0 {
+		for i := range value.Errors {
+			if value.Errors[i].Extensions != nil {
+				continue
+			}
+			errorStatus := status
+			if errorStatus < http.StatusBadRequest {
+				errorStatus = http.StatusBadRequest
+			}
+			value.Errors[i].Extensions = map[string]interface{}{"code": "GRAPHQL_ERROR", "status": errorStatus}
+		}
+		v = value
+	}
+	if value, ok := v.(response); ok {
+		value.Data = graphqlOutput(value.Data)
+		v = value
+	}
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func graphqlOutput(value interface{}) interface{} {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return value
+	}
+	var decoded interface{}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return value
+	}
+	return graphQLMapEntries(camelGraphQLKeys(decoded, ""))
+}
+
+func graphQLMapEntries(value interface{}) interface{} {
+	root, ok := value.(map[string]interface{})
+	if !ok {
+		return value
+	}
+	for _, field := range []string{"countries", "statesCountry"} {
+		if counts, ok := root[field].(map[string]interface{}); ok {
+			root[field] = namedCountEntries(counts)
+		}
+	}
+	if autodiscover, ok := root["apiAutodiscover"].(map[string]interface{}); ok {
+		if releases, ok := autodiscover["cliVersions"].(map[string]interface{}); ok {
+			keys := sortedMapKeys(releases)
+			entries := make([]map[string]interface{}, 0, len(keys))
+			for _, key := range keys {
+				entries = append(entries, map[string]interface{}{"key": key, "value": releases[key]})
+			}
+			autodiscover["cliVersions"] = entries
+		}
+	}
+	for _, field := range []string{"apiSwagger", "serverSwagger"} {
+		if document, ok := root[field].(map[string]interface{}); ok {
+			root[field] = graphQLOpenAPIDocument(document)
+		}
+	}
+	return root
+}
+
+func graphQLOpenAPIDocument(document map[string]interface{}) map[string]interface{} {
+	if paths, ok := document["paths"].(map[string]interface{}); ok {
+		document["paths"] = graphQLOpenAPIEntries(paths, func(value interface{}) interface{} {
+			item, _ := value.(map[string]interface{})
+			for _, method := range []string{"get", "post", "put", "patch", "delete", "head", "options"} {
+				if operation, ok := item[method].(map[string]interface{}); ok {
+					graphQLOpenAPIOperation(operation)
+				}
+			}
+			return item
+		})
+	}
+	if components, ok := document["components"].(map[string]interface{}); ok {
+		if schemas, ok := components["schemas"].(map[string]interface{}); ok {
+			components["schemas"] = graphQLOpenAPIEntries(schemas, graphQLOpenAPISchema)
+		}
+		if schemes, ok := components["securitySchemes"].(map[string]interface{}); ok {
+			components["securitySchemes"] = graphQLOpenAPIEntries(schemes, func(value interface{}) interface{} { return value })
+		}
+	}
+	if security, ok := document["security"].([]interface{}); ok {
+		for index, requirement := range security {
+			if requirementMap, ok := requirement.(map[string]interface{}); ok {
+				security[index] = map[string]interface{}{"schemes": graphQLOpenAPIEntries(requirementMap, func(value interface{}) interface{} { return value })}
+			}
+		}
+	}
+	return document
+}
+
+func graphQLOpenAPIOperation(operation map[string]interface{}) {
+	if responses, ok := operation["responses"].(map[string]interface{}); ok {
+		operation["responses"] = graphQLOpenAPIEntries(responses, func(value interface{}) interface{} {
+			response, _ := value.(map[string]interface{})
+			graphQLOpenAPIContent(response)
+			return response
+		})
+	}
+	if body, ok := operation["requestBody"].(map[string]interface{}); ok {
+		graphQLOpenAPIContent(body)
+	}
+	if security, ok := operation["security"].([]interface{}); ok {
+		for index, requirement := range security {
+			if requirementMap, ok := requirement.(map[string]interface{}); ok {
+				security[index] = map[string]interface{}{"schemes": graphQLOpenAPIEntries(requirementMap, func(value interface{}) interface{} { return value })}
+			}
+		}
+	}
+}
+
+func graphQLOpenAPIContent(value map[string]interface{}) {
+	content, ok := value["content"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	value["content"] = graphQLOpenAPIEntries(content, func(value interface{}) interface{} {
+		media, _ := value.(map[string]interface{})
+		if schema, ok := media["schema"].(map[string]interface{}); ok {
+			media["schema"] = graphQLOpenAPISchema(schema)
+		}
+		return media
+	})
+}
+
+func graphQLOpenAPISchema(value interface{}) interface{} {
+	schema, ok := value.(map[string]interface{})
+	if !ok {
+		return value
+	}
+	if reference, ok := schema["$ref"]; ok {
+		schema["ref"] = reference
+		delete(schema, "$ref")
+	}
+	if properties, ok := schema["properties"].(map[string]interface{}); ok {
+		schema["properties"] = graphQLOpenAPIEntries(properties, graphQLOpenAPISchema)
+	}
+	if items, ok := schema["items"]; ok {
+		schema["items"] = graphQLOpenAPISchema(items)
+	}
+	if additional, ok := schema["additionalProperties"]; ok {
+		if nested, ok := additional.(map[string]interface{}); ok {
+			schema["additionalProperties"] = graphQLOpenAPISchema(nested)
+		} else if allowed, ok := additional.(bool); ok {
+			schema["additionalPropertiesAllowed"] = allowed
+			delete(schema, "additionalProperties")
+		}
+	}
+	return schema
+}
+
+func graphQLOpenAPIEntries(values map[string]interface{}, convert func(interface{}) interface{}) []map[string]interface{} {
+	keys := sortedMapKeys(values)
+	entries := make([]map[string]interface{}, 0, len(keys))
+	for _, key := range keys {
+		entries = append(entries, map[string]interface{}{"key": key, "value": convert(values[key])})
+	}
+	return entries
+}
+
+func namedCountEntries(counts map[string]interface{}) []map[string]interface{} {
+	keys := sortedMapKeys(counts)
+	entries := make([]map[string]interface{}, 0, len(keys))
+	for _, key := range keys {
+		value, ok := counts[key].(float64)
+		if !ok {
+			continue
+		}
+		entries = append(entries, map[string]interface{}{"key": key, "value": int(value)})
+	}
+	return entries
+}
+
+func sortedMapKeys(values map[string]interface{}) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func camelGraphQLKeys(value interface{}, parent string) interface{} {
+	switch item := value.(type) {
+	case map[string]interface{}:
+		converted := make(map[string]interface{}, len(item))
+		for key, child := range item {
+			field := camelGraphQLKey(key)
+			if dynamicGraphQLMap(parent, key) {
+				converted[key] = camelGraphQLKeys(child, field)
+			} else {
+				converted[field] = camelGraphQLKeys(child, field)
+			}
+		}
+		return converted
+	case []interface{}:
+		converted := make([]interface{}, len(item))
+		for i, child := range item {
+			converted[i] = camelGraphQLKeys(child, parent)
+		}
+		return converted
+	default:
+		return value
+	}
+}
+
+func dynamicGraphQLMap(parent, field string) bool {
+	switch parent {
+	case "countries", "statesCountry", "cliVersions", "paths", "schemas", "securitySchemes", "responses", "content", "properties", "security":
+		return true
+	default:
+		return false
+	}
+}
+
+func camelGraphQLKey(key string) string {
+	var result strings.Builder
+	result.Grow(len(key))
+	upperNext := false
+	for _, char := range key {
+		if char == '_' || char == '-' {
+			upperNext = true
+			continue
+		}
+		if upperNext {
+			if char >= 'a' && char <= 'z' {
+				char -= 'a' - 'A'
+			}
+			upperNext = false
+		}
+		result.WriteRune(char)
+	}
+	return result.String()
 }

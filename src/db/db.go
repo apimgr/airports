@@ -50,14 +50,14 @@ func Open(cfg config.DatabaseConfig, projectName string) (*sql.DB, error) {
 	// SQLite is single-writer — keep the pool small to avoid SQLITE_BUSY
 	// contention (retried at the call site rather than the pool level).
 	// Values come from config.DatabaseConfig.Pool (AI.md PART 10 "Connection
-	// Pooling"), falling back to the documented 4/4/5m/1m defaults when unset.
+	// Pooling"), falling back to the documented 25/5/5m/1m defaults when unset.
 	maxOpen := cfg.Pool.MaxOpen
 	if maxOpen <= 0 {
-		maxOpen = 4
+		maxOpen = 25
 	}
 	maxIdle := cfg.Pool.MaxIdle
 	if maxIdle <= 0 {
-		maxIdle = 4
+		maxIdle = 5
 	}
 	maxLifetime := parsePoolDuration(cfg.Pool.MaxLifetime, 5*time.Minute)
 	maxIdleTime := parsePoolDuration(cfg.Pool.MaxIdleTime, time.Minute)

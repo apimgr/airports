@@ -94,7 +94,7 @@ Airport records contain no PII. A caller's IP-derived GeoIP result is sensitive 
 | Boundary | Trust level | Notes |
 |----------|-------------|-------|
 | Airport dataset (embedded at build) | Fully trusted | Static, embedded at compile time |
-| sapics/ip-location-db (MMDB GitHub Release assets with published SHA-256 checksums, downloaded at first run) | Trusted — checksum-verified | Used for caller GeoIP lookup only |
+| sapics/ip-location-db (MMDB GitHub Release assets, downloaded at first run) | Validated by MMDB metadata and known-public-address lookup before atomic replacement; upstream SHA-256 sidecars are not used | Used for caller location, request-country policy, risk signals, and geographic content restrictions |
 | OpenStreetMap tile server (fetched client-side, browser to tile server) | External public service | Used only to render map view; the browser sends its IP and viewed map area directly to the provider; server never calls out to it |
 | Incoming HTTP requests | **Untrusted** | All input validated; GeoIP lookup is best-effort, not security-critical |
 | CI/CD build pipeline | Trusted | GitHub release, beta, and development workflows publish provenance attestations; Gitea, Forgejo, GitLab, and Jenkins release workflows publish checksums |

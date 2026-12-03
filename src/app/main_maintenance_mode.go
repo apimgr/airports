@@ -12,7 +12,7 @@ import (
 	"github.com/apimgr/airports/src/config"
 	"github.com/apimgr/airports/src/mode"
 	paths "github.com/apimgr/airports/src/paths"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 func runMaintenanceMode(configDir, requestedMode string) error {
@@ -30,7 +30,7 @@ func runMaintenanceMode(configDir, requestedMode string) error {
 		return fmt.Errorf("failed to load server configuration: %w", err)
 	}
 
-	runningAsRoot := service.IsElevated()
+	runningAsRoot := svcmgr.IsElevated()
 	currentUser, err := user.Current()
 	if err != nil && !runningAsRoot {
 		return fmt.Errorf("cannot determine current user for mode authorization: %w", err)

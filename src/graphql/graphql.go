@@ -37,6 +37,25 @@ type GeoIPSource interface {
 	LookupString(ipStr string) (*geoip.GeoLocation, error)
 }
 
+// QueryOptions supplies project-specific public data and trusted request metadata.
+type QueryOptions struct {
+	Homepage    func(*http.Request) interface{}
+	Settings    func() interface{}
+	ClientIP    func(*http.Request) string
+	PublicReads map[string]PublicRead
+}
+
+// PublicReadResult is the result of a public, read-only REST operation.
+type PublicReadResult struct {
+	Data    interface{}
+	Code    string
+	Message string
+	Status  int
+}
+
+// PublicRead executes one public REST read using the GraphQL request context.
+type PublicRead func(*http.Request, map[string]interface{}) PublicReadResult
+
 // request is the standard GraphQL-over-HTTP request shape
 // (https://graphql.org/learn/serving-over-http/#post-request).
 type request struct {
@@ -52,20 +71,23 @@ type response struct {
 }
 
 type errorMessage struct {
-	Message string `json:"message"`
+	Message    string                 `json:"message"`
+	Extensions map[string]interface{} `json:"extensions,omitempty"`
 }
 
-// QueryHandler returns an http.HandlerFunc that services POST queries
-// against the supplied airport data source and (optional) GeoIP source.
-//
-// This is a minimal hand-rolled resolver — not a full GraphQL runtime —
-// covering the documented queries in schema.go: `airport`, `nearby`,
-// `airports`, `search`, `within`, `autocomplete`, `countries`, `states`,
-// `stats`, and `geoip`. Anything else returns a structured GraphQL error.
-// geo may be nil (e.g. GeoIP disabled) — the `geoip` query then reports a
-// lookup error instead of panicking.
-func QueryHandler(src AirportSource, geo GeoIPSource) http.HandlerFunc {
+// QueryHandler returns the query-only GraphQL HTTP handler. Production
+// servers pass public REST reads through QueryOptions; the AirportSource
+// and GeoIPSource resolvers remain available for standalone use and tests.
+// geo may be nil when GeoIP is disabled; GeoIP reads then return a structured
+// error instead of panicking.
+func QueryHandler(src AirportSource, geo GeoIPSource, options ...QueryOptions) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		serveQuery(w, r, src, geo)
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("Vary", "Cookie, Accept-Language")
+		var configured QueryOptions
+		if len(options) > 0 {
+			configured = options[0]
+		}
+		serveQuery(w, r, src, geo, configured)
 	}
 }

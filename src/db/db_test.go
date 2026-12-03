@@ -292,8 +292,22 @@ func TestOpen_PoolDefaultsWhenUnset(t *testing.T) {
 	defer func() { _ = sqlDB.Close() }()
 
 	stats := sqlDB.Stats()
-	if stats.MaxOpenConnections != 4 {
-		t.Errorf("expected default MaxOpenConnections 4, got %d", stats.MaxOpenConnections)
+	if stats.MaxOpenConnections != 25 {
+		t.Errorf("expected default MaxOpenConnections 25, got %d", stats.MaxOpenConnections)
+	}
+}
+
+func TestQueryReadTimeoutMatchesQueryComplexity(t *testing.T) {
+	for _, test := range []struct {
+		query string
+		want  time.Duration
+	}{
+		{query: `SELECT id FROM airports WHERE icao = ?`, want: 5 * time.Second},
+		{query: `SELECT airports.id FROM airports JOIN countries ON countries.code = airports.country`, want: 15 * time.Second},
+	} {
+		if got := queryReadTimeout(test.query); got != test.want {
+			t.Errorf("queryReadTimeout(%q) = %s, want %s", test.query, got, test.want)
+		}
 	}
 }
 

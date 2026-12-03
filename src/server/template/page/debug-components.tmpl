@@ -1,158 +1,158 @@
 {{define "content"}}
 <div class="container container-lg">
     <header class="page-header">
-        <h1 class="page-title">Component gallery</h1>
-        <p class="page-lead">Shared and airport feature components across their documented states, themes, and directions.</p>
+        <h1 class="page-title">{{t "debug_gallery.title"}}</h1>
+        <p class="page-lead">{{t "debug_gallery.description"}}</p>
     </header>
-    <nav aria-label="Gallery theme and direction">
+    <nav aria-label="{{t "debug_gallery.theme_direction"}}">
         <ul class="hub-list">
-            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components?theme=dark&dir=ltr"}}">Dark · LTR</a></li>
-            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components?theme=dark&dir=rtl"}}">Dark · RTL</a></li>
-            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components?theme=light&dir=ltr"}}">Light · LTR</a></li>
-            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components?theme=light&dir=rtl"}}">Light · RTL</a></li>
+            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components"}}?theme=dark&amp;dir=ltr">{{t "debug_gallery.dark_ltr"}}</a></li>
+            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components"}}?theme=dark&amp;dir=rtl">{{t "debug_gallery.dark_rtl"}}</a></li>
+            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components"}}?theme=light&amp;dir=ltr">{{t "debug_gallery.light_ltr"}}</a></li>
+            <li class="hub-item"><a class="hub-link" href="{{path "/debug/components"}}?theme=light&amp;dir=rtl">{{t "debug_gallery.light_rtl"}}</a></li>
         </ul>
     </nav>
     <section class="section-card" aria-labelledby="gallery-buttons">
-        <h2 id="gallery-buttons">Buttons</h2>
+        <h2 id="gallery-buttons">{{t "debug_gallery.buttons"}}</h2>
         <div class="cluster">
-            <button class="btn btn-primary" type="button">Primary</button>
-            <button class="btn btn-secondary" type="button">Secondary</button>
-            <button class="btn btn-danger" type="button">Danger</button>
-            <button class="btn btn-ghost" type="button">Ghost</button>
-            <button class="btn btn-icon" type="button" aria-label="Copy" title="Copy">⧉</button>
-            <button class="btn btn-secondary" type="button" aria-pressed="true">Pressed</button>
-            <button class="btn btn-primary btn--block" type="button">Block action</button>
-            <button class="btn btn-primary btn-sm" type="button">Small</button>
-            <button class="btn btn-primary btn-lg" type="button">Large</button>
-            <button class="btn btn-primary btn-xl" type="button">Extra large</button>
-            <button class="btn btn-primary" type="button" disabled>Disabled</button>
-            <button class="btn btn-primary" type="button" aria-busy="true" disabled><span class="spinner" aria-hidden="true"></span> Loading</button>
+            <button class="btn btn-primary" type="button">{{t "debug_gallery.primary"}}</button>
+            <button class="btn btn-secondary" type="button">{{t "debug_gallery.secondary"}}</button>
+            <button class="btn btn-danger" type="button">{{t "debug_gallery.danger"}}</button>
+            <button class="btn btn-ghost" type="button">{{t "debug_gallery.ghost"}}</button>
+            <button class="btn btn-icon" type="button" aria-label="{{t "common.copy"}}" title="{{t "common.copy"}}">⧉</button>
+            <button class="btn btn-secondary" type="button" aria-pressed="true">{{t "debug_gallery.pressed"}}</button>
+            <button class="btn btn-primary btn--block" type="button">{{t "debug_gallery.block_action"}}</button>
+            <button class="btn btn-primary btn-sm" type="button">{{t "debug_gallery.size.small"}}</button>
+            <button class="btn btn-primary btn-lg" type="button">{{t "debug_gallery.size.large"}}</button>
+            <button class="btn btn-primary btn-xl" type="button">{{t "debug_gallery.extra_large"}}</button>
+            <button class="btn btn-primary" type="button" disabled>{{t "common.disabled"}}</button>
+            <button class="btn btn-primary" type="button" aria-busy="true" disabled><span class="spinner" aria-hidden="true"></span> {{t "common.loading"}}</button>
         </div>
         <div class="stack">
             {{range .Buttons}}
             <div class="form-group">
-                <span class="form-group-label">{{.SizeLabel}} button · {{.State}}</span>
-                <button class="btn btn-primary{{if .SizeClass}} btn-{{.SizeClass}}{{end}}" type="button" {{if .Busy}}aria-busy="true"{{end}} {{if .Disabled}}disabled title="This sample is disabled to show its unavailable state."{{end}}>
-                    {{if .Busy}}<span class="spinner" aria-hidden="true"></span>{{end}}{{.SizeLabel}} · {{.State}}
+                <span class="form-group-label">{{tf "debug_gallery.button_state" "size" .SizeLabel "state" .StateLabel}}</span>
+                <button class="btn btn-primary{{if .SizeClass}} btn-{{.SizeClass}}{{end}}" type="button" {{if .Busy}}aria-busy="true"{{end}} {{if .Disabled}}disabled title="{{t "debug_gallery.sample_disabled_title"}}"{{end}}>
+                    {{if .Busy}}<span class="spinner" aria-hidden="true"></span>{{end}}{{tf "debug_gallery.button_state" "size" .SizeLabel "state" .StateLabel}}
                 </button>
             </div>
             {{end}}
         </div>
     </section>
     <section class="section-card" aria-labelledby="gallery-links">
-        <h2 id="gallery-links">Links</h2>
-        <p><a href="/server/help">Default link</a> · <a href="/debug/components" aria-current="page">Current page</a></p>
+        <h2 id="gallery-links">{{t "debug_gallery.links"}}</h2>
+        <p><a href="{{path "/server/help"}}">{{t "debug_gallery.default_link"}}</a> · <a href="{{path "/debug/components"}}" aria-current="page">{{t "debug_gallery.current_page"}}</a></p>
     </section>
     <section class="section-card" aria-labelledby="gallery-inputs">
-        <h2 id="gallery-inputs">Inputs</h2>
-        <div class="form-group"><label class="form-group-label" for="gallery-input">Default input</label><input class="input" id="gallery-input" value="JFK"></div>
-        <div class="form-group"><label class="form-group-label" for="gallery-small">Small input</label><input class="input input-sm" id="gallery-small" value="Compact"></div>
-        <div class="form-group"><label class="form-group-label" for="gallery-large">Large input</label><input class="input input-lg" id="gallery-large" value="Prominent"></div>
-        <div class="form-group"><label class="form-group-label" for="gallery-invalid">Invalid input</label><input class="input" id="gallery-invalid" aria-invalid="true" aria-describedby="gallery-error" value="invalid"><span class="form-group-error" id="gallery-error">Enter a valid airport code.</span></div>
-        <div class="form-group"><label class="form-group-label" for="gallery-disabled">Disabled input</label><input class="input" id="gallery-disabled" disabled value="Unavailable"></div>
-        <div class="form-group"><label class="form-group-label" for="gallery-readonly">Read-only input</label><input class="input" id="gallery-readonly" readonly value="KJFK"></div>
+        <h2 id="gallery-inputs">{{t "debug_gallery.inputs"}}</h2>
+        <div class="form-group"><label class="form-group-label" for="gallery-input">{{t "debug_gallery.default_input"}}</label><input class="input" id="gallery-input" value="JFK"></div>
+        <div class="form-group"><label class="form-group-label" for="gallery-small">{{t "debug_gallery.small_input"}}</label><input class="input input-sm" id="gallery-small" value="Compact"></div>
+        <div class="form-group"><label class="form-group-label" for="gallery-large">{{t "debug_gallery.large_input"}}</label><input class="input input-lg" id="gallery-large" value="Prominent"></div>
+        <div class="form-group"><label class="form-group-label" for="gallery-invalid">{{t "debug_gallery.invalid_input"}}</label><input class="input" id="gallery-invalid" aria-invalid="true" aria-describedby="gallery-error" value="invalid"><span class="form-group-error" id="gallery-error">{{t "debug_gallery.invalid_airport_code"}}</span></div>
+        <div class="form-group"><label class="form-group-label" for="gallery-disabled">{{t "debug_gallery.disabled_input"}}</label><input class="input" id="gallery-disabled" disabled value="Unavailable"></div>
+        <div class="form-group"><label class="form-group-label" for="gallery-readonly">{{t "debug_gallery.read_only_input"}}</label><input class="input" id="gallery-readonly" readonly value="KJFK"></div>
         <div class="grid">
             {{range .Inputs}}
             <div class="form-group">
-                <label class="form-group-label" for="{{.ID}}">{{.SizeLabel}} input · {{.State}}</label>
-                <input class="input{{if .SizeClass}} input-{{.SizeClass}}{{end}}" id="{{.ID}}" value="{{if .Invalid}}invalid{{else}}KJFK{{end}}" {{if .Invalid}}aria-invalid="true" aria-describedby="{{.ID}}-error"{{end}} {{if .Disabled}}disabled title="This sample is disabled to show its unavailable state."{{end}} {{if .ReadOnly}}readonly{{end}}>
-                {{if .Invalid}}<span class="form-group-error" id="{{.ID}}-error">Enter a valid airport code.</span>{{end}}
+                <label class="form-group-label" for="{{.ID}}">{{tf "debug_gallery.input_state" "size" .SizeLabel "state" .StateLabel}}</label>
+                <input class="input{{if .SizeClass}} input-{{.SizeClass}}{{end}}" id="{{.ID}}" value="{{if .Invalid}}invalid{{else}}KJFK{{end}}" {{if .Invalid}}aria-invalid="true" aria-describedby="{{.ID}}-error"{{end}} {{if .Disabled}}disabled title="{{t "debug_gallery.sample_disabled_title"}}"{{end}} {{if .ReadOnly}}readonly{{end}}>
+                {{if .Invalid}}<span class="form-group-error" id="{{.ID}}-error">{{t "debug_gallery.invalid_airport_code"}}</span>{{end}}
             </div>
             {{end}}
         </div>
     </section>
     <section class="section-card" aria-labelledby="gallery-checks">
-        <h2 id="gallery-checks">Toggle, checkbox, and radio</h2>
-        <label class="toggle"><input type="checkbox" role="switch" aria-checked="false"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">Off</span></label>
-        <label class="toggle"><input type="checkbox" role="switch" checked aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">On</span></label>
-        <label class="toggle toggle-sm"><input type="checkbox" role="switch" checked aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">Small</span></label>
-        <label class="toggle toggle-lg"><input type="checkbox" role="switch" checked aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">Large</span></label>
-        <label class="toggle"><input type="checkbox" role="switch" disabled aria-checked="false"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">Disabled off</span></label>
-        <label class="toggle"><input type="checkbox" role="switch" checked disabled aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">Disabled on</span></label>
-        <label class="check"><input class="check-box" type="checkbox"><span class="check-label">Unchecked</span></label>
-        <label class="check"><input class="check-box" type="checkbox" checked><span class="check-label">Checked</span></label>
-        <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">Disabled</span></label>
-        <label class="check"><input class="check-box" type="checkbox" data-indeterminate="true"><span class="check-label">Indeterminate</span></label>
-        <label class="check"><input class="check-box" type="radio" name="gallery-radio"><span class="check-label">Radio</span></label>
+        <h2 id="gallery-checks">{{t "debug_gallery.toggle_checkbox_radio"}}</h2>
+        <label class="toggle"><input type="checkbox" role="switch" aria-checked="false"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "common.off"}}</span></label>
+        <label class="toggle"><input type="checkbox" role="switch" checked aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "common.on"}}</span></label>
+        <label class="toggle toggle-sm"><input type="checkbox" role="switch" checked aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "debug_gallery.size.small"}}</span></label>
+        <label class="toggle toggle-lg"><input type="checkbox" role="switch" checked aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "debug_gallery.size.large"}}</span></label>
+        <label class="toggle"><input type="checkbox" role="switch" disabled aria-checked="false"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "debug_gallery.disabled_off"}}</span></label>
+        <label class="toggle"><input type="checkbox" role="switch" checked disabled aria-checked="true"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "debug_gallery.disabled_on"}}</span></label>
+        <label class="check"><input class="check-box" type="checkbox"><span class="check-label">{{t "debug_gallery.unchecked"}}</span></label>
+        <label class="check"><input class="check-box" type="checkbox" checked><span class="check-label">{{t "debug_gallery.checked"}}</span></label>
+        <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{t "common.disabled"}}</span></label>
+        <label class="check"><input class="check-box" type="checkbox" data-indeterminate="true"><span class="check-label">{{t "debug_gallery.indeterminate"}}</span></label>
+        <label class="check"><input class="check-box" type="radio" name="gallery-radio"><span class="check-label">{{t "debug_gallery.radio"}}</span></label>
         <div class="stack">
             {{range .Toggles}}
             <label class="toggle{{if .SizeClass}} toggle-{{.SizeClass}}{{end}}">
                 <input type="checkbox" role="switch" {{if .Checked}}checked aria-checked="true"{{else}}aria-checked="false"{{end}} {{if .Disabled}}disabled{{end}}>
                 <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                <span class="toggle-label">{{.SizeLabel}} · {{.State}}</span>
+                <span class="toggle-label">{{tf "debug_gallery.component_state" "size" .SizeLabel "state" .StateLabel}}</span>
             </label>
             {{end}}
         </div>
     </section>
     <section class="section-card" aria-labelledby="gallery-tiles">
-        <h2 id="gallery-tiles">Tile picker</h2>
+        <h2 id="gallery-tiles">{{t "debug_gallery.tile_picker"}}</h2>
         <div class="grid">
             {{range .Tiles}}
-            <button class="tile{{if .SizeClass}} tile-{{.SizeClass}}{{end}}" type="button" role="checkbox" aria-checked="{{if .Checked}}true{{else}}false{{end}}" {{if .Disabled}}disabled title="This sample is disabled to show its unavailable state."{{end}}>
-                <span class="tile-icon" aria-hidden="true">◇</span><span class="tile-label">{{.SizeLabel}} · {{.State}}</span>
+            <button class="tile{{if .SizeClass}} tile-{{.SizeClass}}{{end}}" type="button" role="checkbox" aria-checked="{{if .Checked}}true{{else}}false{{end}}" {{if .Disabled}}disabled title="{{t "debug_gallery.sample_disabled_title"}}"{{end}}>
+                <span class="tile-icon" aria-hidden="true">◇</span><span class="tile-label">{{tf "debug_gallery.component_state" "size" .SizeLabel "state" .StateLabel}}</span>
             </button>
             {{end}}
         </div>
     </section>
     <section class="section-card" aria-labelledby="gallery-badges-alerts">
-        <h2 id="gallery-badges-alerts">Badges and alerts</h2>
-        <p><span class="badge badge-ok">OK</span> <span class="badge badge-warning">Warning</span> <span class="badge badge-error">Error</span> <span class="badge badge-info">Info</span> <span class="badge badge-neutral">Neutral</span></p>
-        <p><span class="badge badge-ok badge-sm">Small</span> <span class="badge badge-info badge-lg">Large</span></p>
+        <h2 id="gallery-badges-alerts">{{t "debug_gallery.badges_alerts"}}</h2>
+        <p><span class="badge badge-ok">{{t "debug_gallery.ok"}}</span> <span class="badge badge-warning">{{t "common.warning"}}</span> <span class="badge badge-error">{{t "common.error"}}</span> <span class="badge badge-info">{{t "common.info"}}</span> <span class="badge badge-neutral">{{t "debug_gallery.neutral"}}</span></p>
+        <p><span class="badge badge-ok badge-sm">{{t "debug_gallery.size.small"}}</span> <span class="badge badge-info badge-lg">{{t "debug_gallery.size.large"}}</span></p>
         <div class="cluster">
-            {{range .Badges}}<span class="badge badge-{{.State}}{{if .SizeClass}} badge-{{.SizeClass}}{{end}}">{{.SizeLabel}} · {{.State}}</span>{{end}}
+            {{range .Badges}}<span class="badge badge-{{.State}}{{if .SizeClass}} badge-{{.SizeClass}}{{end}}">{{tf "debug_gallery.component_state" "size" .SizeLabel "state" .StateLabel}}</span>{{end}}
         </div>
-        <div class="alert alert-info" role="status"><strong class="alert-title">Information</strong> Dataset is current.</div>
-        <div class="alert alert-success" role="status"><strong class="alert-title">Success</strong> Preferences saved.</div>
-        <div class="alert alert-warning" role="alert"><strong class="alert-title">Warning</strong> Remote data may be stale.</div>
-        <div class="alert alert-error" role="alert"><strong class="alert-title">Error</strong> The request failed.</div>
+        <div class="alert alert-info" role="status"><strong class="alert-title">{{t "common.info"}}</strong> {{t "debug_gallery.dataset_current"}}</div>
+        <div class="alert alert-success" role="status"><strong class="alert-title">{{t "common.success"}}</strong> {{t "debug_gallery.preferences_saved"}}</div>
+        <div class="alert alert-warning" role="alert"><strong class="alert-title">{{t "common.warning"}}</strong> {{t "debug_gallery.remote_stale"}}</div>
+        <div class="alert alert-error" role="alert"><strong class="alert-title">{{t "common.error"}}</strong> {{t "debug_gallery.request_failed"}}</div>
     </section>
     <section class="section-card" aria-labelledby="gallery-toasts">
-        <h2 id="gallery-toasts">Toasts</h2>
-        <div class="toast toast-info" role="status"><span class="toast-message">Information</span><button class="toast-close" type="button" aria-label="Dismiss">×</button></div>
-        <div class="toast toast-success" role="status"><span class="toast-message">Success</span><span class="toast-progress"></span></div>
-        <div class="toast toast-warning" role="alert"><span class="toast-message">Warning</span></div>
-        <div class="toast toast-error" role="alert"><span class="toast-message">Error</span></div>
+        <h2 id="gallery-toasts">{{t "debug_gallery.toasts"}}</h2>
+        <div class="toast toast-info" role="status"><span class="toast-message">{{t "common.info"}}</span><button class="toast-close" type="button" aria-label="{{t "debug_gallery.dismiss"}}">×</button></div>
+        <div class="toast toast-success" role="status"><span class="toast-message">{{t "common.success"}}</span><span class="toast-progress"></span></div>
+        <div class="toast toast-warning" role="alert"><span class="toast-message">{{t "common.warning"}}</span></div>
+        <div class="toast toast-error" role="alert"><span class="toast-message">{{t "common.error"}}</span></div>
     </section>
     <section class="section-card" aria-labelledby="gallery-tables">
-        <h2 id="gallery-tables">Tables</h2>
-        <div class="table-wrapper"><table class="data-table" aria-label="Empty airport table"><thead><tr><th class="data-table-heading" scope="col">ICAO</th><th class="data-table-heading" scope="col">Airport</th></tr></thead><tbody></tbody></table></div>
-        <div class="table-wrapper"><table class="data-table data-table-sm" aria-label="One small airport row and sorted column"><thead><tr><th class="data-table-heading" scope="col" aria-sort="ascending">ICAO</th><th class="data-table-heading" scope="col">Airport</th></tr></thead><tbody><tr><td class="data-table-cell">KJFK</td><td class="data-table-cell">John F. Kennedy International</td></tr></tbody></table></div>
-        <div class="table-wrapper"><table class="data-table" aria-label="Many airport rows"><thead><tr><th class="data-table-heading" scope="col">ICAO</th><th class="data-table-heading" scope="col">Airport</th></tr></thead><tbody><tr><td class="data-table-cell">KJFK</td><td class="data-table-cell">John F. Kennedy International</td></tr><tr><td class="data-table-cell">KLAX</td><td class="data-table-cell">Los Angeles International</td></tr><tr><td class="data-table-cell">KORD</td><td class="data-table-cell">Chicago O'Hare International</td></tr></tbody></table></div>
+        <h2 id="gallery-tables">{{t "debug_gallery.tables"}}</h2>
+        <div class="table-wrapper"><table class="data-table" aria-label="{{t "debug_gallery.empty_airport_table"}}"><thead><tr><th class="data-table-heading" scope="col">ICAO</th><th class="data-table-heading" scope="col">{{t "debug_gallery.airport"}}</th></tr></thead><tbody></tbody></table></div>
+        <div class="table-wrapper"><table class="data-table data-table-sm" aria-label="{{t "debug_gallery.small_airport_table"}}"><thead><tr><th class="data-table-heading" scope="col" aria-sort="ascending">ICAO</th><th class="data-table-heading" scope="col">{{t "debug_gallery.airport"}}</th></tr></thead><tbody><tr><td class="data-table-cell">KJFK</td><td class="data-table-cell">John F. Kennedy International</td></tr></tbody></table></div>
+        <div class="table-wrapper"><table class="data-table" aria-label="{{t "debug_gallery.many_airport_rows"}}"><thead><tr><th class="data-table-heading" scope="col">ICAO</th><th class="data-table-heading" scope="col">{{t "debug_gallery.airport"}}</th></tr></thead><tbody><tr><td class="data-table-cell">KJFK</td><td class="data-table-cell">John F. Kennedy International</td></tr><tr><td class="data-table-cell">KLAX</td><td class="data-table-cell">Los Angeles International</td></tr><tr><td class="data-table-cell">KORD</td><td class="data-table-cell">Chicago O'Hare International</td></tr></tbody></table></div>
     </section>
     <section class="section-card" aria-labelledby="gallery-hub">
-        <h2 id="gallery-hub">Hub entries</h2>
-        <ul class="hub-list"><li class="hub-item"><a class="hub-link" href="/airports"><strong class="hub-title">Airports</strong><span class="hub-desc">Browse the public dataset.</span></a></li></ul>
+        <h2 id="gallery-hub">{{t "debug_gallery.hub_entries"}}</h2>
+        <ul class="hub-list"><li class="hub-item"><a class="hub-link" href="{{path "/airports"}}"><strong class="hub-title">{{t "debug_gallery.airports"}}</strong><span class="hub-desc">{{t "debug_gallery.browse_public_dataset"}}</span></a></li></ul>
     </section>
     <section class="section-card" aria-labelledby="gallery-project-components">
-        <h2 id="gallery-project-components">Airport feature components</h2>
-        <article class="airport-card"><header class="airport-header"><h3>Featured airport</h3><span class="badge badge-info">large airport</span></header><p class="airport-name">John F. Kennedy International (KJFK)</p><p class="airport-location">New York · United States</p><p class="airport-details">40.6413, -73.7781</p></article>
-        <div class="airport-map"><div class="map-toolbar"><h3>Airport map</h3><div class="map-zoom-controls"><button class="btn btn-secondary" type="button" aria-label="Zoom in">+</button><button class="btn btn-secondary" type="button" aria-label="Zoom out">−</button></div></div><div class="map-canvas" role="img" aria-label="Map canvas sample"><span class="map-marker">JFK</span></div><p class="map-attribution">© OpenStreetMap</p></div>
-        <article class="airport-result-card"><header class="airport-result-header"><a class="airport-header-title" href="/airports/KJFK">KJFK · John F. Kennedy International</a></header><p class="airport-result-details">New York, United States · 40.6413, -73.7781</p></article>
+        <h2 id="gallery-project-components">{{t "debug_gallery.airport_feature_components"}}</h2>
+        <article class="airport-card"><header class="airport-header"><h3>{{t "debug_gallery.featured_airport"}}</h3><span class="badge badge-info">{{t "debug_gallery.large_airport"}}</span></header><p class="airport-name">John F. Kennedy International (KJFK)</p><p class="airport-location">New York · United States</p><p class="airport-details">40.6413, -73.7781</p></article>
+        <div class="airport-map"><div class="map-toolbar"><h3>{{t "debug_gallery.airport_map"}}</h3><div class="map-zoom-controls"><button class="btn btn-secondary" type="button" aria-label="{{t "debug_gallery.zoom_in"}}">+</button><button class="btn btn-secondary" type="button" aria-label="{{t "debug_gallery.zoom_out"}}">−</button></div></div><div class="map-canvas" role="img" aria-label="{{t "debug_gallery.map_canvas_sample"}}"><span class="map-marker">JFK</span></div><p class="map-attribution">© OpenStreetMap</p></div>
+        <article class="airport-result-card"><header class="airport-result-header"><a class="airport-header-title" href="{{path "/airports/KJFK"}}">KJFK · John F. Kennedy International</a></header><p class="airport-result-details">New York, United States · 40.6413, -73.7781</p></article>
         <header class="airport-detail-header"><h3 class="airport-detail-title">KJFK</h3><p class="airport-detail-subtitle">John F. Kennedy International</p></header>
-        <section class="detail-card"><h4 class="detail-card-title">Location</h4><div class="detail-grid"><div class="detail-item"><span class="detail-label">Coordinates</span><span class="detail-value">40.6413, -73.7781</span></div></div></section>
-        <div class="action-buttons"><a class="btn btn-secondary" href="/airports/KJFK">View airport</a></div>
-        <div class="json-section"><h3>JSON sample</h3><pre class="code-block json-content"><code>{"icao":"KJFK"}</code></pre></div>
-        <form class="search-container" action="/airports/search" method="get">
-            <div class="search-box"><label class="visually-hidden" for="gallery-search">Search airports</label><input class="search-box-input" id="gallery-search" name="q" value="JFK"><button class="search-box-submit" type="submit">Search</button></div>
-            <div class="search-filters"><label for="gallery-filter">Airport type</label><select class="search-filter-input" id="gallery-filter"><option>All airports</option><option>Large airport</option></select></div>
-            <p class="results-info">1 result</p><div class="results-grid"><article class="airport-card"><a class="airport-header-title" href="/airports/KJFK">KJFK · John F. Kennedy International</a><p class="result-location">New York, United States</p></article></div>
-            <p class="search-help">Search by airport name, city, or code.</p>
+        <section class="detail-card"><h4 class="detail-card-title">{{t "debug_gallery.location"}}</h4><div class="detail-grid"><div class="detail-item"><span class="detail-label">{{t "debug_gallery.coordinates"}}</span><span class="detail-value">40.6413, -73.7781</span></div></div></section>
+        <div class="action-buttons"><a class="btn btn-secondary" href="{{path "/airports/KJFK"}}">{{t "debug_gallery.view_airport"}}</a></div>
+        <div class="json-section"><h3>{{t "debug_gallery.json_sample"}}</h3><pre class="code-block json-content"><code>{"icao":"KJFK"}</code></pre></div>
+        <form class="search-container" action="{{path "/airports/search"}}" method="get">
+            <div class="search-box"><label class="visually-hidden" for="gallery-search">{{t "debug_gallery.search_airports"}}</label><input class="search-box-input" id="gallery-search" name="q" value="JFK"><button class="search-box-submit" type="submit">{{t "common.search"}}</button></div>
+            <div class="search-filters"><label for="gallery-filter">{{t "debug_gallery.airport_type"}}</label><select class="search-filter-input" id="gallery-filter"><option>{{t "debug_gallery.all_airports"}}</option><option>{{t "debug_gallery.large_airport"}}</option></select></div>
+            <p class="results-info">{{t "debug_gallery.one_result"}}</p><div class="results-grid"><article class="airport-card"><a class="airport-header-title" href="{{path "/airports/KJFK"}}">KJFK · John F. Kennedy International</a><p class="result-location">New York, United States</p></article></div>
+            <p class="search-help">{{t "debug_gallery.search_help"}}</p>
         </form>
-        <section class="result-container"><article class="result-card"><h3 class="result-card-title">IP lookup result</h3><dl class="result-data"><dt>Country</dt><dd>United States</dd></dl><div class="airport-item"><a class="airport-codes" href="/airports/KJFK">KJFK</a><span class="airport-dist">12 km</span></div></article></section>
-        <div class="stats-grid"><article class="stat-card"><span class="stat-number">48,069</span><span class="stat-label">Airports</span></article></div>
-        <section class="countries-section"><h3 class="countries-section-title">Countries</h3><div class="countries-grid"><a class="country-item" href="/airports/search?q=United%20States"><span class="country-code">US</span><span class="country-count">5,000</span></a></div></section>
-        <section class="api-section"><h3>API endpoints</h3><ul class="endpoint-list"><li class="endpoint-item"><code class="http-method get">GET</code><code class="endpoint-code">/api/v1/airports</code><span class="endpoint-desc">List airports</span></li></ul></section>
-        <div class="health-stats-grid"><div class="stat-card"><span class="stat-number">99.9%</span><span class="stat-label">Availability</span></div></div><p class="health-footer">Last checked just now</p><p class="auto-refresh">Updates automatically</p>
-        <article class="offline-page"><div class="offline-card"><span class="offline-icon" aria-hidden="true">⌁</span><h3 class="offline-title">Offline</h3><p class="offline-message">Saved airport information remains available.</p></div></article>
-        <section class="owner-token-page"><div class="owner-token-layout"><div class="owner-token-column"><article class="owner-token-card"><h3>Primary token</h3><code class="api-token">adm_example-token</code><div class="owner-token-actions"><button class="btn btn-secondary" type="button">Reveal token</button><button class="btn btn-primary" type="button">Rotate token</button></div></article></div><aside class="owner-token-linked"><ul class="owner-linked-token-list"><li class="owner-linked-token"><span>Read-only browser client</span><span class="owner-token-custom-expiry">Never expires</span><div class="owner-token-reveal"><button class="btn btn-ghost" type="button">Show value</button></div></li></ul></aside></div></section>
-        <p class="status-ok">✓ Available</p><p class="status-warning">! Starting</p><p class="status-error">× Unavailable</p><div class="status-banner status-warning" role="status"><span class="status-text">Background data refresh is pending.</span><span class="spinner" aria-hidden="true"></span></div>
+        <section class="result-container"><article class="result-card"><h3 class="result-card-title">{{t "debug_gallery.ip_lookup_result"}}</h3><dl class="result-data"><dt>{{t "debug_gallery.country"}}</dt><dd>United States</dd></dl><div class="airport-item"><a class="airport-codes" href="{{path "/airports/KJFK"}}">KJFK</a><span class="airport-dist">12 km</span></div></article></section>
+        <div class="stats-grid"><article class="stat-card"><span class="stat-number">48,069</span><span class="stat-label">{{t "debug_gallery.airports"}}</span></article></div>
+        <section class="countries-section"><h3 class="countries-section-title">{{t "debug_gallery.countries"}}</h3><div class="countries-grid"><a class="country-item" href="{{path "/airports/search"}}?q=United%20States"><span class="country-code">US</span><span class="country-count">5,000</span></a></div></section>
+        <section class="api-section"><h3>{{t "debug_gallery.api_endpoints"}}</h3><ul class="endpoint-list"><li class="endpoint-item"><code class="http-method get">GET</code><code class="endpoint-code">{{.APIBase}}/airports</code><span class="endpoint-desc">{{t "debug_gallery.list_airports"}}</span></li></ul></section>
+        <div class="health-stats-grid"><div class="stat-card"><span class="stat-number">99.9%</span><span class="stat-label">{{t "debug_gallery.availability"}}</span></div></div><p class="health-footer">{{t "debug_gallery.last_checked_now"}}</p><p class="auto-refresh">{{t "debug_gallery.updates_automatically"}}</p>
+        <article class="offline-page"><div class="offline-card"><span class="offline-icon" aria-hidden="true">⌁</span><h3 class="offline-title">{{t "debug_gallery.offline"}}</h3><p class="offline-message">{{t "debug_gallery.saved_airport_information"}}</p></div></article>
+        <section class="owner-token-page"><div class="owner-token-layout"><div class="owner-token-column"><article class="owner-token-card"><h3>{{t "debug_gallery.primary_token"}}</h3><code class="api-token">adm_example-token</code><div class="owner-token-actions"><button class="btn btn-secondary" type="button">{{t "debug_gallery.reveal_token"}}</button><button class="btn btn-primary" type="button">{{t "debug_gallery.rotate_token"}}</button></div></article></div><aside class="owner-token-linked"><ul class="owner-linked-token-list"><li class="owner-linked-token"><span>{{t "debug_gallery.read_only_browser_client"}}</span><span class="owner-token-custom-expiry">{{t "debug_gallery.never_expires"}}</span><div class="owner-token-reveal"><button class="btn btn-ghost" type="button">{{t "debug_gallery.show_value"}}</button></div></li></ul></aside></div></section>
+        <p class="status-ok">✓ {{t "debug_gallery.available"}}</p><p class="status-warning">! {{t "debug_gallery.starting"}}</p><p class="status-error">× {{t "debug_gallery.unavailable"}}</p><div class="status-banner status-warning" role="status"><span class="status-text">{{t "debug_gallery.refresh_pending"}}</span><span class="spinner" aria-hidden="true"></span></div>
     </section>
     <section class="section-card" aria-labelledby="gallery-modal">
-        <h2 id="gallery-modal">Modal and popover</h2>
-        <button class="btn btn-secondary" type="button" data-js-gallery-modal-open>Open modal sample</button>
-        <dialog class="modal" aria-labelledby="gallery-modal-title"><form method="dialog"><header class="cluster"><h3 id="gallery-modal-title">Open modal</h3><button class="btn btn-icon" type="submit" aria-label="Close" title="Close">×</button></header><div class="modal-body"><p>This native dialog traps focus and displays its backdrop.</p></div><footer class="modal-actions"><button class="btn btn-secondary" type="submit">Cancel</button><button class="btn btn-primary" type="submit">Confirm</button></footer></form></dialog>
-        <p class="modal-closing-sample" role="status">Closing modal transition sample</p>
-        <button class="btn btn-secondary" type="button" popovertarget="gallery-popover">Open popover</button><div class="section-card" id="gallery-popover" popover>Popover content</div>
+        <h2 id="gallery-modal">{{t "debug_gallery.modal_popover"}}</h2>
+        <button class="btn btn-secondary" type="button" data-js-gallery-modal-open>{{t "debug_gallery.open_modal_sample"}}</button>
+        <dialog class="modal" aria-labelledby="gallery-modal-title"><form method="dialog"><header class="cluster"><h3 id="gallery-modal-title">{{t "debug_gallery.open_modal"}}</h3><button class="btn btn-icon" type="submit" aria-label="{{t "common.close"}}" title="{{t "common.close"}}">×</button></header><div class="modal-body"><p>{{t "debug_gallery.dialog_description"}}</p></div><footer class="modal-actions"><button class="btn btn-secondary" type="submit">{{t "common.cancel"}}</button><button class="btn btn-primary" type="submit">{{t "common.confirm"}}</button></footer></form></dialog>
+        <p class="modal-closing-sample" role="status">{{t "debug_gallery.closing_modal_transition"}}</p>
+        <button class="btn btn-secondary" type="button" popovertarget="gallery-popover">{{t "debug_gallery.open_popover"}}</button><div class="section-card" id="gallery-popover" popover>{{t "debug_gallery.popover_content"}}</div>
     </section>
 </div>
 {{end}}

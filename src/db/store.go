@@ -22,10 +22,20 @@ import (
 
 const (
 	writeTimeout       = 10 * time.Second
+	simpleReadTimeout  = 5 * time.Second
 	readTimeout        = 15 * time.Second
 	transactionTimeout = 30 * time.Second
 	busyRetryAttempts  = 5
 )
+
+var joinedQueryPattern = regexp.MustCompile(`(?i)\bJOIN\b`)
+
+func queryReadTimeout(query string) time.Duration {
+	if joinedQueryPattern.MatchString(query) {
+		return readTimeout
+	}
+	return simpleReadTimeout
+}
 
 // Store owns the configured database pools and an optional local SQLite replica.
 // Callers must use Read and Write instead of receiving either raw handle.
@@ -77,10 +87,13 @@ func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string
 		}
 		maxOpen := cfg.Pool.MaxOpen
 		if maxOpen <= 0 {
-			maxOpen = 4
+			maxOpen = 25
 		}
 		maxIdle := cfg.Pool.MaxIdle
-		if maxIdle <= 0 || maxIdle > maxOpen {
+		if maxIdle <= 0 {
+			maxIdle = 5
+		}
+		if maxIdle > maxOpen {
 			maxIdle = maxOpen
 		}
 		database.SetMaxOpenConns(maxOpen)
@@ -144,10 +157,13 @@ func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string
 	}
 	readers := cfg.Pool.MaxOpen
 	if readers <= 0 {
-		readers = 4
+		readers = 25
 	}
 	maxIdle := cfg.Pool.MaxIdle
-	if maxIdle <= 0 || maxIdle > readers {
+	if maxIdle <= 0 {
+		maxIdle = 5
+	}
+	if maxIdle > readers {
 		maxIdle = readers
 	}
 	maxLifetime := parsePoolDuration(cfg.Pool.MaxLifetime, 5*time.Minute)
@@ -158,15 +174,16 @@ func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string
 // OpenSQLite opens the write and read handles of one SQLite file.
 func OpenSQLite(path string, readers int) (*Store, error) {
 	if readers <= 0 {
-		readers = 4
+		readers = 25
 	}
-	return OpenSQLiteWithPool(path, readers, readers, 5*time.Minute, time.Minute)
+	maxIdle := min(5, readers)
+	return OpenSQLiteWithPool(path, readers, maxIdle, 5*time.Minute, time.Minute)
 }
 
 // OpenSQLiteWithPool opens both handles using the configured read-pool limits.
 func OpenSQLiteWithPool(path string, readers, maxIdle int, maxLifetime, maxIdleTime time.Duration) (*Store, error) {
 	if readers <= 0 {
-		readers = 4
+		readers = 25
 	}
 	if maxIdle < 0 || maxIdle > readers {
 		maxIdle = readers
@@ -236,16 +253,17 @@ func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*s
 	if s == nil || s.r == nil {
 		return nil, errors.New("db: query from a closed store")
 	}
+	timeout := queryReadTimeout(query)
 	if cache := s.cacheReader(query); cache != nil {
 		cacheCtx, cacheCancel := context.WithCancel(ctx)
-		time.AfterFunc(readTimeout, cacheCancel)
+		time.AfterFunc(timeout, cacheCancel)
 		rows, err := cache.QueryContext(cacheCtx, query, args...)
 		if err == nil {
 			return rows, nil
 		}
 	}
 	queryCtx, cancel := context.WithCancel(ctx)
-	time.AfterFunc(readTimeout, cancel)
+	time.AfterFunc(timeout, cancel)
 	rows, err := s.r.QueryContext(queryCtx, rewriteTableNames(query, s.remote), args...)
 	if s.remote {
 		s.remoteOnline.Store(err == nil)
@@ -267,16 +285,17 @@ func (s *Store) QueryRowContext(ctx context.Context, query string, args ...any) 
 	if s == nil || s.r == nil {
 		return (&sql.DB{}).QueryRowContext(ctx, query, args...)
 	}
+	timeout := queryReadTimeout(query)
 	if cache := s.cacheReader(query); cache != nil {
 		cacheCtx, cacheCancel := context.WithCancel(ctx)
-		time.AfterFunc(readTimeout, cacheCancel)
+		time.AfterFunc(timeout, cacheCancel)
 		row := cache.QueryRowContext(cacheCtx, query, args...)
 		if row.Err() == nil {
 			return row
 		}
 	}
 	queryCtx, cancel := context.WithCancel(ctx)
-	time.AfterFunc(readTimeout, cancel)
+	time.AfterFunc(timeout, cancel)
 	row := s.r.QueryRowContext(queryCtx, rewriteTableNames(query, s.remote), args...)
 	if s.remote {
 		s.remoteOnline.Store(row.Err() == nil)

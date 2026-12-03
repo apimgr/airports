@@ -7,11 +7,11 @@ import (
 
 	"github.com/apimgr/airports/src/config"
 	"github.com/apimgr/airports/src/server"
-	"github.com/apimgr/airports/src/service"
+	"github.com/apimgr/airports/src/svcmgr"
 )
 
 func TestRunMaintenanceTokenListAndRevoke(t *testing.T) {
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		t.Skip("maintenance token command requires administrator authorization")
 	}
 	root := newMainTestDir(t)

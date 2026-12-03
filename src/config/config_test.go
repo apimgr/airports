@@ -123,8 +123,8 @@ func TestDefaultApplicationConfig(t *testing.T) {
 	if cfg.Server.SSL.Enabled {
 		t.Error("SSL.Enabled = true, want false")
 	}
-	if !cfg.Server.GeoIP.Enabled {
-		t.Error("GeoIP.Enabled = false, want true")
+	if cfg.Server.GeoIP.UnknownBehavior != "allow" || cfg.Server.GeoIP.TorBehavior != "allow" {
+		t.Errorf("GeoIP unknown/Tor behavior = %q/%q, want allow/allow", cfg.Server.GeoIP.UnknownBehavior, cfg.Server.GeoIP.TorBehavior)
 	}
 	if cfg.Web.UI.Theme != "dark" {
 		t.Errorf("Theme = %q, want dark", cfg.Web.UI.Theme)
@@ -153,8 +153,8 @@ func TestDefaultApplicationConfig(t *testing.T) {
 		t.Error("AbuseDetection.AutoAlert = false, want true")
 	}
 	pool := cfg.Server.Database.Pool
-	if pool.MaxOpen != 4 || pool.MaxIdle != 4 {
-		t.Errorf("Database.Pool = %+v, want MaxOpen=4 MaxIdle=4", pool)
+	if pool.MaxOpen != 25 || pool.MaxIdle != 5 {
+		t.Errorf("Database.Pool = %+v, want MaxOpen=25 MaxIdle=5", pool)
 	}
 	if pool.MaxLifetime != "5m" || pool.MaxIdleTime != "1m" {
 		t.Errorf("Database.Pool durations = %+v, want MaxLifetime=5m MaxIdleTime=1m", pool)
@@ -321,30 +321,45 @@ func TestInitOnlyApplicationEnvironment(t *testing.T) {
 	}
 }
 
-func TestDatabaseEnvironmentOverridesAreRuntimeOnly(t *testing.T) {
+func TestDatabaseAndCacheEnvironmentSeedOnlyFirstRun(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
 	path := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(path, []byte("server:\n  database:\n    driver: sqlite\n    url: ''\n"), 0o600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	t.Setenv("DATABASE_DRIVER", "SQLite3")
-	t.Setenv("DATABASE_URL", "file:runtime.db")
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+	t.Setenv("DATABASE_URL", "libsql://initial.example.test/db?authToken=secret")
+	t.Setenv("CACHE_URL", "redis://initial.example.test:6379/1")
 
-	cfg, err := LoadApplicationConfig(path)
+	first, err := LoadApplicationConfig(path)
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("first Load: %v", err)
 	}
-	if cfg.Server.Database.Driver != "sqlite" || cfg.Server.Database.URL != "file:runtime.db" {
-		t.Errorf("database config = %+v, want runtime SQLite URL", cfg.Server.Database)
+	if first.Server.Database.Driver != "libsql" || first.Server.Database.URL != "libsql://initial.example.test/db?authToken=secret" {
+		t.Fatalf("first-run database = %+v, want scheme-selected libsql connection", first.Server.Database)
+	}
+	if first.Server.Cache.Type != "redis" || first.Server.Cache.URL != "redis://initial.example.test:6379/1" {
+		t.Fatalf("first-run cache = %+v, want URL-selected redis connection", first.Server.Cache)
+	}
+	secretBytes, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read first-run secrets: %v", err)
+	}
+	if !strings.Contains(string(secretBytes), "authToken:secret") && !strings.Contains(string(secretBytes), "authToken=secret") {
+		t.Errorf("credentialed database URL is missing from secrets.yml: %s", secretBytes)
 	}
 
-	persisted, err := os.ReadFile(path)
+	resetGlobalState(t)
+	t.Setenv("DATABASE_URL", "file:ignored.db")
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+	t.Setenv("CACHE_URL", "valkey://ignored:6379")
+	second, err := LoadApplicationConfig(path)
 	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
+		t.Fatalf("second Load: %v", err)
 	}
-	if strings.Contains(string(persisted), "runtime.db") || strings.Contains(string(persisted), "driver: sqlite3") {
-		t.Errorf("runtime database override was persisted to server.yml: %s", persisted)
+	if second.Server.Database.Driver != "libsql" || second.Server.Database.URL != first.Server.Database.URL {
+		t.Errorf("later database environment changed the saved connection: %+v", second.Server.Database)
+	}
+	if second.Server.Cache.Type != "redis" || second.Server.Cache.URL != first.Server.Cache.URL {
+		t.Errorf("later cache environment changed the saved connection: %+v", second.Server.Cache)
 	}
 }
 
@@ -1230,58 +1245,51 @@ func TestApplySMTPEnvOverridesNoneSet(t *testing.T) {
 	}
 }
 
-func TestApplyCacheEnvOverridesURLImpliesValkeyType(t *testing.T) {
+func TestApplyInitialConnectionEnvOverridesUseURLSchemes(t *testing.T) {
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+	t.Setenv("DATABASE_URL", "libsql://airports.example.test/db")
 	t.Setenv("CACHE_URL", "valkey://airports-cache:6379")
-
-	cfg := DefaultApplicationConfig()
-	applyCacheEnvOverrides(cfg)
-
-	if cfg.Server.Cache.URL != "valkey://airports-cache:6379" {
-		t.Errorf("Cache.URL = %q, want valkey://airports-cache:6379", cfg.Server.Cache.URL)
-	}
-	if cfg.Server.Cache.Type != "valkey" {
-		t.Errorf("Cache.Type = %q, want valkey inferred from CACHE_URL", cfg.Server.Cache.Type)
-	}
-}
-
-func TestApplyCacheEnvOverridesExplicitTypeWins(t *testing.T) {
-	t.Setenv("CACHE_URL", "redis://cache.example.com:6379/1")
 	t.Setenv("CACHE_TYPE", "redis")
-
 	cfg := DefaultApplicationConfig()
-	applyCacheEnvOverrides(cfg)
+	applyInitialConnectionEnvOverrides(cfg)
 
-	if cfg.Server.Cache.Type != "redis" {
-		t.Errorf("Cache.Type = %q, want redis", cfg.Server.Cache.Type)
+	if cfg.Server.Database.Driver != "libsql" {
+		t.Errorf("Database.Driver = %q, want scheme-selected libsql", cfg.Server.Database.Driver)
 	}
-	if cfg.Server.Cache.URL != "redis://cache.example.com:6379/1" {
-		t.Errorf("Cache.URL = %q, want redis://cache.example.com:6379/1", cfg.Server.Cache.URL)
+	if cfg.Server.Cache.Type != "valkey" || cfg.Server.Cache.URL != "valkey://airports-cache:6379" {
+		t.Errorf("Cache = %+v, want URL-selected valkey connection", cfg.Server.Cache)
 	}
 }
 
-func TestApplyCacheEnvOverridesTypeOnlyDoesNotForceURL(t *testing.T) {
-	t.Setenv("CACHE_TYPE", "none")
-
+func TestApplyInitialConnectionEnvOverridesPreserveSavedValues(t *testing.T) {
+	t.Setenv("DATABASE_URL", "file:ignored.db")
+	t.Setenv("CACHE_URL", "redis://ignored:6379")
 	cfg := DefaultApplicationConfig()
-	applyCacheEnvOverrides(cfg)
-
-	if cfg.Server.Cache.Type != "none" {
-		t.Errorf("Cache.Type = %q, want none", cfg.Server.Cache.Type)
-	}
-	if cfg.Server.Cache.URL != "" {
-		t.Errorf("Cache.URL = %q, want empty when only CACHE_TYPE set", cfg.Server.Cache.URL)
+	cfg.Server.Database.URL = "file:saved.db"
+	cfg.Server.Cache.URL = "valkey://saved:6379"
+	cfg.Server.Cache.Type = "valkey"
+	applyInitialConnectionEnvOverrides(cfg)
+	if cfg.Server.Database.URL != "file:saved.db" || cfg.Server.Cache.URL != "valkey://saved:6379" {
+		t.Errorf("first-run environment replaced saved values: database=%q cache=%q", cfg.Server.Database.URL, cfg.Server.Cache.URL)
 	}
 }
 
-func TestApplyCacheEnvOverridesNoneSet(t *testing.T) {
+func TestApplyEnvironmentReferencesAcrossStringFields(t *testing.T) {
+	t.Setenv("APIMGR_TEST_TAGLINE", "Configured tagline")
+	t.Setenv("DATABASE_URL", "file:expanded.db")
 	cfg := DefaultApplicationConfig()
-	applyCacheEnvOverrides(cfg)
-
-	if cfg.Server.Cache.Type != "memory" {
-		t.Errorf("Cache.Type = %q, want unchanged default memory when no env vars set", cfg.Server.Cache.Type)
+	cfg.Server.Branding.Tagline = "${APIMGR_TEST_TAGLINE:-fallback tagline}"
+	cfg.Server.Database.URL = "${DATABASE_URL}"
+	cfg.Server.Notifications.Email.From.Name = "${APIMGR_MISSING_NAME:-Airport team}"
+	applyEnvironmentReferences(cfg)
+	if cfg.Server.Branding.Tagline != "Configured tagline" {
+		t.Errorf("branding tagline = %q, want environment value", cfg.Server.Branding.Tagline)
 	}
-	if cfg.Server.Cache.URL != "" {
-		t.Errorf("Cache.URL = %q, want empty when no env vars set", cfg.Server.Cache.URL)
+	if cfg.Server.Database.URL != "file:expanded.db" {
+		t.Errorf("database URL = %q, want expanded environment reference", cfg.Server.Database.URL)
+	}
+	if cfg.Server.Notifications.Email.From.Name != "Airport team" {
+		t.Errorf("email name = %q, want default substitution", cfg.Server.Notifications.Email.From.Name)
 	}
 }
 
@@ -1357,6 +1365,8 @@ func TestValidateConfigReplacesInvalidServerValues(t *testing.T) {
 	cfg.Server.SSL.MinVersion = "TLS1.0"
 	cfg.Web.UI.Theme = "blue"
 	cfg.Server.Cache.Type = "memcached"
+	cfg.Server.GeoIP.UnknownBehavior = "block"
+	cfg.Server.GeoIP.TorBehavior = "sometimes"
 	cfg.Server.Compression.Level = 10
 	cfg.Server.Compression.Types = []string{"application/json; invalid"}
 	cfg.Server.Limits = LimitsConfig{MaxBodySize: "0MB", ReadTimeout: "never", WriteTimeout: "0s", IdleTimeout: "-1s"}
@@ -1398,6 +1408,9 @@ func TestValidateConfigReplacesInvalidServerValues(t *testing.T) {
 	}
 	if cfg.Server.Cache.Type != defaults.Server.Cache.Type {
 		t.Errorf("Cache.Type = %q, want default %q", cfg.Server.Cache.Type, defaults.Server.Cache.Type)
+	}
+	if cfg.Server.GeoIP.UnknownBehavior != "allow" || cfg.Server.GeoIP.TorBehavior != "allow" {
+		t.Errorf("GeoIP behavior = %q/%q, want allow/allow", cfg.Server.GeoIP.UnknownBehavior, cfg.Server.GeoIP.TorBehavior)
 	}
 	if cfg.Server.Compression.Level != defaults.Server.Compression.Level || strings.Join(cfg.Server.Compression.Types, ",") != strings.Join(defaults.Server.Compression.Types, ",") {
 		t.Errorf("Compression = %+v, want defaults %+v", cfg.Server.Compression, defaults.Server.Compression)

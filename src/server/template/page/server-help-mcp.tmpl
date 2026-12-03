@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="container container-md">
     <header class="page-header">
-        <nav class="breadcrumb" aria-label="{{t "help.breadcrumb_label"}}"><a href="{{.BaseURL}}/server/help">{{t "help.back_to_help"}}</a></nav>
+        <nav class="breadcrumb" aria-label="{{t "help.breadcrumb_label"}}"><a href="{{path "/server/help"}}">{{t "help.back_to_help"}}</a></nav>
         <h1 class="page-title">{{t "help.mcp_title"}}</h1>
         <p class="page-lead">{{t "help.mcp_desc"}}</p>
     </header>
@@ -107,7 +107,7 @@
     <section class="section-card" aria-labelledby="project">
         <h2 id="project">{{t "help.mcp_project_heading"}}</h2>
         {{if .Project}}{{.Project | markdownToHTML}}{{end}}
-        <p><a href="{{.BaseURL}}/server/docs/swagger">{{t "help.swagger_desc"}}</a></p>
+        <p><a href="{{path "/server/docs/swagger"}}">{{t "help.swagger_desc"}}</a></p>
     </section>
 </div>
 {{end}}

@@ -114,7 +114,7 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	registry.Add(Route{Method: http.MethodGet, Path: "/.well-known/llms.txt", OperationID: "getWellKnownLlmsTxt", Summary: "GET /.well-known/llms.txt", Auth: "none", Listed: true, Handler: s.handleLLMSTxt})
 	registry.Add(Route{Method: http.MethodGet, Path: "/.well-known/security.txt", OperationID: "getSecurityTxt", Summary: "GET /.well-known/security.txt", Auth: "none", Listed: true, Handler: s.handleSecurityTxt})
 	registry.Add(Route{
-		Method: http.MethodGet, Path: "/.well-known/pgp-key.asc", OperationID: "getPGPKey", Summary: "GET /.well-known/pgp-key.asc", Auth: "none", Listed: true, Handler: s.handleSecurityPGPKey,
+		Method: http.MethodGet, Path: "/.well-known/pgp-key.asc", OperationID: "getPGPKey", Summary: "GET /.well-known/pgp-key.asc", Auth: "none", Listed: true, Binary: "application/pgp-keys", Handler: s.handleSecurityPGPKey,
 		MountedWhen: "security keypair exists", Mounted: true,
 	})
 	r.Get("/manifest.json", s.handleManifest)
@@ -194,7 +194,16 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 		return strings.TrimSuffix(RequestBaseURL(r), "/")
 	}
 	swaggerSpec := swaggerpkg.SpecHandlerWithRoutes(Version, s.config.Server.APIVersion, s.openAPIRouteSuperset, requestBaseURL)
-	graphqlQuery := graphqlpkg.QueryHandler(s.airports, s.geoip)
+	graphqlQuery := graphqlpkg.QueryHandler(s.airports, s.geoip, graphqlpkg.QueryOptions{
+		Homepage: func(r *http.Request) interface{} {
+			return localizedHomepage(r.Context())
+		},
+		Settings: func() interface{} {
+			return s.publicSettings()
+		},
+		ClientIP:    getClientIP,
+		PublicReads: s.graphqlPublicReads(),
+	})
 
 	r.Get("/server/docs/swagger", s.handleServerSwaggerUI)
 	r.Get("/server/docs/graphql", s.handleServerGraphQLUI)
@@ -232,6 +241,7 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	registerVersioned(http.MethodPost, "/server/mcp", "token", s.handleMCP, "/api/mcp", "/mcp")
 	registerVersioned(http.MethodPost, "/server/reports/{name}", "none", s.handleServerReport)
 	registerVersioned(http.MethodGet, "/", "none", s.handleAPIInfo)
+	registerVersioned(http.MethodGet, "/homepage", "none", s.handleHomepageAPI)
 	registerVersioned(http.MethodGet, "/server/auth/check", "token", s.handleAPITokenCheck)
 	registerVersioned(http.MethodGet, "/server/about", "none", s.handleServerAboutAPI)
 	registerVersioned(http.MethodGet, "/server/help", "none", s.handleServerHelpAPI)

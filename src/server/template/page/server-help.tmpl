@@ -29,9 +29,9 @@ curl -q -LSsf "{{.APIBaseURL}}/airports.geojson"</code></pre><button class="copy
         <h2 id="help-airport-features">{{t "help.features_heading"}}</h2>
         <p>{{t "help.features_desc"}}</p>
         <ul>
-            <li><a href="{{.BaseURL}}/airports">{{t "help.feature_browse"}}</a></li>
-            <li><a href="{{.BaseURL}}/airports/search?q=JFK">{{t "help.feature_search"}}</a></li>
-            <li><a href="{{.BaseURL}}/airports/nearby?lat=40.64&amp;lon=-73.78&amp;radius=50">{{t "help.feature_nearby"}}</a></li>
+            <li><a href="{{path "/airports"}}">{{t "help.feature_browse"}}</a></li>
+            <li><a href="{{path "/airports/search"}}?q=JFK">{{t "help.feature_search"}}</a></li>
+            <li><a href="{{path "/airports/nearby"}}?lat=40.64&amp;lon=-73.78&amp;radius=50">{{t "help.feature_nearby"}}</a></li>
             <li>{{t "help.feature_maps"}}</li>
         </ul>
     </section>
@@ -74,9 +74,9 @@ curl -q -LSsf "{{.APIBaseURL}}/airports.geojson"</code></pre><button class="copy
     <section class="section-card" aria-labelledby="help-docs">
     <h2 id="help-docs">{{t "help.interactive_docs_heading"}}</h2>
     <ul>
-        <li><a href="{{.BaseURL}}/server/docs/swagger">Swagger UI</a> — {{t "help.swagger_desc"}}</li>
-        <li><a href="{{.BaseURL}}/server/docs/graphql">GraphiQL</a> — {{t "help.graphiql_desc"}}</li>
-        <li><a href="{{.BaseURL}}/server/help/mcp">MCP server</a> — {{t "help.mcp_desc"}}</li>
+        <li><a href="{{path "/server/docs/swagger"}}">Swagger UI</a> — {{t "help.swagger_desc"}}</li>
+        <li><a href="{{path "/server/docs/graphql"}}">GraphiQL</a> — {{t "help.graphiql_desc"}}</li>
+        <li><a href="{{path "/server/help/mcp"}}">MCP server</a> — {{t "help.mcp_desc"}}</li>
     </ul>
     </section>
 
@@ -138,7 +138,7 @@ curl -q -LSsf "{{.APIBaseURL}}/airports.geojson"</code></pre><button class="copy
         <ul class="hub-list">
             {{range .HelpPages}}
             <li class="hub-item">
-                <a class="hub-link" href="{{$.BaseURL}}{{.Path}}">
+                <a class="hub-link" href="{{path .Path}}">
                     <span class="hub-title">{{.Title}}</span>
                     <span class="hub-desc">{{.Description}}</span>
                 </a>

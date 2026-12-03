@@ -13,12 +13,12 @@
     <noscript>
         <section class="section-card" aria-labelledby="graphql-noscript-heading">
             <h2 id="graphql-noscript-heading">{{t "common.javascript_required"}}</h2>
-            <p>{{t "common.docs_js_fallback"}} <a href="{{.GraphQLEndpoint}}">{{t "common.graphql_endpoint"}}</a></p>
+            <p>{{t "common.docs_js_fallback"}} <a href="{{path (printf "%s/server/graphql" .APIBasePath)}}">{{t "common.graphql_endpoint"}}</a></p>
         </section>
     </noscript>
 </div>
-<script src="{{.BaseURL}}/static/vendor/graphiql/react.production.min.js?v={{.AssetStamp}}"></script>
-<script src="{{.BaseURL}}/static/vendor/graphiql/react-dom.production.min.js?v={{.AssetStamp}}"></script>
-<script src="{{.BaseURL}}/static/vendor/graphiql/graphiql.min.js?v={{.AssetStamp}}"></script>
-<script src="{{.BaseURL}}/static/js/docs-graphql.js?v={{.AssetStamp}}"></script>
+<script src="{{path "/static/vendor/graphiql/react.production.min.js"}}?v={{.AssetStamp}}"></script>
+<script src="{{path "/static/vendor/graphiql/react-dom.production.min.js"}}?v={{.AssetStamp}}"></script>
+<script src="{{path "/static/vendor/graphiql/graphiql.min.js"}}?v={{.AssetStamp}}"></script>
+<script src="{{path "/static/js/docs-graphql.js"}}?v={{.AssetStamp}}"></script>
 {{end}}
