@@ -22,7 +22,7 @@ make help         # list the six supported targets
 make build        # build debug binaries for all supported platforms
 make test         # run quality gates, unit tests, and the Docker basic tier
 make release      # build production binaries, source archive, and checksums locally
-make docker       # build and check the host-platform image locally; never push
+make docker       # build and check the local-platform image; never push
 ```
 
 `make release` only creates local production artifacts; it never tags or
@@ -106,7 +106,7 @@ project-scoped OS temp directory and uses a unique Compose project and test
 port in the 64000–64999 range. It removes its own containers, network, volumes,
 and temporary files after a successful run. After a failure, it retains the
 temporary directory and browser artifacts for diagnosis. The basic Docker
-integration script builds the host binaries and tests them in a disposable
+integration script builds local-platform binaries and tests them in a disposable
 Alpine container; it does not use Compose. Do not run the test compose file
 from the project directory or start it manually; use `tests/e2e.sh` so its
 resources remain isolated.

@@ -48,8 +48,8 @@
   formatting, pagination, rendering) — JS is enhancement only, never required
 - Ship all 3 API surfaces (REST, Swagger, GraphQL), auto-generated and kept in
   sync with the code and each other, themed to match the site (dark default)
-- Use the canonical response envelopes: single item bare, action response
-  `{ok:true, data:{...}}`, error `{ok:false, error, message, details}`,
+- Use the canonical response envelopes: every success `{ok:true, data:...}`,
+  action response `{ok:true, data:{...}}`, error `{ok:false, error, message, details}`,
   paginated `{data:[], pagination:{page, limit, total, pages}}` (default limit 250)
 - 2-space indent for JSON/HTML/YAML/CSS/JS; tabs for Go/Makefiles; every
   response and file ends with exactly one trailing newline
@@ -83,7 +83,7 @@
 | Unversioned API paths | Aliases: `/api/swagger`, `/api/graphql`, `/api/healthz`, `/api/metrics[/{service}]`, `/api/mcp`, and root `/mcp`; discovery: `/api/autodiscover` by design. Aliases use the same handler directly, never redirect |
 | Content negotiation (API) | Default JSON; `.txt` ext / `Accept: text/plain` / non-interactive client → text |
 | Content negotiation (frontend) | Browser → HTML+JS; our CLI → JSON; text browsers → no-JS HTML; HTTP tools (curl/wget) → HTML2Text |
-| Response envelopes | Item: bare object. Action: `{ok, data}`. Error: `{ok:false, error, message, details}`. List: `{data, pagination}` |
+| Response envelopes | Success: `{ok:true, data}`. Action: `{ok:true, data:{...}}`. Error: `{ok:false, error, message, details}`. Paginated list: `{ok:true, data:[], pagination:{page, limit, total, pages}}` |
 | Swagger/GraphQL location | `src/swagger/*.go`, `src/graphql/*.go` only; JSON-only OpenAPI (no YAML); build-time generated, never hand-edited |
 | RFC protocols | DNS/SMTP/DHCP/HTTP/FTP/NTP/WebDAV servers require FULL RFC compliance, not partial |
 | TLS challenge types | HTTP-01 (port 80), TLS-ALPN-01 (port 443), DNS-01 (wildcard, any DNS provider via lego) |

@@ -24,10 +24,10 @@ Airports is a public, read-only airport reference API. There are **no login acco
 | Boundary | Trust | Notes |
 |----------|-------|-------|
 | Embedded airport dataset | Fully trusted | Static, compiled into the binary |
-| ip-location-db downloads | Trusted via HTTPS + published checksum | Used only for caller GeoIP |
+| ip-location-db downloads | GitHub Releases over HTTPS; each MMDB is validated by metadata and a known public address lookup | Used for request country policy and caller location; failures fail open |
 | OpenStreetMap tile service | External public service | Visitor browsers load tiles directly; the provider receives visitor IPs and viewed map areas; the server does not proxy tiles |
 | Incoming HTTP requests | **Untrusted** | All input validated; GeoIP lookup is best-effort |
-| CI/CD build pipeline | Trusted | Produces signed binaries |
+| CI/CD build pipeline | Trusted | GitHub release, beta, and development builds publish provenance attestations; Gitea, Forgejo, GitLab, and Jenkins release workflows publish checksums |
 
 ## Input Validation
 
@@ -154,7 +154,7 @@ allowed origin.
 ## Logging & Privacy
 
 - Security report bodies are stored as PGP ciphertext when a project key is available, with AES-256-GCM as the configured-key fallback. Researcher contact details are always stored as AES-256-GCM ciphertext. Operator notifications attach only the encrypted report; without a project PGP key, the message warns that the attachment uses AES-256-GCM. Researcher acknowledgments contain only the tracking ID and one-shot status link.
-- GeoIP lookups for callers are used only to surface nearby airports on the home page — results are **never logged or stored**.
+- GeoIP provides request-country policy, geographic content restrictions, risk signals, health reporting, and caller-location features. Missing, stale, or failed lookups fail open and never replace authentication.
 - The access log records: timestamp, method, path, status, duration, request ID, hashed IP. Raw IP and User-Agent are not logged.
 - The error log never contains user-supplied content beyond the request ID.
 

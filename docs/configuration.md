@@ -39,12 +39,16 @@ stays active during reload, or built-in defaults are used on first startup.
 
 ## Modes
 
-| Mode | When | Effect |
-|------|------|--------|
-| `development` | `MODE=development` or `--mode development` | Allows development hosts; verbose logs; relaxed CORS; debug endpoints still require `--debug` or `DEBUG=true` |
-| `production` | `MODE=production` or `--mode production` | Strict CORS; minimal logs; debug endpoints remain off unless explicitly enabled |
+| State | Mode | Debug | Use |
+|-------|------|-------|-----|
+| Production | `production` | off | Live deployment |
+| Production + Debug | `production` | on | Temporary live debugging |
+| Development | `development` | off | Local development |
+| Development + Debug | `development` | on | Full development diagnostics |
+| Debug | `debug` | off | Debug mode with `/debug/*` explicitly disabled (`MODE=debug DEBUG=false`) |
+| Debug + Endpoints | `debug` | on | Full diagnostics; default when `MODE=debug` and `DEBUG` is unset |
 
-`DEBUG=true` is independent of `MODE` and enables diagnostics and detailed request logging. Debug routes exist only under `/debug/*`, require the operator Bearer token, and pprof/expvar require their respective settings. Never enable them by default in production.
+`MODE=debug` is explicit opt-in and defaults debugging on. An explicit `--debug` flag or non-empty `DEBUG` value wins; a set-but-empty `DEBUG` is unset. Debug routes exist only under `/debug/*`, require the operator Bearer token, and pprof/expvar require their respective settings.
 
 ## Core Settings
 
@@ -55,11 +59,8 @@ configured trusted proxy. The `--baseurl` flag overrides the config value.
 
 ```yaml
 server:
-  # Application mode: development or production.
   mode: production
-  # Output language: auto or a supported locale code.
   lang: auto
-  # URL path prefix; defaults to /.
   baseurl: /
   i18n:
     default_language: en
@@ -302,9 +303,9 @@ server:
   pages:
     contact:
       enabled: true
-      captcha: simple             # simple | recaptcha | hcaptcha
-      captcha_site_key: ""        # required for recaptcha and hcaptcha
-      captcha_secret_key: ""      # required for recaptcha and hcaptcha
+      captcha: simple
+      captcha_site_key: ""
+      captcha_secret_key: ""
       antispam:
         honeypot: true
         min_fill_seconds: 3
@@ -384,7 +385,12 @@ not load third-party analytics scripts.
 ```yaml
 server:
   geoip:
-    enabled: true
+    allow_countries: []
+    deny_countries: []
+    unknown_behavior: allow
+    tor_behavior: allow
+    presets: {}
+    content_restrictions: {}
   ssl:
     enabled: false
     cert: ""
@@ -406,6 +412,14 @@ server:
   tor:
     binary: ""
 ```
+
+GeoIP lookup is always active; there is no enable toggle. Country lists are
+empty by default. Unknown-location and Tor requests are allowed unless their
+respective behavior is set to `deny`. Presets and per-country content
+restrictions are operator-authored and empty by default.
+
+`web.headers.honor_dnt` defaults to `false`. When enabled, `DNT: 1` is honored
+as a privacy opt-out for the request. `Sec-GPC: 1` is always honored.
 
 The built-in `disk_check` task runs every five minutes by default and checks
 the filesystems containing the data, log, and backup directories. Low-disk
@@ -445,26 +459,26 @@ and writes `{data_dir}/db/server.db`. Remote libSQL/Turso is selected with
 ```yaml
 server:
   database:
-    driver: sqlite                 # sqlite | libsql
-    url: ""                        # local path or remote libsql URL
-    cache:                         # optional local replica for remote libSQL only
-      enabled: false               # opt in to a local read cache
-      path: ""                     # default: {data_dir}/db/cache.db
+    driver: sqlite
+    url: ""
+    cache:
+      enabled: false
+      path: ""
       sync_interval: 30s
-      offline_mode: true           # serve clean cached reads while remote is down
-      max_age: 1h                  # older tables are read from the remote when reachable
+      offline_mode: true
+      max_age: 1h
     pool:
-      max_open: 5
-      max_idle: 2
+      max_open: 25
+      max_idle: 5
       max_lifetime: 5m
       max_idle_time: 1m
   cache:
-    type: memory                   # none | memory | valkey | redis
-    url: ""                        # use URL or hostname/port credentials
+    type: memory
+    url: ""
     host: localhost
     port: 6379
     username: ""
-    password: ""                   # secret value belongs in secrets.yml
+    password: ""
     db: 0
     tls: false
     tls_skip_verify: true
@@ -499,6 +513,13 @@ secrets and all writes remain unavailable until the remote recovers; the cache
 never creates or stores application secrets. A cache that has never completed
 a sync is not served. Set `offline_mode: false` to disable cache fallback and
 keep the service in maintenance until the remote database returns.
+
+`DATABASE_DRIVER`, `DATABASE_URL`, and `CACHE_URL` seed the saved connection
+settings on first run only. The URL scheme selects the database driver or
+cache type. Later changes must be made in the configuration files; a different
+environment value is ignored with a warning. `${NAME}` and `${NAME:-default}`
+references written inside configuration strings are expanded on each load and
+are not written back to disk.
 
 ## Backup and Restore
 
@@ -547,9 +568,9 @@ server:
     auth:
       allow_unauthenticated: false
       tokens:
-        prometheus: ""              # generated secret
-        grafana: ""                 # generated secret
-        loki: ""                    # generated secret
+        prometheus: ""
+        grafana: ""
+        loki: ""
     include_system: true
     include_runtime: true
     loki:
@@ -607,6 +628,9 @@ not a generic "any config key maps to an env var" mapping).
 | `CACHE_DIR` | `paths.cache_dir` |
 | `BACKUP_DIR` | `paths.backup_dir` |
 | `DATABASE_DIR` | SQLite database directory (overrides the OS-default `paths.db_dir`) |
+| `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` does not select one |
+| `DATABASE_URL` | First-run database connection; its URL scheme selects the driver |
+| `CACHE_URL` | First-run cache connection; its URL scheme selects the cache type |
 | `PID_FILE` | `paths.pid_file` |
 | `DEBUG` | (independent toggle for pprof/verbose logs) |
 | `NO_COLOR` | (disables ANSI color in CLI/log output) |
@@ -636,10 +660,10 @@ All boolean values use a tolerant parser that accepts: `true`, `false`, `yes`, `
 
 ## Validation
 
-The server validates `server.yml` strictly on startup:
+The server validates `server.yml` on startup:
 
 - Unknown keys are rejected.
-- Out-of-range values (e.g., port > 65535) refuse to start.
+- Invalid settings are logged as warnings and replaced with their defaults, except for the security-critical `server.token` rules defined in the security configuration section.
 - Missing files referenced by paths cause an error with a clear message.
 
-Run `airports --config validate` to lint without starting the server.
+There is no separate configuration test command. Start the server with the intended configuration to validate it.

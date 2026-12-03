@@ -6,7 +6,7 @@
 
 All operator tasks happen out-of-band via:
 
-- The `airports` CLI (service install, backup, restore, update, security report maintenance, config validation)
+- The `airports` CLI (service install, backup, restore, update, security report maintenance, config display)
 - `server.yml`, area drop-ins in `yaml.d/`, and the separate `secrets.yml` file
 - The machine's service manager (`systemctl`, `launchctl`, etc.)
 
@@ -24,7 +24,7 @@ If you are looking for "how do I log into the admin panel?", there is no answer 
 | Run backup | `airports --backup` |
 | Restore | `airports --maintenance restore <archive.tar.gz>` |
 | Upgrade | `airports --update` or `docker pull` |
-| Validate config | `airports --config validate` |
+| Check config | Start the server with the intended configuration; invalid settings warn and use defaults, while malformed `server.token` prevents startup |
 | Show config | `airports --config show` (secrets masked) |
 | Test email | `airports --maintenance email test` |
 | Manage Tor | `airports --maintenance tor status` |
@@ -214,7 +214,7 @@ The binary includes its own scheduler — **never depend on cron or systemd time
 | Disk check | `*/5 * * * *` | Warn operators when a data, log, or backup volume is low |
 | Token cleanup | `*/15 * * * *` | Remove expired/revoked token state |
 | Log rotation | `0 0 * * *` | Rotate application logs |
-| Backup | `0 2 * * *` | Create a scheduled backup (five retained by default) |
+| Backup | `0 2 * * *` | Create a scheduled backup (one retained by default; optional weekly, monthly, and yearly archives are disabled) |
 | Health check | `*/5 * * * *` | Refresh server health state |
 | Tor health | `*/10 * * * *` | Check the configured Tor service |
 

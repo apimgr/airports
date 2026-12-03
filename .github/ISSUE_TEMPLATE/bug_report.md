@@ -33,7 +33,7 @@ Describe what happened instead.
 ## Logs or screenshots
 
 Attach relevant output. Redact tokens, passwords, personal information, and
-private host details before posting.
+private machine details before posting.
 
 ## Possible security impact
 

@@ -25,7 +25,7 @@
 - Set `STOPSIGNAL SIGRTMIN+3`; end `entrypoint.sh` with `exec "$@"` (or `exec <binary> ... "$@"`)
 - Expose internal port **80**; `HEALTHCHECK` via `{binary} --status` (start 10m, interval 5m, timeout 15s, retries 3 in Dockerfile; compose uses interval 10s/timeout 5s/retries 3/start_period 90s)
 - Mount exactly two volumes: `./volumes/config:/config:z` and `./volumes/data:/data:z` (`:z` in production, omit in dev temp dirs)
-- Run docker compose from a temp dir (`${TMPDIR:-/tmp}/{project_org}/{internal_name}-XXXXXX/`), never the repo
+- Run docker compose from a disposable run directory below `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/`, never the repo
 - Include the `x-logging` anchor (`max-size: '5m'`, `max-file: '1'`, `driver: json-file`) and apply it to every service
 - Build for both `linux/amd64` and `linux/arm64` on release
 - Keep `docker/rootfs/` as the only build-time overlay (committed); `./volumes/` is runtime-only (never committed)

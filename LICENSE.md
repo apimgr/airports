@@ -425,6 +425,7 @@ This inventory covers dependencies reported by `go-licenses csv ./src/...`, matc
 | `cloud.google.com/go/auth/oauth2adapt` | v0.2.8 | Apache-2.0 | copyright notice that is included in or attached to the work | [notice](https://github.com/googleapis/google-cloud-go/blob/auth/oauth2adapt/v0.2.8/auth/oauth2adapt/LICENSE) |
 | `cloud.google.com/go/compute/metadata` | v0.9.0 | Apache-2.0 | copyright notice that is included in or attached to the work | [notice](https://github.com/googleapis/google-cloud-go/blob/compute/metadata/v0.9.0/compute/metadata/LICENSE) |
 | `github.com/AdamSLevy/jsonrpc2/v14` | v14.1.0 | MIT | Copyright 2018 Adam S Levy | [notice](https://github.com/AdamSLevy/jsonrpc2/blob/v14.1.0/LICENSE) |
+| `github.com/agnivade/levenshtein` | v1.2.2 | MIT | Copyright (c) 2015 Agniva De Sarker | [notice](https://github.com/agnivade/levenshtein/blob/v1.2.2/License.txt) |
 | `github.com/Azure/azure-sdk-for-go` | v68.0.0+incompatible | MIT | Copyright (c) Microsoft Corporation. | [notice](https://github.com/Azure/azure-sdk-for-go/blob/v68.0.0/LICENSE.txt) |
 | `github.com/Azure/azure-sdk-for-go/sdk/azcore` | v1.21.1 | MIT | Copyright (c) Microsoft Corporation. | [notice](https://github.com/Azure/azure-sdk-for-go/blob/sdk/azcore/v1.21.1/sdk/azcore/LICENSE.txt) |
 | `github.com/Azure/azure-sdk-for-go/sdk/azidentity` | v1.13.1 | MIT | Copyright (c) Microsoft Corporation. | [notice](https://github.com/Azure/azure-sdk-for-go/blob/sdk/azidentity/v1.13.1/sdk/azidentity/LICENSE.txt) |
@@ -521,6 +522,7 @@ This inventory covers dependencies reported by `go-licenses csv ./src/...`, matc
 | `github.com/googleapis/gax-go/v2` | v2.21.0 | BSD-3-Clause | Copyright 2016, Google Inc. | [notice](https://github.com/googleapis/gax-go/blob/v2.21.0/v2/LICENSE) |
 | `github.com/gophercloud/gophercloud` | v1.14.1 | Apache-2.0 | Copyright 2012-2013 Rackspace, Inc. | [notice](https://github.com/gophercloud/gophercloud/blob/v1.14.1/LICENSE) |
 | `github.com/gophercloud/utils` | v0.0.0-20231010081019-80377eca5d56 | Apache-2.0 | copyright notice that is included in or attached to the work | [notice](https://github.com/gophercloud/utils/blob/80377eca5d56/LICENSE) |
+| `github.com/graphql-go/graphql` | v0.8.1 | MIT | Copyright (c) 2015 Chris Ramón | [notice](https://github.com/graphql-go/graphql/blob/v0.8.1/LICENSE) |
 | `github.com/gorilla/css` | v1.0.1 | BSD-3-Clause | Copyright (c) 2023 The Gorilla Authors. All rights reserved. | [notice](https://github.com/gorilla/css/blob/v1.0.1/LICENSE) |
 | `github.com/hashicorp/errwrap` | v1.0.0 | MPL-2.0 | See linked upstream license/NOTICE | [notice](https://github.com/hashicorp/errwrap/blob/v1.0.0/LICENSE) |
 | `github.com/hashicorp/go-cleanhttp` | v0.5.2 | MPL-2.0 | See linked upstream license/NOTICE | [notice](https://github.com/hashicorp/go-cleanhttp/blob/v0.5.2/LICENSE) |
@@ -622,6 +624,7 @@ This inventory covers dependencies reported by `go-licenses csv ./src/...`, matc
 | `github.com/tursodatabase/libsql-client-go` | v0.0.0-20260528064733-9d5d30a29a60 | MIT | 2023-2024 Turso Authors | [notice](https://github.com/tursodatabase/libsql-client-go/blob/9d5d30a29a60/LICENSE) |
 | `github.com/ucloud/ucloud-sdk-go` | v0.22.63 | Apache-2.0 | copyright notice that is included in or attached to the work | [notice](https://github.com/ucloud/ucloud-sdk-go/blob/v0.22.63/LICENSE) |
 | `github.com/ultradns/ultradns-go-sdk` | v1.8.1-20250722213956-faef419 | Apache-2.0 | copyright notice that is included in or attached to the work | [notice](https://github.com/ultradns/ultradns-go-sdk/blob/v1.8.1-20250722213956-faef419/LICENSE) |
+| `github.com/vektah/gqlparser/v2` | v2.5.64 | MIT | Copyright (c) 2018 Adam Scarr | [notice](https://github.com/vektah/gqlparser/blob/v2.5.64/LICENSE) |
 | `github.com/vinyldns/go-vinyldns/vinyldns` | v0.9.17 | Apache-2.0 | copyright notice that is included in or attached to the work | [notice](https://github.com/vinyldns/go-vinyldns/blob/v0.9.17/LICENSE) |
 | `github.com/volcengine/volc-sdk-golang` | v1.0.242 | Apache-2.0 | copyright notice that is included in or attached to the work | [notice](https://github.com/volcengine/volc-sdk-golang/blob/v1.0.242/LICENSE) |
 | `github.com/vultr/govultr/v3` | v3.31.0 | MIT | Copyright (c) 2019 Vultr | [notice](https://github.com/vultr/govultr/blob/v3.31.0/LICENSE) |

@@ -2,7 +2,7 @@
 
 ## Set up and verify changes
 
-Use Docker for Go commands; the host does not need a Go toolchain.
+Use Docker for Go commands; the local machine does not need a Go toolchain.
 
 ```sh
 git clone https://github.com/apimgr/airports.git

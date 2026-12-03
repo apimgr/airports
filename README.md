@@ -283,10 +283,9 @@ cd airports
 
 make help      # List the supported targets
 make build     # Build debug binaries for all supported platforms
-make dev       # Quick host-platform debug build in a temporary directory
 make test      # Run quality gates, unit tests, and the Docker basic tier
 make release   # Build production binaries, source archive, and checksums locally
-make docker    # Build and check the host-platform image locally; never push
+make docker    # Build and check the local-platform image; never push
 make clean     # Remove build artifacts
 ```
 

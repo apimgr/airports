@@ -1,40 +1,36 @@
 # External Integrations
 
-The Airports server is designed to run with **no required external dependencies** beyond a TCP socket. Every integration below is optional and gracefully degrades if unavailable.
+The Airports server is designed to run with **no required external dependencies** beyond a TCP socket. External data and services may be unavailable without preventing the core server from starting.
 
 ## GeoIP — ip-location-db
 
 | Item | Value |
 |------|-------|
 | Provider | [ip-location-db](https://github.com/sapics/ip-location-db) (GitHub Release assets) |
-| Files | `iptoasn-asn.mmdb`, `iptoasn-country.mmdb`, `dbip-city-ipv4.mmdb`, `dbip-city-ipv6.mmdb` |
+| Files | `origin-asn.mmdb`, `user-country.mmdb`, `dbip-city-ipv4.mmdb`, `dbip-city-ipv6.mmdb` |
 | License | PDDL (ASN and country); CC BY 4.0 (city) |
 | Format | MaxMind MMDB binary |
 | Update cadence | Weekly, Sunday at 03:00 local time |
 | Storage | `{data_dir}/security/geoip/` |
-| Required? | No — server runs without GeoIP; home page falls back to a generic view |
+| Required? | GeoIP is always active as a risk signal; missing databases fail open and do not block startup or requests |
 
-All four databases download from GitHub Releases and are checked against their
-published SHA-256 checksum assets before installation. The DB-IP city databases
-download from the project's GitHub Releases.
+All four databases download from GitHub Releases. The server validates each
+MMDB's source-specific metadata and a known public address lookup, then installs
+each valid file atomically. It does not use upstream `.sha256` sidecars because
+their published values are known to be incorrect. Each database has its own
+`{data_dir}/security/geoip/{database}.last_updated` marker; a database older
+than 21 days remains in use and reports degraded health. Updates run Sunday at
+03:00 local time.
 
-Used for:
+GeoIP provides request country policy, geographic content restrictions,
+risk signals, health reporting, and caller-location features. Country and ASN
+signals may inform policy and risk controls but never replace authentication.
+The city data source requires the visible DB-IP attribution on `/server/about`:
+[IP Geolocation by DB-IP](https://db-ip.com/).
 
-- Caller location detection on the home page (to surface nearby airports).
-- ASN attribution in abuse-investigation logs.
-
-GeoIP lookup results for callers are **never logged or stored** — they are computed per-request and discarded.
-
-### Disabling GeoIP
-
-```yaml
-# server.yml
-server:
-  geoip:
-    enabled: false
-```
-
-When disabled, the home page shows a generic view without caller-location results. The scheduler uses `server.scheduler.tasks.geoip_update.schedule` for refresh timing; its default is `0 3 * * 0`.
+GeoIP failure never blocks a request; private and internal addresses are not
+looked up. There is no `server.geoip.enabled` setting. The scheduler task only
+controls database refreshes, not lookup or policy behavior.
 
 ## Airport Dataset — embedded
 
@@ -45,22 +41,23 @@ The 48,069 small, medium, and large airport records are baked into the binary at
 | Item | Value |
 |------|-------|
 | Provider | Let's Encrypt via ACME v2 |
-| Challenge types | HTTP-01 (default), DNS-01 |
+| Challenge types | HTTP-01 (default), TLS-ALPN-01, DNS-01 |
 | Endpoint | `https://acme-v02.api.letsencrypt.org/directory` |
-| Storage | `{config_dir}/ssl/acme/` |
-| Renewal | Automatic (every 12 hr check, renew at < 30 days remaining) |
+| Storage | `{config_dir}/ssl/letsencrypt/{fqdn}/` |
+| Renewal | Automatic daily check; renew when 30 days or fewer remain |
 | Required? | No — operator may supply their own cert/key, or use HTTP-only |
 
 Enable in `server.yml`:
 
 ```yaml
-tls:
-  enabled: true
-  acme:
+server:
+  ssl:
     enabled: true
-    email: ops@example.com
-    domains: [airports.example.com]
-    challenge: http-01
+    letsencrypt:
+      enabled: true
+      email: ops@example.com
+      domains: [airports.example.com]
+      challenge: http-01
 ```
 
 ## Tor — Hidden Service (required, auto-detected)

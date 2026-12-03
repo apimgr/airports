@@ -33,7 +33,7 @@ Running `airports` with no flags starts the server in the foreground, creating d
 | `--port PORT` | `PORT` | Override listen port (default: random 64000-64999, persisted after first run) |
 | `--address ADDR` | `LISTEN` | Listen address (default: `0.0.0.0`) |
 | `--baseurl PATH` | — | URL path prefix the router mounts under (default: `/`) |
-| `--mode MODE` | `MODE` | `development` or `production` |
+| `--mode MODE` | `MODE` | `debug`, `development`, or `production`; debug mode enables the debug facilities described below |
 | `--daemon` | — | Detach from the terminal and run as a background daemon |
 | `--debug` | `DEBUG` | Enable pprof, expvar, verbose request logs |
 | `--color {auto\|yes\|no}` | — | Color output (default: `auto`) |

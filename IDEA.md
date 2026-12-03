@@ -97,7 +97,7 @@ Airport records contain no PII. A caller's IP-derived GeoIP result is sensitive 
 | sapics/ip-location-db (MMDB GitHub Release assets with published SHA-256 checksums, downloaded at first run) | Trusted — checksum-verified | Used for caller GeoIP lookup only |
 | OpenStreetMap tile server (fetched client-side, browser to tile server) | External public service | Used only to render map view; the browser sends its IP and viewed map area directly to the provider; server never calls out to it |
 | Incoming HTTP requests | **Untrusted** | All input validated; GeoIP lookup is best-effort, not security-critical |
-| CI/CD build pipeline | Trusted | Produces signed binaries |
+| CI/CD build pipeline | Trusted | GitHub release, beta, and development workflows publish provenance attestations; Gitea, Forgejo, GitLab, and Jenkins release workflows publish checksums |
 
 Failure mode for GeoIP: if databases are unavailable or lookup fails, the home page shows a generic view without nearby airports. All other functionality is unaffected.
 
@@ -166,32 +166,25 @@ enabled and without JavaScript; a successful lookup shows nearby airports.
 
 All airport-data routes below are public and read-only. The server's baseline routes are defined by AI.md PARTS 13–14 and are not repeated here.
 
-Each public read is listed with its operation-derived GraphQL field. Text representations have their own fields because they are separate OpenAPI operations. Binary exports have no GraphQL field because GraphQL responses cannot carry files.
+Each public read is listed with its operation-derived GraphQL field. The `.txt` suffix is a text representation of its base API route, so it is not inventoried as a separate route or GraphQL field. Binary exports have no GraphQL field because GraphQL responses cannot carry files.
 
 | Method | Path | Description | GraphQL field |
 |--------|------|-------------|---------------|
 | GET | `/api/{api_version}/homepage` | Return localized homepage content. | `homepage` |
 | GET | `/api/{api_version}/airports` | List airports with pagination and optional result limits. | `airports` |
 | GET | `/api/{api_version}/airports/{ident}` | Retrieve one airport by ICAO/IATA identifier. | `airport` |
-| GET | `/api/{api_version}/airports/{ident}.txt` | Retrieve one airport as plain text. | `airportsIdentTxt` |
 | GET | `/api/{api_version}/airports/search` | Search airports by supported text fields with pagination. | `searchAirports` |
-| GET | `/api/{api_version}/airports/search.txt` | Search airports and return plain text. | `airportsSearchTxt` |
 | GET | `/api/{api_version}/airports/nearby` | Find airports near supplied coordinates. | `nearbyAirports` |
-| GET | `/api/{api_version}/airports/nearby.txt` | Find nearby airports and return plain text. | `airportsNearbyTxt` |
 | GET | `/api/{api_version}/airports/within` | Find airports inside supplied geographic bounds. | `airportsWithin` |
 | GET | `/api/{api_version}/airports/autocomplete` | Return airport suggestions for a query. | `autocompleteAirports` |
 | GET | `/api/{api_version}/airports.json` | Export the airport dataset as JSON. | - (`Binary`) |
 | GET | `/api/{api_version}/airports.csv` | Export the airport dataset as CSV. | - (`Binary`) |
 | GET | `/api/{api_version}/airports.geojson` | Export the airport dataset as GeoJSON. | - (`Binary`) |
 | GET | `/api/{api_version}/countries` | Return country airport counts. | `countries` |
-| GET | `/api/{api_version}/countries.txt` | Return country airport counts as plain text. | `countriesTxt` |
 | GET | `/api/{api_version}/states/{country}` | Return state/region counts for a country. | `statesCountry` |
 | GET | `/api/{api_version}/stats` | Return aggregate airport dataset statistics. | `airportStats` |
-| GET | `/api/{api_version}/stats.txt` | Return aggregate airport dataset statistics as plain text. | `statsTxt` |
 | GET | `/api/{api_version}/geoip` | Look up the caller's approximate location. | `geoipCaller` |
-| GET | `/api/{api_version}/geoip.txt` | Look up the caller's location as plain text. | `geoipTxt` |
 | GET | `/api/{api_version}/geoip/{ip}` | Look up the requested IP's approximate location. | `geoipLookup` |
-| GET | `/api/{api_version}/geoip/{ip}.txt` | Look up the requested IP and return plain text. | `geoipIpTxt` |
 | GET | `/api/{api_version}/geoip/airports/nearby` | Return airports near the caller's GeoIP location when available. | `geoipAirportsNearby` |
 | GET | `/api/{api_version}/settings` | Return safe public settings; credentials and internal topology are excluded. | `settings` |
 

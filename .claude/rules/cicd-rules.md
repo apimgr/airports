@@ -10,8 +10,7 @@
   version comment (`uses: owner/action@<sha>  # vX.Y.Z`)
 - Use any Makefile target inside a CI/CD workflow — CI/CD requires explicit `go build ...`
   commands with all flags visible
-- Reference local host paths (`~/.local/share/go`, host cache dirs) inside CI/CD — use CI-native
-  caching or `/tmp/`
+- Reference runner-host cache paths inside CI/CD — use the canonical project cache paths inside each isolated job container; provider-native persistence is optional, and builds must work cold
 - Depend on local Docker/Incus containers for CI builds — GitHub/Gitea/Forgejo Actions and GitLab CI
   use the `casjaysdev/go:latest` image directly as the job container
 - Cross-cancel different release refs — a concurrency group may only auto-cancel an older run for

@@ -6,7 +6,7 @@
 
 ## CRITICAL - NEVER DO
 
-- Use GPL/AGPL/LGPL-licensed dependencies (copyleft — forces derivative works open-source)
+- Add or use a copyleft dependency without reviewing its exact license, integration, and distribution obligations or documenting an approved exception
 - Ship without `LICENSE.md` in the repo root, or with dependency licenses missing from it
 - Hardcode `project_name`/`project_org` — infer from git remote or directory path
 - Use a config file name other than `server.yml` (never `.yaml`)

@@ -577,6 +577,12 @@ Read-only queries may also use GET with a URL-encoded `query` and optional
 GET /api/{api_version}/server/graphql?query=%7B%20airports%20%7B%20icao%20%7D%20%7D
 ```
 
+POST requests accept the standard GraphQL JSON body with `query`, optional
+`variables`, and optional `operationName`. The endpoint validates fields and
+arguments, applies aliases and selection sets, and supports GraphiQL schema
+introspection. Type and field descriptions use the request language when a
+translation is available.
+
 An unversioned alias is also mounted at the same handler:
 
 ```http
@@ -596,14 +602,15 @@ radius therefore match the REST endpoint.
 
 The public query fields are `get`, `health`, `homepage`, `settings`, `airports`,
 `airport`, `searchAirports`, `nearbyAirports`, `airportsWithin`,
-`autocompleteAirports`, `countries`, `countriesTxt`, `statesCountry`,
-`airportStats`, `statsTxt`, `geoipCaller`, `geoipTxt`, `geoipLookup`,
-`geoipIpTxt`, `geoipAirportsNearby`, `airportsIdentTxt`, `airportsSearchTxt`,
-`airportsNearbyTxt`, `apiAutodiscover`, `wellKnownLlmsTxt`,
+`autocompleteAirports`, `countries`, `statesCountry`, `airportStats`,
+`geoipCaller`, `geoipLookup`, `geoipAirportsNearby`, `apiAutodiscover`,
+`wellKnownLlmsTxt`,
 `securityTxt`, `llmsTxt`, `serverAbout`, `serverDpo`,
 `serverHelp`, `serverHelpMcp`, `serverPrivacy`, `serverSecurity`,
 `serverSecurityPolicy`, `serverSecurityThanks`, and `serverTerms`. Names and
-arguments follow the OpenAPI operation contract.
+arguments follow the OpenAPI operation contract. The `.txt` API paths are
+representations of their base REST routes and do not create separate GraphQL
+fields.
 Dynamic maps are represented as ordered `key`/`value` entry lists. Health
 checks and statistics are named entry lists. Binary routes, OpenAPI documents,
 cookie-dependent preference reads, stateful contact reads, authenticated reads,
@@ -635,18 +642,27 @@ Nearby-airport queries use the operation-derived `nearbyAirports` field:
 ```graphql
 query {
   nearbyAirports(lat: 40.6398, lon: -73.7789, radius: 50) {
-    icao
-    name
-    type
-    distanceUnit
-    distance
+    data {
+      icao
+      name
+      type
+      distanceUnit
+      distance
+    }
+    center { lat lon }
+    radius
+    radiusUnit
+    units
+    count
   }
 }
 ```
 
 ### Schema
 
-Available via introspection at the GraphQL endpoint.
+The query-only schema is available through GraphQL introspection and the
+GraphiQL schema explorer. Public query responses use `Cache-Control: public,
+max-age=60`; the schema exposes no authenticated reads or mutations.
 
 ---
 

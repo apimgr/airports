@@ -10,7 +10,7 @@
 - Skip `make test` before committing or the applicable manual binary checks before release; E2E is on demand
 - Commit when `make test` fails or coverage is below 60%
 - Use `docker-compose.yml` / `docker-compose.dev.yml` as AI — human-only; AI uses `docker-compose.test.yml` via `tests/` scripts
-- Write runtime/test data into the project tree or directly under bare `/tmp` — use `${TMPDIR:-/tmp}/{project_org}/{internal_name}-XXXXXX/`
+- Write runtime/test data into the project tree or directly under bare `/tmp` — use `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/`
 - Use `pkill -f`/`killall`/`kill -9` first, or any `docker *prune`/`rm -rf` broad sweep — project-scoped exact PID/name only
 - Put non-ReadTheDocs files in `docs/` — it is ONLY MkDocs/RTD content
 - Use a config filename other than `mkdocs.yml`/`.readthedocs.yaml` for docs config
@@ -44,7 +44,7 @@
 | Unit-test container | Docker toolchain image `casjaysdev/go:latest` via `make test`; never `alpine:latest` |
 | Basic binary container | `tests/docker.sh` runs the compiled binary in `alpine:latest`; init-system and service lifecycle coverage belongs to `tests/incus.sh` |
 | Integration containers | Incus `debian/trixie` (systemd) and `alpine/{latest_stable}` (OpenRC); `tests/image.sh` checks the shipped image separately from binary-only smoke coverage |
-| Temp dir pattern | `/tmp/{project_org}/{internal_name}-XXXXXX/` — never bare `/tmp`, never in project dir |
+| Temp dir pattern | `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/` is the stable root; only disposable run children are unique |
 | docs/ required files | `index.md`, `installation.md`, `configuration.md`, `api.md`, `cli.md` (if applicable), `security.md`, `integrations.md`, `development.md`, `requirements.txt` |
 | RTD config | `mkdocs.yml` (Material theme, dark/light/auto) + `.readthedocs.yaml` (`os: ubuntu-24.04`, latest stable Python) |
 | RTD URL | `https://{project_org}-{project_name}.readthedocs.io`; change only to the URL shown in the ReadTheDocs dashboard and update badges/links together |

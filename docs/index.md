@@ -14,6 +14,7 @@ Welcome to the documentation for the **Airports API** — a single static Go bin
 - [Airport maps](maps.md) — server-rendered coordinates and interactive map behavior
 - [Progressive web app](pwa.md) — installation, updates, and offline behavior
 - [Development](development.md) — contributing, build, test
+- [Translating](translating.md) — add or update a language
 
 ## What you get
 
@@ -48,4 +49,4 @@ See [installation.md](installation.md) for binary installs and systemd integrati
 
 - Source: <https://github.com/apimgr/airports>
 - Issues: <https://github.com/apimgr/airports/issues>
-- License: MIT
+- License: MIT ([LICENSE.md](https://github.com/apimgr/airports/blob/main/LICENSE.md))
