@@ -472,6 +472,7 @@ GET /api/{api_version}/server/preferences/tokens
 POST /api/{api_version}/server/preferences/tokens/primary
 POST /api/{api_version}/server/preferences/tokens/primary/reveal
 POST /api/{api_version}/server/preferences/tokens/primary/rotate
+DELETE /api/{api_version}/server/preferences/tokens/primary
 POST /api/{api_version}/server/preferences/tokens
 POST /api/{api_version}/server/preferences/tokens/{id}/reveal
 POST /api/{api_version}/server/preferences/tokens/{id}/rotate

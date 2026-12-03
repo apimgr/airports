@@ -81,7 +81,7 @@ sudo airports --service start
 sudo airports --status
 ```
 
-Logs are written to journald and to `/var/log/airports/`.
+Logs are written to journald and to `/var/log/apimgr/airports/`.
 
 If you decline the privilege prompt or cannot escalate, Linux systemd installs a user unit instead:
 
