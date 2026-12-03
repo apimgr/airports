@@ -148,22 +148,59 @@ Airport data and GraphQL queries do not require authentication. The product prov
 
 The platform's owner-token, metrics-token, MCP, server-information, and other baseline interfaces follow the contracts in the applicable AI.md PARTs. Their paths and transport details are defined by AI.md, not duplicated here.
 
+### Homepage content
+
+The homepage introduces the airport dataset and provides links to search,
+coordinate-based nearby-airport lookup, caller GeoIP lookup, and dataset
+statistics. Caller GeoIP lookup must work from the homepage with JavaScript
+enabled and without JavaScript; a successful lookup shows nearby airports.
+
+| Section ID | Section title | Description | Item ID | Label | URL | Item description |
+|------------|---------------|-------------|---------|-------|-----|------------------|
+| `explore` | Explore airports | Browse airport data and location tools. | `search` | Search airports | `/airports/search` | Search by code, name, city, or country. |
+| `explore` | Explore airports | Browse airport data and location tools. | `nearby` | Find nearby airports | `/airports/nearby` | Search by coordinates and radius. |
+| `explore` | Explore airports | Browse airport data and location tools. | `geoip` | Airports near your location | `/geoip` | Use your approximate IP location to find nearby airports. |
+| `explore` | Explore airports | Browse airport data and location tools. | `stats` | Airport statistics | `/stats` | Explore dataset coverage and counts. |
+
 ### API routes
 
 All airport-data routes below are public and read-only. The server's baseline routes are defined by AI.md PARTS 13–14 and are not repeated here.
 
-- `GET /api/{api_version}/airports`: list airports with pagination and optional result limits; returns airport records and pagination metadata.
-- `GET /api/{api_version}/airports/{ident}` and `GET /api/{api_version}/airports/{ident}.txt`: retrieve one airport by ICAO/IATA identifier.
-- `GET /api/{api_version}/airports/search[.txt]`: search airports by supported text fields with pagination.
-- `GET /api/{api_version}/airports/nearby[.txt]`: find airports near supplied coordinates, including distances and search parameters.
-- `GET /api/{api_version}/airports/within`: find airports inside supplied geographic bounds.
-- `GET /api/{api_version}/airports/autocomplete`: return airport suggestions for a query.
-- `GET /api/{api_version}/airports.json`, `GET /api/{api_version}/airports.csv`, and `GET /api/{api_version}/airports.geojson`: export the airport dataset in the named format.
-- `GET /api/{api_version}/countries[.txt]` and `GET /api/{api_version}/states/{country}`: return country airport counts and state/region counts for a country.
-- `GET /api/{api_version}/stats[.txt]`: return aggregate airport dataset statistics.
-- `GET /api/{api_version}/geoip[.txt]` and `GET /api/{api_version}/geoip/{ip}[.txt]`: look up the caller's or requested IP's approximate location and return the available GeoIP fields.
-- `GET /api/{api_version}/geoip/airports/nearby`: return airports near the caller's GeoIP location when available.
-- `GET /api/{api_version}/settings`: return the documented safe public settings subset; credentials and internal topology are excluded.
+Each public read is listed with its GraphQL field. Representation suffixes such as `.txt` share the canonical route and field. Binary exports have no GraphQL field because GraphQL responses cannot carry files.
+
+| Method | Path | Description | GraphQL field |
+|--------|------|-------------|---------------|
+| GET | `/api/{api_version}/homepage` | Return localized homepage content. | `homepage` |
+| GET | `/api/{api_version}/airports` | List airports with pagination and optional result limits. | `listAirports` |
+| GET | `/api/{api_version}/airports/{ident}` | Retrieve one airport by ICAO/IATA identifier; the `.txt` representation uses the same field. | `airport` |
+| GET | `/api/{api_version}/airports/search` | Search airports by supported text fields with pagination; the `.txt` representation uses the same field. | `searchAirports` |
+| GET | `/api/{api_version}/airports/nearby` | Find airports near supplied coordinates; the `.txt` representation uses the same field. | `nearbyAirports` |
+| GET | `/api/{api_version}/airports/within` | Find airports inside supplied geographic bounds. | `airportsWithin` |
+| GET | `/api/{api_version}/airports/autocomplete` | Return airport suggestions for a query. | `autocompleteAirports` |
+| GET | `/api/{api_version}/airports.json` | Export the airport dataset as JSON. | - (`Binary`) |
+| GET | `/api/{api_version}/airports.csv` | Export the airport dataset as CSV. | - (`Binary`) |
+| GET | `/api/{api_version}/airports.geojson` | Export the airport dataset as GeoJSON. | - (`Binary`) |
+| GET | `/api/{api_version}/countries` | Return country airport counts; the `.txt` representation uses the same field. | `countries` |
+| GET | `/api/{api_version}/states/{country}` | Return state/region counts for a country. | `states` |
+| GET | `/api/{api_version}/stats` | Return aggregate airport dataset statistics; the `.txt` representation uses the same field. | `airportStats` |
+| GET | `/api/{api_version}/geoip` | Look up the caller's approximate location; the `.txt` representation uses the same field. | `geoipCaller` |
+| GET | `/api/{api_version}/geoip/{ip}` | Look up the requested IP's approximate location; the `.txt` representation uses the same field. | `geoipLookup` |
+| GET | `/api/{api_version}/geoip/airports/nearby` | Return airports near the caller's GeoIP location when available. | `geoipAirportsNearby` |
+| GET | `/api/{api_version}/settings` | Return safe public settings; credentials and internal topology are excluded. | `settings` |
+
+### Page routes
+
+These project pages are public, server-rendered HTML routes. Search and location forms submit with GET to their paired pages.
+
+| Path | Method | Description |
+|------|--------|-------------|
+| `/` | GET | Airport discovery homepage. |
+| `/airports` | GET | Paginated airport directory. |
+| `/airports/search` | GET | Airport search page and GET search form action. |
+| `/airports/nearby` | GET | Nearby-airport page and GET coordinate form action. |
+| `/airports/{ident}` | GET | Airport detail page. |
+| `/stats` | GET | Dataset statistics page. |
+| `/geoip` | GET | Caller or requested-IP GeoIP page and GET lookup form action. |
 
 ### UI components
 

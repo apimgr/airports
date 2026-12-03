@@ -212,6 +212,7 @@ API health `.txt` routes and `Accept: text/plain` responses use machine-readable
 | `GET /debug/*` | Operator-token-protected diagnostics when debug mode is enabled; internal diagnostics outside the API surface |
 | `GET /server/docs/graphql` | GraphiQL UI |
 | `POST /api/{api_version}/server/graphql` | GraphQL endpoint |
+| `GET /api/{api_version}/homepage` | Localized homepage data rendered by `/` |
 | `GET /api/{api_version}/server/graphql` | Read-only GraphQL query using URL parameters |
 | `POST /api/graphql` | Direct alias for the current-version GraphQL endpoint |
 | `GET /api/graphql` | Read-only GraphQL query alias |
@@ -282,6 +283,7 @@ cd airports
 
 make help      # List the supported targets
 make build     # Build debug binaries for all supported platforms
+make dev       # Quick host-platform debug build in a temporary directory
 make test      # Run quality gates, unit tests, and the Docker basic tier
 make release   # Build production binaries, source archive, and checksums locally
 make docker    # Build and check the host-platform image locally; never push

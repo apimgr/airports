@@ -21,6 +21,12 @@ alias is disabled unless `server.healthz.root.enabled` is true.
 - **Swagger UI**: `/server/docs/swagger`
 - **GraphiQL**: `/server/docs/graphql`
 
+## Homepage data
+
+`GET /api/{api_version}/homepage` returns the localized title, description,
+and sections rendered by `/`. The response uses the standard success envelope;
+when `IDEA.md` does not define homepage sections, `sections` is an empty array.
+
 ## Browser reporting
 
 Browsers submit CSP, network error, and default reports to
