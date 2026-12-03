@@ -599,16 +599,17 @@ The public query fields are `get`, `health`, `homepage`, `settings`, `airports`,
 `autocompleteAirports`, `countries`, `countriesTxt`, `statesCountry`,
 `airportStats`, `statsTxt`, `geoipCaller`, `geoipTxt`, `geoipLookup`,
 `geoipIpTxt`, `geoipAirportsNearby`, `airportsIdentTxt`, `airportsSearchTxt`,
-`airportsNearbyTxt`, `apiAutodiscover`, `apiSwagger`, `wellKnownLlmsTxt`,
-`securityTxt`, `llmsTxt`, `serverAbout`, `serverContact`, `serverDpo`,
+`airportsNearbyTxt`, `apiAutodiscover`, `wellKnownLlmsTxt`,
+`securityTxt`, `llmsTxt`, `serverAbout`, `serverDpo`,
 `serverHelp`, `serverHelpMcp`, `serverPrivacy`, `serverSecurity`,
-`serverSecurityPolicy`, `serverSecurityThanks`, `serverSwagger`, and
-`serverTerms`. Names and arguments follow the OpenAPI operation contract.
+`serverSecurityPolicy`, `serverSecurityThanks`, and `serverTerms`. Names and
+arguments follow the OpenAPI operation contract.
 Dynamic maps are represented as ordered `key`/`value` entry lists. Health
-checks and statistics are named entry lists. Binary routes, cookie-dependent
-preference reads, authenticated reads, internal endpoints, and the GraphQL
-transport itself are not query fields. GraphQL errors include the REST error
-code and HTTP status in `extensions`, and the failed field is `null`.
+checks and statistics are named entry lists. Binary routes, OpenAPI documents,
+cookie-dependent preference reads, stateful contact reads, authenticated reads,
+internal endpoints, and the GraphQL transport itself are not query fields.
+GraphQL errors include the REST error code and HTTP status in `extensions`,
+and the failed field is `null`.
 
 ### Example Query
 
