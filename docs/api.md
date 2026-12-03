@@ -595,9 +595,15 @@ GraphQL `nearbyAirports` uses kilometers and defaults to a 50 km radius. The RES
 
 The public query fields are `homepage`, `settings`, `airport`, `listAirports`,
 `searchAirports`, `nearbyAirports`, `airportsWithin`, `autocompleteAirports`,
-`countries`, `states`, `airportStats`, `geoipCaller`, `geoipLookup`, and
-`geoipAirportsNearby`. Airport export routes are binary downloads and are not
-GraphQL fields.
+`countries`, `states`, `airportStats`, `geoipCaller`, `geoipLookup`,
+`geoipAirportsNearby`, `apiAutodiscover`, `apiHealthz`, `apiSwagger`,
+`wellKnownLlmsTxt`, `securityTxt`, `llmsTxt`, `rootHealthz`, `serverAbout`,
+`serverContact`, `serverDpo`, `healthCheck`, `serverHelp`, `serverHelpMcp`,
+`serverPreferences`, `serverPreferencesSync`, `serverPrivacy`, `serverSecurity`,
+`serverSecurityPolicy`, `serverSecurityThanks`, `serverSwagger`, and
+`serverTerms`. GraphQL field and response property names use lower camel case.
+Airport exports and the PGP key are binary responses; authenticated reads,
+internal endpoints, and the GraphQL transport itself are not query fields.
 
 ### Example Query
 
@@ -626,7 +632,7 @@ query {
     icao
     name
     type
-    distance_unit
+    distanceUnit
     distance
   }
 }

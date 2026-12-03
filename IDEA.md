@@ -166,31 +166,38 @@ enabled and without JavaScript; a successful lookup shows nearby airports.
 
 All airport-data routes below are public and read-only. The server's baseline routes are defined by AI.md PARTS 13–14 and are not repeated here.
 
-Each public read is listed with its GraphQL field. Representation suffixes such as `.txt` share the canonical route and field. Binary exports have no GraphQL field because GraphQL responses cannot carry files.
+Each public read is listed with its operation-derived GraphQL field. Text representations have their own fields because they are separate OpenAPI operations. Binary exports have no GraphQL field because GraphQL responses cannot carry files.
 
 | Method | Path | Description | GraphQL field |
 |--------|------|-------------|---------------|
 | GET | `/api/{api_version}/homepage` | Return localized homepage content. | `homepage` |
-| GET | `/api/{api_version}/airports` | List airports with pagination and optional result limits. | `listAirports` |
-| GET | `/api/{api_version}/airports/{ident}` | Retrieve one airport by ICAO/IATA identifier; the `.txt` representation uses the same field. | `airport` |
-| GET | `/api/{api_version}/airports/search` | Search airports by supported text fields with pagination; the `.txt` representation uses the same field. | `searchAirports` |
-| GET | `/api/{api_version}/airports/nearby` | Find airports near supplied coordinates; the `.txt` representation uses the same field. | `nearbyAirports` |
+| GET | `/api/{api_version}/airports` | List airports with pagination and optional result limits. | `airports` |
+| GET | `/api/{api_version}/airports/{ident}` | Retrieve one airport by ICAO/IATA identifier. | `airport` |
+| GET | `/api/{api_version}/airports/{ident}.txt` | Retrieve one airport as plain text. | `airportsIdentTxt` |
+| GET | `/api/{api_version}/airports/search` | Search airports by supported text fields with pagination. | `searchAirports` |
+| GET | `/api/{api_version}/airports/search.txt` | Search airports and return plain text. | `airportsSearchTxt` |
+| GET | `/api/{api_version}/airports/nearby` | Find airports near supplied coordinates. | `nearbyAirports` |
+| GET | `/api/{api_version}/airports/nearby.txt` | Find nearby airports and return plain text. | `airportsNearbyTxt` |
 | GET | `/api/{api_version}/airports/within` | Find airports inside supplied geographic bounds. | `airportsWithin` |
 | GET | `/api/{api_version}/airports/autocomplete` | Return airport suggestions for a query. | `autocompleteAirports` |
 | GET | `/api/{api_version}/airports.json` | Export the airport dataset as JSON. | - (`Binary`) |
 | GET | `/api/{api_version}/airports.csv` | Export the airport dataset as CSV. | - (`Binary`) |
 | GET | `/api/{api_version}/airports.geojson` | Export the airport dataset as GeoJSON. | - (`Binary`) |
-| GET | `/api/{api_version}/countries` | Return country airport counts; the `.txt` representation uses the same field. | `countries` |
-| GET | `/api/{api_version}/states/{country}` | Return state/region counts for a country. | `states` |
-| GET | `/api/{api_version}/stats` | Return aggregate airport dataset statistics; the `.txt` representation uses the same field. | `airportStats` |
-| GET | `/api/{api_version}/geoip` | Look up the caller's approximate location; the `.txt` representation uses the same field. | `geoipCaller` |
-| GET | `/api/{api_version}/geoip/{ip}` | Look up the requested IP's approximate location; the `.txt` representation uses the same field. | `geoipLookup` |
+| GET | `/api/{api_version}/countries` | Return country airport counts. | `countries` |
+| GET | `/api/{api_version}/countries.txt` | Return country airport counts as plain text. | `countriesTxt` |
+| GET | `/api/{api_version}/states/{country}` | Return state/region counts for a country. | `statesCountry` |
+| GET | `/api/{api_version}/stats` | Return aggregate airport dataset statistics. | `airportStats` |
+| GET | `/api/{api_version}/stats.txt` | Return aggregate airport dataset statistics as plain text. | `statsTxt` |
+| GET | `/api/{api_version}/geoip` | Look up the caller's approximate location. | `geoipCaller` |
+| GET | `/api/{api_version}/geoip.txt` | Look up the caller's location as plain text. | `geoipTxt` |
+| GET | `/api/{api_version}/geoip/{ip}` | Look up the requested IP's approximate location. | `geoipLookup` |
+| GET | `/api/{api_version}/geoip/{ip}.txt` | Look up the requested IP and return plain text. | `geoipIpTxt` |
 | GET | `/api/{api_version}/geoip/airports/nearby` | Return airports near the caller's GeoIP location when available. | `geoipAirportsNearby` |
 | GET | `/api/{api_version}/settings` | Return safe public settings; credentials and internal topology are excluded. | `settings` |
 
 ### Page routes
 
-These project pages are public, server-rendered HTML routes. Search and location forms submit with GET to their paired pages.
+These routes render public, server-side HTML pages. Search and location forms submit with GET to their paired pages. Server page forms follow AI.md CSRF and progressive-enhancement requirements.
 
 | Path | Method | Description |
 |------|--------|-------------|
@@ -201,6 +208,26 @@ These project pages are public, server-rendered HTML routes. Search and location
 | `/airports/{ident}` | GET | Airport detail page. |
 | `/stats` | GET | Dataset statistics page. |
 | `/geoip` | GET | Caller or requested-IP GeoIP page and GET lookup form action. |
+| `/server/about` | GET | Server and project information. |
+| `/server/help` | GET | Help hub with project, API, and registered help pages. |
+| `/server/help/mcp` | GET | MCP setup and usage guide. |
+| `/server/healthz` | GET | Health page with HTML, JSON, or text content negotiation. |
+| `/server/privacy` | GET | Privacy notice and visitor privacy controls. |
+| `/server/preferences` | GET, POST | Guest preferences hub and save form. |
+| `/server/preferences/sync` | GET, POST | Export and import cross-device preferences. |
+| `/server/preferences/sync/import` | GET | Import preferences from a shared code or URL. |
+| `/server/preferences/tokens` | GET | Owner-token management page; actions require a valid owner cookie. |
+| `/server/dpo` | GET | Data protection officer information and rights request options. |
+| `/server/terms` | GET | Terms of service. |
+| `/server/contact` | GET, POST | Contact form and submission result. |
+| `/server/security` | GET | Security contact and disclosure overview. |
+| `/server/security/policy` | GET | Security disclosure policy. |
+| `/server/security/thanks` | GET | Security acknowledgments. |
+| `/server/security/report/{tracking_id}` | GET | Security report status page. |
+| `/server/docs/swagger` | GET | Interactive API reference; plain OpenAPI endpoint remains usable without JavaScript. |
+| `/server/docs/graphql` | GET | Interactive GraphQL explorer; plain GraphQL endpoint remains usable without JavaScript. |
+
+The optional `/healthz` alias and pages under `/debug/*` are enabled only by their documented configuration or debug flag and are not part of the default public page set.
 
 ### UI components
 
@@ -217,8 +244,12 @@ The public airport UI uses the following project feature components. Their CSS b
 | Airport search | `.search-container`, `.search-box`, `.search-box-input`, `.search-box-submit`, `.search-filters`, `.search-filter-input`, `.results-info`, `.results-grid`, `.results-list`, `.search-help` | none | empty, results |
 | GeoIP lookup | `.search-input-group`, `.search-input`, `.result-container`, `.result-card`, `.result-card-title`, `.result-data`, `.airport-item`, `.airport-codes`, `.airport-dist`, `.error-container` | none | hidden, error, results |
 | Dataset statistics | `.stats-grid`, `.stat-card`, `.stat-number`, `.stat-label`, `.countries-section`, `.countries-section-title`, `.countries-grid`, `.country-item`, `.country-code`, `.country-count` | none | hover |
-| Home discovery | `.hero`, `.hero-subtitle`, `.search-hero`, `.search-hero-input`, `.search-hero-submit`, `.quick-results`, `.quick-result-item`, `.result-location`, `.features-grid`, `.feature-card`, `.feature-icon`, `.feature-card-title`, `.feature-card-copy`, `.api-section`, `.endpoint-list`, `.endpoint-item`, `.endpoint-code`, `.http-method`, `.endpoint-desc` | HTTP method `get` | hover, focus-visible |
+| Home discovery | `.hero`, `.hero-subtitle`, `.search-hero`, `.search-hero-input`, `.search-hero-submit`, `.quick-results`, `.quick-result-item`, `.result-location`, `.features-grid`, `.feature-card`, `.feature-icon`, `.feature-card-title`, `.feature-card-copy`, `.api-section`, `.endpoint-list`, `.endpoint-item`, `.endpoint-code`, `.http-method`, `.endpoint-desc` | HTTP method `get` | empty, results, hover, focus-visible |
+| Server page shell | `.page-header`, `.page-title`, `.page-lead`, `.section-card`, `.breadcrumb`, `.breadcrumb-link`, `.hub-list`, `.hub-item`, `.hub-link`, `.hub-title`, `.hub-desc` | `container-sm`, `container-md`, `container-lg` | current link, focus-visible, empty |
+| Server information and help | `.info-list`, `.info-label`, `.info-value`, `.feature-list`, `.feature-list-item`, `.feature-enabled`, `.feature-disabled`, `.code-block`, `.code-content`, `.copy-btn` | none | loading, success, error, empty |
+| Preferences and token pages | `.form-group`, `.form-group-label`, `.form-group-help`, `.input`, `.check`, `.check-box`, `.check-label`, `.btn`, `.alert`, `.copy-value`, `.owner-token-page`, `.owner-token-layout`, `.owner-token-card`, `.owner-token-linked`, `.owner-linked-token-list`, `.owner-linked-token`, `.owner-token-actions`, `.owner-token-custom-expiry`, `.owner-token-reveal` | button variants, primary and linked token panels | focus-visible, invalid, success, error, hidden, revealed, confirmation |
+| Privacy, contact, and security pages | `.form-group`, `.input`, `.check`, `.btn`, `.alert`, `.empty-state`, `.empty-state-title`, `.empty-state-message`, `.data-table`, `.table-wrapper` | button variants | invalid, success, error, empty |
+| Interactive API documentation | `.section-card`, `.page-header`, `.page-title`, `.page-lead`, `.alert`, `.code-block`, `.code-content`, `.form-group`, `.input`, `.btn` | Swagger UI and GraphiQL are isolated page tools | loading, ready, error, no-JavaScript fallback |
 | Health statistics | `.health-stats-grid`, `.health-footer`, `.auto-refresh` | none | none |
-| Shared data lists and tables | `.info-list`, `.info-label`, `.info-value`, `.feature-list`, `.feature-list-item`, `.feature-enabled`, `.feature-disabled`, `.data-table`, `.data-table-heading`, `.data-table-cell`, `.breadcrumb`, `.breadcrumb-link` | none | selected list state |
+| Shared data lists and tables | `.data-table`, `.data-table-heading`, `.data-table-cell`, `.table-wrapper` | none | empty, one row, many rows, sorted column |
 | Offline page | `.offline-page`, `.offline-card`, `.offline-icon`, `.offline-title`, `.offline-message` | none | offline |
-| Owner-token management | `.owner-token-page`, `.owner-token-layout`, `.owner-token-card`, `.owner-token-linked`, `.owner-linked-token-list`, `.owner-linked-token`, `.owner-token-actions`, `.owner-token-custom-expiry`, `.owner-token-reveal` | primary and linked token panels | hidden, revealed, confirmation popover |
