@@ -574,7 +574,7 @@ Read-only queries may also use GET with a URL-encoded `query` and optional
 `variables` and `operationName` parameters:
 
 ```http
-GET /api/{api_version}/server/graphql?query=%7B%20listAirports%20%7B%20icao%20%7D%20%7D
+GET /api/{api_version}/server/graphql?query=%7B%20airports%20%7B%20icao%20%7D%20%7D
 ```
 
 An unversioned alias is also mounted at the same handler:
@@ -589,21 +589,26 @@ POST /api/graphql
 There is no `/api/{api_version}/graphql` or `/api/{api_version}/docs` path —
 those were removed; use the paths above.
 
-GraphQL `nearbyAirports` uses kilometers and defaults to a 50 km radius. The REST
-`/airports/nearby` endpoint defaults to a 50 mile radius and accepts
-`units=metric` for kilometers.
+`nearbyAirports` forwards the same `lat`, `lon`, `radius`, `limit`, and `units`
+arguments to the REST handler and returns its data object, including `data`,
+`center`, `radius`, `radiusUnit`, `units`, and `count`. Its default units and
+radius therefore match the REST endpoint.
 
-The public query fields are `homepage`, `settings`, `airport`, `listAirports`,
-`searchAirports`, `nearbyAirports`, `airportsWithin`, `autocompleteAirports`,
-`countries`, `states`, `airportStats`, `geoipCaller`, `geoipLookup`,
-`geoipAirportsNearby`, `apiAutodiscover`, `apiHealthz`, `apiSwagger`,
-`wellKnownLlmsTxt`, `securityTxt`, `llmsTxt`, `rootHealthz`, `serverAbout`,
-`serverContact`, `serverDpo`, `healthCheck`, `serverHelp`, `serverHelpMcp`,
-`serverPreferences`, `serverPreferencesSync`, `serverPrivacy`, `serverSecurity`,
+The public query fields are `get`, `health`, `homepage`, `settings`, `airports`,
+`airport`, `searchAirports`, `nearbyAirports`, `airportsWithin`,
+`autocompleteAirports`, `countries`, `countriesTxt`, `statesCountry`,
+`airportStats`, `statsTxt`, `geoipCaller`, `geoipTxt`, `geoipLookup`,
+`geoipIpTxt`, `geoipAirportsNearby`, `airportsIdentTxt`, `airportsSearchTxt`,
+`airportsNearbyTxt`, `apiAutodiscover`, `apiSwagger`, `wellKnownLlmsTxt`,
+`securityTxt`, `llmsTxt`, `serverAbout`, `serverContact`, `serverDpo`,
+`serverHelp`, `serverHelpMcp`, `serverPrivacy`, `serverSecurity`,
 `serverSecurityPolicy`, `serverSecurityThanks`, `serverSwagger`, and
-`serverTerms`. GraphQL field and response property names use lower camel case.
-Airport exports and the PGP key are binary responses; authenticated reads,
-internal endpoints, and the GraphQL transport itself are not query fields.
+`serverTerms`. Names and arguments follow the OpenAPI operation contract.
+Dynamic maps are represented as ordered `key`/`value` entry lists. Health
+checks and statistics are named entry lists. Binary routes, cookie-dependent
+preference reads, authenticated reads, internal endpoints, and the GraphQL
+transport itself are not query fields. GraphQL errors include the REST error
+code and HTTP status in `extensions`, and the failed field is `null`.
 
 ### Example Query
 
