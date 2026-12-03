@@ -574,7 +574,7 @@ Read-only queries may also use GET with a URL-encoded `query` and optional
 `variables` and `operationName` parameters:
 
 ```http
-GET /api/{api_version}/server/graphql?query=%7B%20airports%20%7B%20icao%20%7D%20%7D
+GET /api/{api_version}/server/graphql?query=%7B%20listAirports%20%7B%20icao%20%7D%20%7D
 ```
 
 An unversioned alias is also mounted at the same handler:
@@ -589,15 +589,21 @@ POST /api/graphql
 There is no `/api/{api_version}/graphql` or `/api/{api_version}/docs` path —
 those were removed; use the paths above.
 
-GraphQL `nearby` uses kilometers and defaults to a 50 km radius. The REST
+GraphQL `nearbyAirports` uses kilometers and defaults to a 50 km radius. The REST
 `/airports/nearby` endpoint defaults to a 50 mile radius and accepts
 `units=metric` for kilometers.
+
+The public query fields are `homepage`, `settings`, `airport`, `listAirports`,
+`searchAirports`, `nearbyAirports`, `airportsWithin`, `autocompleteAirports`,
+`countries`, `states`, `airportStats`, `geoipCaller`, `geoipLookup`, and
+`geoipAirportsNearby`. Airport export routes are binary downloads and are not
+GraphQL fields.
 
 ### Example Query
 
 ```graphql
 query {
-  airport(code: "KJFK") {
+  airport(ident: "KJFK") {
     icao
     iata
     name
@@ -609,10 +615,18 @@ query {
     tz
   }
 
-  nearby(lat: 40.6398, lon: -73.7789, radius: 50) {
+}
+```
+
+Nearby-airport queries use the operation-derived `nearbyAirports` field:
+
+```graphql
+query {
+  nearbyAirports(lat: 40.6398, lon: -73.7789, radius: 50) {
     icao
     name
     type
+    distance_unit
     distance
   }
 }
