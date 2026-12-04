@@ -533,6 +533,13 @@ ignored with a warning. `${NAME}` and `${NAME:-default}` references written
 inside configuration strings are expanded on each load and are not written
 back to disk.
 
+For first-run database settings, `DB_TYPE` selects SQLite or libSQL and
+`DB_HOST` supplies the SQLite file path or libSQL host. An absolute path or
+`file:` URL selects SQLite when `DB_TYPE` is unset; any other host requires
+`DB_TYPE`. Without it, startup reports the missing `DB_TYPE` and enters
+database maintenance instead of treating the host as a local SQLite file.
+`DB_TOKEN` supplies the libSQL token and is saved in `secrets.yml`.
+
 ## Backup and Restore
 
 Backups are written under `{backup_dir}`. Retention settings live under
