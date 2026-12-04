@@ -36,7 +36,7 @@ Running `airports` with no flags starts the server in the foreground, creating d
 | `--mode MODE` | `MODE` | `debug`, `development`, or `production`; debug mode enables the debug facilities described below |
 | `--daemon` | — | Detach from the terminal and run as a background daemon |
 | `--debug` | `DEBUG` | Enable pprof, expvar, verbose request logs |
-| `--color {auto\|yes\|no}` | — | Color output (default: `auto`) |
+| `--color {auto\|on\|off}` | — | Color output (default: `auto`; accepts truthy/falsey values) |
 | `--lang CODE` | `LANG`/`LC_ALL` | Startup output language; priority: flag, `server.lang`, `LC_ALL`/`LANG`, English |
 | `--status` | — | Health check; exits 0 if healthy (used by Docker HEALTHCHECK) |
 | `--version`, `-v` | — | Print version, commit, build date; exit |
@@ -159,7 +159,7 @@ Starting `airports-cli` without a command selects the interface from the current
 | `--limit N` | — | Maximum search results, from 1 to 1000 (default: 20; configurable with `defaults.limit` in `cli.yml`) |
 | `--json` | — | Output as JSON (default) |
 | `--yaml` | — | Output as YAML |
-| `--color {auto\|yes\|no}` | `AIRPORTS_OUTPUT_COLOR` | Color output (default: `auto`, respects `NO_COLOR`) |
+| `--color {auto\|on\|off}` | `AIRPORTS_OUTPUT_COLOR` | Color output (default: `auto`; accepts truthy/falsey values and respects `NO_COLOR`) |
 | `--lang CODE` | `LANG`/`LC_ALL` | Language for output (priority: flag, saved config, `LC_ALL`/`LANG`, English) |
 | `--debug` | `AIRPORTS_DEBUG` | Enable debug output |
 | `--help`, `-h` | — | Show this help |

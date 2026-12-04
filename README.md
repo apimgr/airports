@@ -127,10 +127,12 @@ Secrets and generated tokens are stored separately in `secrets.yml`.
 
 Config file is auto-created at first run with sane defaults. No manual setup required.
 
-Terminal color priority is `--color=yes|no`, then the applicable config setting, then nonempty
-`NO_COLOR`, then TTY/`TERM` detection. Server `server.yml` accepts optional boolean `output.color`
-and `output.emoji`; `output.emoji: true` keeps emojis enabled when `NO_COLOR` is set. Client `cli.yml`
-uses `output.color: auto|yes|no` (boolean values are also accepted as `yes`/`no`). A legacy root-level
+Terminal output is plain when stdout is not a terminal or `NO_COLOR` is nonempty; nothing overrides
+`NO_COLOR`. On a terminal with `NO_COLOR` unset, `--color=on|off` (or another truthy/falsey value)
+takes precedence over the config setting. `--color=on` can restore ANSI color under `TERM=dumb`,
+but emojis remain disabled there. Server `server.yml` accepts optional boolean `output.color` and
+`output.emoji`; both settings apply only when `NO_COLOR` is unset. Client `cli.yml` uses
+`output.color: auto|on|off` (truthy/falsey values are also accepted). A legacy root-level
 client `color` value is read as a fallback and written under `output.color` the next time the client
 saves its config.
 

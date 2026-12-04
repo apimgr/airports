@@ -39,7 +39,7 @@
 | Area | Rule |
 |------|------|
 | Binary naming | Server `{project_name}`, Client `{project_name}-cli`; UA hardcoded `{project_name}[-cli]/{version}` |
-| Shared flags (all binaries) | `--help`, `--version`, `--shell`, `--debug`, `--color {auto\|yes\|no}`, `--lang` |
+| Shared flags (all binaries) | `--help`, `--version`, `--shell`, `--debug`, `--color {auto\|on\|off}`, `--lang` |
 | Server flags | `--mode`, `--config`, `--data`, `--cache`, `--log`, `--backup`, `--pid`, `--address`, `--port`, `--baseurl`, `--status`, `--service`, `--daemon`, `--maintenance`, `--update` |
 | Server has no subcommands | Uses stdlib `flag` package, not cobra/viper |
 | Client uses cobra/viper | Multi-command CLI; TUI via bubbletea, GUI via native toolkit |

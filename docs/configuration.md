@@ -646,7 +646,7 @@ not a generic "any config key maps to an env var" mapping).
 | `DATABASE_URL` | First-run database connection; its URL scheme selects the driver |
 | `CACHE_URL` | First-run cache connection; its URL scheme selects the cache type (`unix://` selects Valkey over a Unix socket) |
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | First-run separate cache settings when `CACHE_URL` is unset; `CACHE_PASSWORD` is saved in `secrets.yml` |
-| `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto`, `yes`/`true`, or `no`/`false`) |
+| `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto` or a truthy/falsey value such as `on`/`off`) |
 | `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji setting for each binary (`yes`/`true` or `no`/`false`) |
 | `PID_FILE` | `paths.pid_file` |
 | `DEBUG` | (independent toggle for pprof/verbose logs) |
