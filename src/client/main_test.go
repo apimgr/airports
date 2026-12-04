@@ -165,10 +165,13 @@ func TestValidColor(t *testing.T) {
 		{"auto", true},
 		{"yes", true},
 		{"no", true},
+		{"on", true},
+		{"off", true},
+		{"enabled", true},
 		{"", false},
 		{"Auto", false},
 		{"maybe", false},
-		{"YES", false},
+		{"YES", true},
 	}
 	for _, tt := range tests {
 		if got := validColor(tt.in); got != tt.want {
@@ -610,6 +613,21 @@ func TestLoadSaveCLIConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("truthy-falsey-output-color-is-canonicalized", func(t *testing.T) {
+		confDir := filepath.Join(dir, "apimgr", "airports")
+		if err := os.MkdirAll(confDir, 0o700); err != nil {
+			t.Fatalf("create config directory: %v", err)
+		}
+		path := filepath.Join(confDir, "truthy-falsey.yml")
+		if err := os.WriteFile(path, []byte("output:\n  color: off\n"), 0o600); err != nil {
+			t.Fatalf("write truthy/falsey config: %v", err)
+		}
+		cfg, err := loadCLIConfig("truthy-falsey")
+		if err != nil || cfg.Output.Color != "no" {
+			t.Fatalf("output.color = %q, err=%v; want canonical no", cfg.Output.Color, err)
+		}
+	})
+
 	t.Run("invalid-yaml-returns-error", func(t *testing.T) {
 		confDir := filepath.Join(dir, "apimgr", "airports")
 		if err := os.MkdirAll(confDir, 0o700); err != nil {
@@ -628,22 +646,51 @@ func TestLoadSaveCLIConfig(t *testing.T) {
 
 func TestCLILimitDefaultPrecedenceAndValidation(t *testing.T) {
 	cfg := &cliConfig{Defaults: cliDefaults{Limit: 35}}
-	t.Setenv("AIRPORTS_LIMIT", "")
+	t.Setenv("AIRPORTS_LIMIT", "12")
 	if got := cliLimitDefault(cfg); got != 35 {
 		t.Fatalf("configured search limit = %d, want 35", got)
-	}
-	t.Setenv("AIRPORTS_LIMIT", "12")
-	if got := cliLimitDefault(cfg); got != 12 {
-		t.Fatalf("environment search limit = %d, want 12", got)
-	}
-	t.Setenv("AIRPORTS_LIMIT", "invalid")
-	if got := cliLimitDefault(cfg); got != 35 {
-		t.Fatalf("invalid environment search limit = %d, want configured 35", got)
 	}
 	cfg.Defaults.Limit = 1001
 	applyCLIDefaults(cfg)
 	if got := cliLimitDefault(cfg); got != 20 {
 		t.Fatalf("invalid configured search limit = %d, want default 20", got)
+	}
+}
+
+func TestClientEnvironmentOverrides(t *testing.T) {
+	t.Setenv("AIRPORTS_SERVER_TIMEOUT", "7s")
+	if got := newConfiguredClient("https://example.test", "", "en", nil).http.Timeout.String(); got != "7s" {
+		t.Fatalf("timeout override = %q, want 7s", got)
+	}
+	cfg := &cliConfig{Output: cliOutputConfig{Color: "no"}}
+	t.Setenv("AIRPORTS_OUTPUT_COLOR", "yes")
+	if got := cliColorDefault(cfg); got != "yes" {
+		t.Fatalf("color environment override = %q, want yes", got)
+	}
+	t.Setenv("AIRPORTS_OUTPUT_COLOR", "")
+	if got := cliColorDefault(cfg); got != "no" {
+		t.Fatalf("color config fallback = %q, want no", got)
+	}
+	t.Setenv("AIRPORTS_DEBUG", "true")
+	if !envBool("AIRPORTS_DEBUG", false) {
+		t.Fatal("debug environment override was ignored")
+	}
+}
+
+func TestClientEmojiEnvironmentOverride(t *testing.T) {
+	enabled := false
+	cfg := &cliConfig{Output: cliOutputConfig{Emoji: &enabled}}
+	t.Setenv("AIRPORTS_OUTPUT_EMOJI", "yes")
+	if got := cliConfigEmoji(cfg); got == nil || !*got {
+		t.Fatal("emoji environment override did not enable emojis")
+	}
+	t.Setenv("AIRPORTS_OUTPUT_EMOJI", "no")
+	if got := cliConfigEmoji(cfg); got == nil || *got {
+		t.Fatal("emoji environment override did not disable emojis")
+	}
+	t.Setenv("AIRPORTS_OUTPUT_EMOJI", "")
+	if got := cliConfigEmoji(cfg); got == nil || *got {
+		t.Fatal("emoji setting did not fall back to config")
 	}
 }
 

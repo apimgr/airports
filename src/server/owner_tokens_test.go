@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -116,6 +117,92 @@ func TestFreshOwnerTokenIDsAreUUIDv7(t *testing.T) {
 	}
 	if len(records) != 1 || records[0].ID != id {
 		t.Fatalf("owner token records = %#v, want public UUID ID %q", records, id)
+	}
+}
+
+func TestMergeOwnerTokenOwnersMovesResourcesAndKeepsPreviousPrimaryWorking(t *testing.T) {
+	s := newTestServer(t)
+	database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "owner-merge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	s.db = database
+	s.config.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
+	s.config.Server.Tokens.MaxLinked = 5
+	source, oldPrimary, err := s.issueOwnerToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, newPrimary, err := s.issueOwnerToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`CREATE TABLE saved_airports (id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL, code TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO saved_airports(owner_id, code) VALUES (?, 'JFK')`, source); err != nil {
+		t.Fatal(err)
+	}
+	moved, linked, tokensMoved, err := s.mergeOwnerTokenOwners(source, target)
+	if err != nil || moved != 1 || linked != 1 || tokensMoved != 1 {
+		t.Fatalf("merge = (%d, %d, %d, %v), want (1, 1, 1, nil)", moved, linked, tokensMoved, err)
+	}
+	owner, kind, ok := s.validateOwnerToken(oldPrimary)
+	if !ok || owner != target || kind != "linked" {
+		t.Fatalf("old primary resolves to (%q, %q, %v), want target linked token", owner, kind, ok)
+	}
+	var scope, name string
+	var expiry sql.NullInt64
+	if err := database.QueryRow(`SELECT scope, name, expires_at FROM api_tokens WHERE token_hash = ?`, tokenHash(oldPrimary)).Scan(&scope, &name, &expiry); err != nil {
+		t.Fatal(err)
+	}
+	if scope != "read-write" || expiry.Valid || !strings.HasPrefix(name, "Linked from this browser (") {
+		t.Fatalf("converted token metadata = (%q, %q, %v)", scope, name, expiry)
+	}
+	var ownerRows, resourceRows int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM owners WHERE id = ?`, source).Scan(&ownerRows); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRow(`SELECT COUNT(*) FROM saved_airports WHERE owner_id = ?`, target).Scan(&resourceRows); err != nil {
+		t.Fatal(err)
+	}
+	if ownerRows != 0 || resourceRows != 1 {
+		t.Fatalf("after merge: source owners=%d target resources=%d", ownerRows, resourceRows)
+	}
+	if _, _, ok := s.validateOwnerToken(newPrimary); !ok {
+		t.Fatal("target primary token stopped working")
+	}
+}
+
+func TestMergeOwnerTokenOwnersLimitMakesNoChanges(t *testing.T) {
+	s := newTestServer(t)
+	database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "owner-merge-limit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = database.Close() }()
+	s.db = database
+	s.config.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
+	s.config.Server.Tokens.MaxLinked = 0
+	source, _, err := s.issueOwnerToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := s.issueOwnerToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, count, _, err := s.mergeOwnerTokenOwners(source, target)
+	if !errors.Is(err, errOwnerTokenMergeLimit) || count != 1 {
+		t.Fatalf("merge result = (count %d, %v), want (1, limit error)", count, err)
+	}
+	var owners int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM owners WHERE id IN (?, ?)`, source, target).Scan(&owners); err != nil {
+		t.Fatal(err)
+	}
+	if owners != 2 {
+		t.Fatalf("owners after refused merge = %d, want 2", owners)
 	}
 }
 

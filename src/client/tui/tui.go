@@ -122,9 +122,7 @@ var menuItems = []struct {
 func RunInteractiveTerminalClient(config TUIConfig, actions Actions) (TUIConfig, error) {
 	m := newModel(config, actions)
 	options := []tea.ProgramOption{}
-	if !screenReaderMode() {
-		options = append(options, tea.WithAltScreen())
-	}
+	options = append(options, tea.WithAltScreen())
 	program := tea.NewProgram(m, options...)
 	final, err := program.Run()
 	if err != nil {
@@ -639,11 +637,6 @@ func terminalSymbols() tuiSymbols {
 	return tuiSymbols{selected: ">", bullet: "•", upDown: "↑/↓"}
 }
 
-func screenReaderMode() bool {
-	value := strings.ToLower(strings.TrimSpace(os.Getenv("AIRPORTS_SCREEN_READER")))
-	return value == "1" || value == "true" || value == "yes" || value == "on"
-}
-
 func (m model) filteredMenu() []int {
 	needle := strings.ToLower(strings.TrimSpace(m.filter))
 	indices := make([]int, 0, len(menuItems))
@@ -700,7 +693,7 @@ func (m model) viewHelp() string {
 		m.tr("help_toggle", "?           Show or close this help screen"),
 		m.tr("help_quit", "q / Ctrl+C  Quit"),
 		m.tr("help_scroll", "On results, use "+m.symbols.upDown+", PgUp/PgDn, Home/End to scroll."),
-		m.tr("help_accessibility", "Set AIRPORTS_SCREEN_READER=1 to keep output in the terminal scrollback."),
+		m.tr("help_accessibility", "For screen-reader access, use the command-line interface."),
 	}, "\n")
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -272,11 +273,21 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 	revealID := ""
 	revealToken := ""
 	notice := ""
+	noticeCount := 0
 	if noticeCookie, err := r.Cookie(ownerTokenNoticeCookieName); err == nil {
 		s.setOwnerTokenNoticeCookie(w, "", true)
 		switch noticeCookie.Value {
 		case "created", "revealed", "rotated", "updated", "revoked":
 			notice = noticeCookie.Value
+		default:
+			if strings.HasPrefix(noticeCookie.Value, "merged:") || strings.HasPrefix(noticeCookie.Value, "merge-limit:") {
+				parts := strings.SplitN(noticeCookie.Value, ":", 2)
+				if len(parts) == 2 {
+					if count, parseErr := strconv.Atoi(parts[1]); parseErr == nil && count >= 0 {
+						notice, noticeCount = parts[0], count
+					}
+				}
+			}
 		}
 	}
 	if viewCookie, err := r.Cookie(ownerTokenViewCookieName); err == nil {
@@ -342,7 +353,8 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		"Title": "Owner tokens", "Theme": s.config.Web.UI.Theme,
 		"OwnerActive": hasOwner, "Tokens": items, "PrimaryTokenID": primaryID, "PrimaryLast4": primaryLast4,
 		"LinkedCount": linkedCount, "ResourceCount": resourceCount,
-		"RevealID": revealID, "RevealToken": revealToken, "TokenNotice": notice,
+		"RevealID": revealID, "RevealToken": revealToken, "TokenNotice": notice, "TokenNoticeCount": noticeCount,
+		"MaxLinked":           s.config.Server.Tokens.MaxLinked,
 		"ResourceLabelPlural": resourceLabelPlural,
 	})
 }

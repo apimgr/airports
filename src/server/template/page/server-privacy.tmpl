@@ -32,6 +32,18 @@
         <p>{{t "privacy.cookie_note"}}</p>
     </section>
 
+    <section id="cookie-preferences" class="section-card" aria-labelledby="cookie-preferences-heading">
+        <h2 id="cookie-preferences-heading">{{t "privacy.manage_preferences"}}</h2>
+        <form method="post" action="{{path "/server/consent"}}">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="choice" value="save">
+            <label class="check"><input class="check-box" type="checkbox" checked disabled><span class="check-label">{{t "privacy.essential_label"}} — {{.EssentialCookieDescription}}</span></label>
+            <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="true" {{if .ConsentPreferences}}checked{{end}} {{if not .PreferencesCategoryEnabled}}disabled{{end}}><span class="check-label">{{t "privacy.preferences_label"}} — {{.ConsentPreferencesDescription}}</span></label>
+            <label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="true" {{if .ConsentAnalytics}}checked{{end}} {{if not .AnalyticsCategoryEnabled}}disabled{{end}}><span class="check-label">{{t "privacy.analytics_label"}} — {{.ConsentAnalyticsDescription}}</span></label>
+            <button type="submit" class="btn btn-secondary">{{t "privacy.manage_preferences"}}</button>
+        </form>
+    </section>
+
     <section class="section-card" aria-labelledby="privacy-collection">
         <h2 id="privacy-collection">{{t "privacy.collect_heading"}}</h2>
         <h3>{{t "privacy.collect_logs_label"}}</h3>
@@ -112,7 +124,7 @@
             {{if .Privacy.Retention.DeletionAvailable}}<li>{{t "privacy.deletion_right"}}</li>{{end}}
             <li>{{t "privacy.cookie_right"}}</li>
         </ul>
-        <button type="button" class="btn btn-secondary" data-action="cookie-preferences">{{t "privacy.manage_preferences"}}</button>
+        <a class="btn btn-secondary" href="#cookie-preferences" data-js-action="cookie-preferences" data-js-cookie-preferences>{{t "privacy.manage_preferences"}}</a>
     </section>
 
     {{if .Privacy.Data.Sold}}

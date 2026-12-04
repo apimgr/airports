@@ -6,7 +6,12 @@
     <meta name="offline-title" content="{{.OfflineStrings.Title}}">
     <meta name="offline-heading" content="{{.OfflineStrings.Heading}}">
     <meta name="offline-message" content="{{.OfflineStrings.Message}}">
+    <meta name="offline-unavailable-title" content="{{.OfflineStrings.UnavailableTitle}}">
+    <meta name="offline-unavailable-heading" content="{{.OfflineStrings.UnavailableHeading}}">
+    <meta name="offline-unavailable-message" content="{{.OfflineStrings.UnavailableMessage}}">
+    <meta name="offline-reload" content="{{.OfflineStrings.Reload}}">
     <meta name="offline-indicator" content="{{.OfflineStrings.Indicator}}">
+    <meta name="offline-variant" content="{{.OfflineVariant}}">
     <meta name="app-update-available" content="{{.OfflineStrings.UpdateAvailable}}">
     <meta name="app-update-now" content="{{.OfflineStrings.UpdateNow}}">
     <meta name="app-update-later" content="{{.OfflineStrings.UpdateLater}}">
@@ -60,8 +65,5 @@
       "url": "{{.CanonicalURL}}"
     }
     </script>
-    {{if .TrackingEnabled}}
-    {{if .TrackingSimple}}<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade"></noscript>{{end}}
-    {{end}}
 </head>
 {{end}}

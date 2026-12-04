@@ -1820,9 +1820,141 @@ func (s *Server) handleOwnerTokenRestoreWeb(w http.ResponseWriter, r *http.Reque
 		s.ownerTokenBadInput(w, r)
 		return
 	}
+	if current, _, currentOK := s.ownerTokenFromCookie(r); currentOK && current.Owner != ownerID {
+		moved, linkedCount, tokensMoved, mergeErr := s.mergeOwnerTokenOwners(current.Owner, ownerID)
+		if mergeErr != nil {
+			if errors.Is(mergeErr, errOwnerTokenMergeLimit) {
+				s.setOwnerTokenNoticeCookie(w, fmt.Sprintf("merge-limit:%d", linkedCount), false)
+				http.Redirect(w, r, "/server/preferences/tokens#primary", http.StatusSeeOther)
+				return
+			}
+			s.renderErrorPage(w, r, http.StatusInternalServerError)
+			return
+		}
+		s.setOwnerCookie(w, r, token)
+		s.setOwnerTokenNoticeCookie(w, fmt.Sprintf("merged:%d", moved), false)
+		s.logOwnerTokenMergeEvent(current.Owner, ownerID, current.Prefix, tokenDisplayPrefix(token), tokensMoved, moved, realIP(r))
+		http.Redirect(w, r, "/server/preferences/tokens#primary", http.StatusSeeOther)
+		return
+	}
 	s.setOwnerCookie(w, r, token)
 	s.logOwnerTokenEvent("restored", ownerID, tokenDisplayPrefix(token), "web", realIP(r))
 	http.Redirect(w, r, "/server/preferences/tokens#primary", http.StatusSeeOther)
+}
+
+var errOwnerTokenMergeLimit = errors.New("owner token merge linked-token limit reached")
+
+func (s *Server) mergeOwnerTokenOwners(source, target string) (int64, int, int, error) {
+	if err := s.ensureOwnerTokenSchema(); err != nil {
+		return 0, 0, 0, err
+	}
+	idColumn, err := s.tokenIDColumn()
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	var moved int64
+	var resulting int
+	var tokensMoved int
+	err = dbpkg.Transaction(context.Background(), s.db, func(tx *dbpkg.TransactionHandle) error {
+		now := time.Now().Unix()
+		var sourcePrimaryID string
+		if err := tx.QueryRow(fmt.Sprintf(`SELECT %s FROM api_tokens WHERE owner_id = ? AND kind = 'primary' AND revoked_at IS NULL`, idColumn), source).Scan(&sourcePrimaryID); err != nil {
+			return err
+		}
+		var targetCount, sourceCount int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, target, now).Scan(&targetCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, source, now).Scan(&sourceCount); err != nil {
+			return err
+		}
+		resulting = targetCount + sourceCount + 1
+		if resulting > s.config.Server.Tokens.MaxLinked {
+			return errOwnerTokenMergeLimit
+		}
+		moved, err = dbpkg.MergeOwnerResources(tx, source, target)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(fmt.Sprintf(`SELECT %s, COALESCE(name,''), kind FROM api_tokens WHERE owner_id = ? AND %s != ?`, idColumn, idColumn), source, sourcePrimaryID)
+		if err != nil {
+			return err
+		}
+		type linked struct{ id, name, kind string }
+		var tokens []linked
+		for rows.Next() {
+			var item linked
+			if err := rows.Scan(&item.id, &item.name, &item.kind); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			tokens = append(tokens, item)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		tokensMoved = len(tokens) + 1
+		for _, item := range tokens {
+			name := item.name
+			if item.kind == "linked" {
+				name, err = uniqueMergedTokenName(tx, item.name, target, item.id, idColumn)
+				if err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(fmt.Sprintf(`UPDATE api_tokens SET owner_id = ?, name = ? WHERE %s = ?`, idColumn), target, name, item.id); err != nil {
+				return err
+			}
+		}
+		name, err := uniqueMergedTokenName(tx, "Linked from this browser ("+time.Now().Format("2006-01-02")+")", target, sourcePrimaryID, idColumn)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`UPDATE api_tokens SET owner_id = ?, kind = 'linked', name = ?, scope = 'read-write', expires_at = NULL WHERE %s = ?`, idColumn), target, name, sourcePrimaryID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM owners WHERE id = ?`, source); err != nil {
+			return err
+		}
+		return nil
+	})
+	return moved, resulting, tokensMoved, err
+}
+
+func uniqueMergedTokenName(tx *dbpkg.TransactionHandle, requested, owner, excludeID, idColumn string) (string, error) {
+	base := strings.TrimSpace(requested)
+	if base == "" {
+		base = "Linked token"
+	}
+	for suffix := 1; suffix < 10000; suffix++ {
+		name := base
+		if suffix > 1 {
+			ending := fmt.Sprintf(" (%d)", suffix)
+			runes := []rune(base)
+			if len(runes)+len([]rune(ending)) > 64 {
+				runes = runes[:64-len([]rune(ending))]
+			}
+			name = string(runes) + ending
+		}
+		var found int
+		err := tx.QueryRow(fmt.Sprintf(`SELECT 1 FROM api_tokens WHERE owner_id = ? AND kind = 'linked' AND name = ? AND revoked_at IS NULL AND %s != ? LIMIT 1`, idColumn), owner, name, excludeID).Scan(&found)
+		if errors.Is(err, sql.ErrNoRows) {
+			return name, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return "", errOwnerTokenConflict
+}
+
+func (s *Server) logOwnerTokenMergeEvent(source, target, sourcePrefix, targetPrefix string, tokensMoved int, resourcesMoved int64, actorIP string) {
+	line := fmt.Sprintf("event=token.merged source_owner_id=%q target_owner_id=%q source_token_prefix=%q target_token_prefix=%q tokens_moved=%d resources_moved=%d actor=%q source=%q ip=%q", source, target, sourcePrefix, targetPrefix, tokensMoved, resourcesMoved, auditActor("web", target), "web", actorIP)
+	writeOwnerTokenAuditLine(s.auditLogger, line)
 }
 
 func (s *Server) handleOwnerTokenForgetWeb(w http.ResponseWriter, r *http.Request) {

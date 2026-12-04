@@ -66,7 +66,7 @@ func TestReportRequestsUseDedicatedPerIPRateLimit(t *testing.T) {
 		reportsBurst:   config.RateLimitBucket{Requests: 1, Window: 10},
 		global:         10,
 	}
-	now := time.Now()
+	now := time.Unix(1_700_000_000, 0)
 	for i := 0; i < 2; i++ {
 		path := "/api/v1/server/reports/csp"
 		if i == 1 {

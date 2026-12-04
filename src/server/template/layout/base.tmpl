@@ -1,0 +1,14 @@
+{{define "base"}}<!doctype html>
+<html lang="{{.Lang}}" dir="{{.Dir}}" class="{{.ThemeClass}}" data-api-base="{{.APIBase}}" data-base-url="{{.BaseURL}}" data-preferences-enabled="{{.ConsentPreferences}}" data-client-translations="{{clientTranslations}}" data-build-stamp="{{.BuildStamp}}">
+{{template "head" .}}
+<body{{if .BodyClass}} class="{{.BodyClass}}"{{end}}>
+{{template "skip-links" .}}
+{{template "banner-dock" .}}
+{{template "body" .}}
+{{template "toast" .}}
+{{template "modal" .}}
+{{template "cookie-preferences-modal" .}}
+{{if and .TrackingEnabled .TrackingSimple}}<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade"></noscript>{{end}}
+{{template "scripts" .}}
+</body>
+</html>{{end}}

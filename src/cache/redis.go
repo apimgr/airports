@@ -41,6 +41,9 @@ func newRedisCache(cfg config.CacheConfig, prefix string, defaultTTL time.Durati
 		if err != nil {
 			return nil, fmt.Errorf("cache: invalid url: %w", err)
 		}
+		if opts.Network == "unix" && (cfg.TLS || opts.TLSConfig != nil) {
+			return nil, errors.New("cache: TLS cannot be enabled for a Unix socket URL")
+		}
 	} else {
 		host := cfg.Host
 		if host == "" {

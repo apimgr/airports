@@ -40,12 +40,12 @@
             {{end}}
         </section>
         <div class="form-actions">
-            <a class="btn btn-secondary" href="{{path "/"}}">{{t "common.cancel"}}</a>
-            <button class="btn btn-secondary" type="button" popovertarget="preferences-reset">{{t "preferences.reset"}}</button>
             <button class="btn btn-primary" type="submit">{{t "preferences.save"}}</button>
+            <a class="btn btn-secondary" href="{{path "/"}}">{{t "common.cancel"}}</a>
+            <div class="form-action-reset"><button class="btn btn-danger" type="button" popovertarget="preferences-reset">{{t "preferences.reset"}}</button></div>
         </div>
     </form>
-    <div id="preferences-reset" class="confirm-popover" popover>
+    <div id="preferences-reset" class="modal" popover>
         <p>{{t "preferences.reset_warning"}}</p>
         <form method="post" action="{{path "/server/preferences"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

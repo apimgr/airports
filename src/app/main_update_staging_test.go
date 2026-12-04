@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -153,6 +154,52 @@ func TestStageReleaseBinaryRejectsHTTPAndChecksumFailures(t *testing.T) {
 	}
 }
 
+func TestFetchOfficialReleaseDigestRejectsUntrustedRedirects(t *testing.T) {
+	var destinationRequests int
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		destinationRequests++
+		_, _ = fmt.Fprintln(w, "unexpected checksum response")
+	}))
+	defer destination.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		http.Redirect(w, request, destination.URL+"/checksums", http.StatusFound)
+	}))
+	defer origin.Close()
+	previousEndpoint := officialReleaseChecksumURL
+	officialReleaseChecksumURL = func(string) string { return origin.URL + "/checksums" }
+	t.Cleanup(func() { officialReleaseChecksumURL = previousEndpoint })
+	if _, err := fetchOfficialReleaseDigest("2.4.0", "airports-linux-amd64"); err == nil || !strings.Contains(err.Error(), "untrusted official checksum redirect") {
+		t.Fatalf("fetchOfficialReleaseDigest error = %v, want untrusted redirect rejection", err)
+	}
+	if destinationRequests != 0 {
+		t.Fatalf("untrusted redirect destination was contacted %d times", destinationRequests)
+	}
+}
+
+func TestOfficialReleaseRedirectHostAllowlist(t *testing.T) {
+	for _, test := range []struct {
+		endpoint string
+		want     bool
+	}{
+		{"https://github.com/apimgr/airports/releases/download/v1/SHA256SUMS", true},
+		{"https://release-assets.githubusercontent.com/object", true},
+		{"https://objects.githubusercontent.com/object", true},
+		{"https://127.0.0.1/object", false},
+		{"https://[::1]/object", false},
+		{"https://attacker.example/object", false},
+		{"http://github.com/object", false},
+		{"https://user@github.com/object", false},
+	} {
+		parsed, err := url.Parse(test.endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := isOfficialReleaseHost(parsed); got != test.want {
+			t.Errorf("isOfficialReleaseHost(%q) = %t, want %t", test.endpoint, got, test.want)
+		}
+	}
+}
+
 func TestStagedUpdateHelpers(t *testing.T) {
 	tests := []struct {
 		candidate string
@@ -187,7 +234,57 @@ func TestStagedUpdateHelpers(t *testing.T) {
 	}
 }
 
+func TestMarkUpdateCandidateReadyRecordsSuccessfulReadiness(t *testing.T) {
+	dataDir := t.TempDir()
+	stageDir := filepath.Join(dataDir, "update")
+	if err := os.MkdirAll(stageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stageDir, ProjectName+".previous_version"), []byte("1.2.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previousVersion := Version
+	Version = "2.0.0"
+	t.Cleanup(func() { Version = previousVersion })
+	t.Setenv("AIRPORTS_UPDATE_ATTEMPT", Version)
+	if err := markUpdateCandidateReady(dataDir); err != nil {
+		t.Fatalf("markUpdateCandidateReady: %v", err)
+	}
+	for path, want := range map[string]string{
+		filepath.Join(stageDir, "2.0.0.ready"): "2.0.0\n",
+	} {
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Errorf("marker %s = %q, error %v; want %q", path, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "update_installed")); !os.IsNotExist(err) {
+		t.Fatalf("candidate readiness reported installation before finalization: %v", err)
+	}
+}
+
+func TestMarkUpdateCandidateReadyIgnoresUnmatchedAttempt(t *testing.T) {
+	dataDir := t.TempDir()
+	previousVersion := Version
+	Version = "2.0.0"
+	t.Cleanup(func() { Version = previousVersion })
+	t.Setenv("AIRPORTS_UPDATE_ATTEMPT", "1.9.0")
+	if err := markUpdateCandidateReady(dataDir); err != nil {
+		t.Fatalf("markUpdateCandidateReady: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "update")); !os.IsNotExist(err) {
+		t.Fatalf("unmatched attempt created update state: %v", err)
+	}
+}
+
 func TestApplyStagedUpdateRejectsIneligibleAndCorruptUpdates(t *testing.T) {
+	checksumServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "%s  %s\n", strings.Repeat("0", sha256.Size*2), updateAssetName())
+	}))
+	defer checksumServer.Close()
+	previousEndpoint := officialReleaseChecksumURL
+	officialReleaseChecksumURL = func(string) string { return checksumServer.URL + "/SHA256SUMS" }
+	t.Cleanup(func() { officialReleaseChecksumURL = previousEndpoint })
 	dataDir := t.TempDir()
 	if failure := applyStagedUpdate(dataDir, false); failure != nil {
 		t.Fatalf("unprivileged staged update = %+v, want no action", failure)
@@ -208,8 +305,8 @@ func TestApplyStagedUpdateRejectsIneligibleAndCorruptUpdates(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stageDir, ProjectName+".sha256"), []byte(strings.Repeat("0", sha256.Size*2)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	failure := applyStagedUpdate(dataDir, true)
-	if failure == nil || !strings.Contains(failure.cause.Error(), "checksum mismatch") {
+	failure := applyStagedUpdate(dataDir, false)
+	if failure == nil || !strings.Contains(failure.cause.Error(), "does not match the official release") {
 		t.Fatalf("corrupt staged update = %+v, want checksum failure", failure)
 	}
 	if _, err := os.Stat(stageDir); !os.IsNotExist(err) {
@@ -239,7 +336,7 @@ func TestApplyStagedUpdateCleansIncompleteAndCurrentVersion(t *testing.T) {
 				_ = os.WriteFile(filepath.Join(stageDir, ProjectName+".previous_version"), []byte("older"), 0o600)
 				_ = os.WriteFile(filepath.Join(stageDir, ProjectName+".sha256"), []byte(strings.Repeat("0", sha256.Size*2)), 0o600)
 			}
-			failure := applyStagedUpdate(dataDir, true)
+			failure := applyStagedUpdate(dataDir, false)
 			if test.name == "incomplete metadata" && (failure == nil || !strings.Contains(failure.cause.Error(), "metadata is incomplete")) {
 				t.Fatalf("incomplete metadata failure = %+v", failure)
 			}

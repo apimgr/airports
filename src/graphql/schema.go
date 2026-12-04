@@ -65,16 +65,25 @@ type HomepageItem {
   description: String!
 }
 
+type HomepageAction {
+  id: String!
+  label: String!
+  url: String!
+  primary: Boolean!
+}
+
 type HomepageSection {
   id: String!
   title: String!
   description: String!
-  items: [HomepageItem!]!
+  items: [HomepageItem!]
+  component: String
 }
 
 type Homepage {
   title: String!
   description: String!
+  actions: [HomepageAction!]!
   sections: [HomepageSection!]!
 }
 
@@ -231,7 +240,7 @@ type HealthI2P {
 type HealthFeatures {
   tor: HealthTor!
   i2p: HealthI2P!
-  geoip: Boolean!
+  geoip: String!
   cache: HealthCache!
 }
 

@@ -641,7 +641,7 @@
             "$ref": "#/components/schemas/HealthCache"
           },
           "geoip": {
-            "type": "boolean"
+            "type": "string"
           },
           "i2p": {
             "$ref": "#/components/schemas/HealthI2P"
@@ -879,8 +879,64 @@
         ],
         "type": "object"
       },
+      "HomepageAction": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "boolean"
+          },
+          "url": {
+            "format": "uri-reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "url",
+          "primary"
+        ],
+        "type": "object"
+      },
+      "HomepageComponentSection": {
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "component"
+        ],
+        "type": "object"
+      },
       "HomepageData": {
         "properties": {
+          "actions": {
+            "description": "At most two actions; only the first may be primary.",
+            "items": {
+              "$ref": "#/components/schemas/HomepageAction"
+            },
+            "maxItems": 2,
+            "type": "array"
+          },
           "description": {
             "type": "string"
           },
@@ -897,6 +953,7 @@
         "required": [
           "title",
           "description",
+          "actions",
           "sections"
         ],
         "type": "object"
@@ -925,22 +982,8 @@
         ],
         "type": "object"
       },
-      "HomepageResponse": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/HomepageData"
-          },
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "data"
-        ],
-        "type": "object"
-      },
-      "HomepageSection": {
+      "HomepageItemsSection": {
+        "additionalProperties": false,
         "properties": {
           "description": {
             "type": "string"
@@ -965,6 +1008,31 @@
           "items"
         ],
         "type": "object"
+      },
+      "HomepageResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HomepageData"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      },
+      "HomepageSection": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/HomepageItemsSection"
+          },
+          {
+            "$ref": "#/components/schemas/HomepageComponentSection"
+          }
+        ]
       },
       "MCPAuth": {
         "properties": {
@@ -3385,10 +3453,10 @@
                 }
               }
             },
-            "description": "swagger.homepage_description"
+            "description": "Homepage data"
           }
         },
-        "summary": "swagger.homepage_summary",
+        "summary": "Get homepage data",
         "tags": [
           "server"
         ]

@@ -51,11 +51,11 @@ resource_label_plural: airports
 
 ### Roles & permissions
 
-There are no login accounts or user roles. Public page reads and airport-data reads are anonymous. Anonymous owners use bearer tokens to associate access with their own resources; the owner-token page uses the primary owner token for management actions. MCP requires a linked owner token, metrics require their per-service bearer tokens, and local Tor control endpoints accept loopback callers only. Public preference, contact, consent, and reporting forms accept only their documented submissions.
+There are no login accounts or user roles. Public page reads and airport-data reads are anonymous. Anonymous owners use bearer tokens to associate access with their own resources; the owner-token page uses the primary owner token for management actions. Restoring a different primary token while an owner token is saved links the browser's resources and tokens into the restored owner, preserving the previous primary as a linked token. MCP requires a linked owner token, metrics require their per-service bearer tokens, and local Tor control endpoints accept loopback callers only. Public preference, contact, consent, and reporting forms accept only their documented submissions.
 
 | Actor | Access |
 |-------|--------|
-| **Anonymous visitor (browser)** | Read access to public web pages and airport-data endpoints; token management remains credential-gated |
+| **Anonymous visitor (browser)** | Read access to public web pages and airport-data endpoints; can explicitly create or restore an owner token, while token management remains credential-gated |
 | **Anonymous API client (curl/CLI)** | Read access to public airport data and server information; can submit documented public forms; MCP and metrics require their respective bearer tokens |
 | **Owner-token holder** | Manages the anonymous owner's token set and uses linked tokens for MCP; this is a credential-based owner identity, not a login account |
 | **Server operator** | Configures server via `server.yml` only; no web management interface |
@@ -214,7 +214,7 @@ These routes render public, server-side HTML pages. Search and location forms su
 | `/server/preferences` | GET, POST | Guest preferences hub and save form. |
 | `/server/preferences/sync` | GET, POST | Export and import cross-device preferences. |
 | `/server/preferences/sync/import` | GET | Import preferences from a shared code or URL. |
-| `/server/preferences/tokens` | GET | Owner-token management page; actions require a valid owner cookie. |
+| `/server/preferences/tokens` | GET | Owner-token page; creation and restore forms are always available, while management requires a valid owner cookie. |
 | `/server/dpo` | GET | Data protection officer information and rights request options. |
 | `/server/terms` | GET | Terms of service. |
 | `/server/contact` | GET, POST | Contact form and submission result. |

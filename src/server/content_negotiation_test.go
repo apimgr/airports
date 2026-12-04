@@ -104,7 +104,7 @@ func TestGeneratedResourcesHonorBaseURL(t *testing.T) {
 		want []string
 	}{
 		{path: "/server/docs/swagger", want: []string{`data-spec-url="/myproject/api/v1/server/swagger"`, `href="/myproject/static/css/common.css?v=`, `href="/myproject/server/docs/graphql"`}},
-		{path: "/server/docs/graphql", want: []string{`data-endpoint-url="/myproject/api/v1/server/graphql"`, `src="/myproject/static/vendor/graphiql/react.production.min.js?v=`, `src="/myproject/static/js/app.js?v=`, `href="/myproject/server/docs/swagger"`}},
+		{path: "/server/docs/graphql", want: []string{`data-endpoint-url="/myproject/api/v1/server/graphql"`, `data-script-sources="/myproject/static/vendor/graphiql/react.production.min.js?v=`, `/myproject/static/vendor/graphiql/react-dom.production.min.js?v=`, `/myproject/static/vendor/graphiql/graphiql.min.js?v=`, `/myproject/static/js/docs-graphql.js?v=`, `src="/myproject/static/js/app.js?v=`, `href="/myproject/server/docs/swagger"`}},
 		{path: "/api/swagger", want: []string{`"url": "/myproject/api/v1"`}},
 	}
 	for _, tc := range routes {
@@ -118,6 +118,14 @@ func TestGeneratedResourcesHonorBaseURL(t *testing.T) {
 			s.Router().ServeHTTP(response, request)
 			for _, want := range tc.want {
 				if !strings.Contains(response.Body.String(), want) {
+					marker := strings.Index(response.Body.String(), `data-script-sources=`)
+					if marker >= 0 {
+						end := strings.Index(response.Body.String()[marker:], ">")
+						if end >= 0 {
+							t.Errorf("response missing %q; script loader element: %s", want, response.Body.String()[marker:marker+end])
+							continue
+						}
+					}
 					t.Errorf("response missing %q", want)
 				}
 			}

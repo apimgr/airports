@@ -53,7 +53,7 @@ func Transaction(ctx context.Context, database Handle, fn func(*TransactionHandl
 	}
 	if store, ok := database.(*Store); ok {
 		return store.Write(ctx, func(tx *sql.Tx) error {
-			return fn(&TransactionHandle{tx: tx, remote: store.remote})
+			return fn(&TransactionHandle{tx: tx, remote: store.remote && !store.localMirrorActive()})
 		})
 	}
 	ctx, cancel := context.WithTimeout(ctx, transactionTimeout)

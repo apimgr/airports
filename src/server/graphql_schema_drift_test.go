@@ -145,6 +145,43 @@ func assertOpenAPIPayload(t *testing.T, field, path string, value, schema interf
 		t.Errorf("%s (%s) returned null for a non-null OpenAPI schema", field, path)
 		return
 	}
+	if branches, ok := definition["oneOf"].([]interface{}); ok {
+		payload, ok := value.(map[string]interface{})
+		if !ok {
+			t.Errorf("%s (%s) returned %T for an OpenAPI oneOf object", field, path, value)
+			return
+		}
+		for _, candidate := range branches {
+			resolved := resolveOpenAPISchema(t, candidate, components)
+			branch, ok := resolved.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			properties, _ := branch["properties"].(map[string]interface{})
+			valid := true
+			if required, ok := branch["required"].([]interface{}); ok {
+				for _, name := range required {
+					key, _ := name.(string)
+					if _, exists := payload[key]; !exists {
+						valid = false
+					}
+				}
+			}
+			if branch["additionalProperties"] == false {
+				for key := range payload {
+					if _, exists := properties[key]; !exists {
+						valid = false
+					}
+				}
+			}
+			if valid {
+				assertOpenAPIPayload(t, field, path, value, branch, components)
+				return
+			}
+		}
+		t.Errorf("%s (%s) did not match any OpenAPI oneOf branch", field, path)
+		return
+	}
 	var allOf []interface{}
 	switch branches := definition["allOf"].(type) {
 	case []interface{}:
@@ -338,6 +375,16 @@ func compareGraphQLResponseType(t *testing.T, fieldName, path string, gqlType *g
 			return
 		}
 		compareGraphQLResponseType(t, fieldName+".value", path, valueField.Type, additional, components, types)
+		return
+	}
+	if branches, ok := jsonSchema["oneOf"].([]interface{}); ok {
+		if gqlType.Elem != nil {
+			t.Errorf("%s (%s) maps OpenAPI oneOf as GraphQL list %s", fieldName, path, gqlType)
+			return
+		}
+		for _, branch := range branches {
+			compareGraphQLResponseType(t, fieldName, path, gqlType, branch, components, types)
+		}
 		return
 	}
 	var allOf []interface{}

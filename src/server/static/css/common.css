@@ -157,9 +157,9 @@ html.theme-light {
   --color-primary-bg: rgba(9, 105, 218, 0.12);
   --color-secondary: #1a7f37;
   --color-accent: #8250df;
-  --color-info: #0969da;
-  --color-info-bg: rgba(9, 105, 218, 0.12);
-  --color-info-text: #0969da;
+  --color-info: #075bb8;
+  --color-info-bg: rgba(7, 91, 184, 0.12);
+  --color-info-text: #075bb8;
   --color-overlay: rgba(0, 0, 0, 0.4);
 }
 
@@ -194,12 +194,11 @@ html.theme-light {
     --color-primary-bg: rgba(9, 105, 218, 0.12);
     --color-secondary: #1a7f37;
     --color-accent: #8250df;
-    --color-info: #0969da;
-    --color-info-bg: rgba(9, 105, 218, 0.12);
-    --color-info-text: #0969da;
+    --color-info: #075bb8;
+    --color-info-bg: rgba(7, 91, 184, 0.12);
+    --color-info-text: #075bb8;
     --color-overlay: rgba(0, 0, 0, 0.4);
   }
-}
 }
 
 @layer reset {
@@ -226,9 +225,7 @@ h4,
 h5,
 h6 { overflow-wrap: anywhere; }
 
-main {
-  flex: 1;
-}
+.site-main { flex: 1 0 auto; }
 
 :focus-visible {
   outline: none;
@@ -328,7 +325,7 @@ main {
 
   .print-only { display: block !important; }
 
-  main,
+  .site-main,
   .container {
     width: 100% !important;
     max-width: none !important;

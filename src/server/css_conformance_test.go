@@ -47,6 +47,78 @@ func TestEmbeddedStylesheetsParseAndFollowCascadeLayers(t *testing.T) {
 	}
 }
 
+func TestEmbeddedTemplatesUseStyledCatalogClasses(t *testing.T) {
+	classCatalog := loadCSSClassCatalog(t)
+	styledClasses := make(map[string]struct{})
+	for _, path := range []string{"static/css/common.css", "static/css/components.css", "static/css/public.css"} {
+		contents, err := staticFS.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read project stylesheet %s: %v", path, err)
+		}
+		for _, match := range cssClassName.FindAllSubmatch(contents, -1) {
+			styledClasses[string(match[1])] = struct{}{}
+		}
+	}
+	templateDirectives := regexp.MustCompile(`(?s){{.*?}}`)
+	classAttributes := regexp.MustCompile(`\bclass\s*=\s*"([^"]*)"`)
+	classToken := regexp.MustCompile(`^[A-Za-z_](?:[A-Za-z0-9_-]*[A-Za-z0-9_])?$`)
+	err := fs.WalkDir(templateFS, "template", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".tmpl") {
+			return nil
+		}
+		contents, err := templateFS.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		staticMarkup := templateDirectives.ReplaceAll(contents, []byte(" "))
+		for _, attribute := range classAttributes.FindAllSubmatch(staticMarkup, -1) {
+			staticClasses := attribute[1]
+			classes := strings.Fields(string(staticClasses))
+			for index, class := range classes {
+				if !classToken.MatchString(class) {
+					continue
+				}
+				if !isCatalogedCSSClass(class, classCatalog) {
+					t.Errorf("%s uses uncataloged class %q", path, class)
+					continue
+				}
+				if strings.HasPrefix(class, "page-") {
+					continue
+				}
+				if _, ok := styledClasses[class]; !ok {
+					if hasStyledDynamicClassSuffix(classes, index, class, classCatalog, styledClasses) {
+						continue
+					}
+					t.Errorf("%s uses class %q with no project stylesheet rule", path, class)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded templates: %v", err)
+	}
+}
+
+func hasStyledDynamicClassSuffix(classes []string, index int, class string, catalog, styles map[string]struct{}) bool {
+	for _, prefix := range classes[:index] {
+		if !strings.HasSuffix(prefix, "-") {
+			continue
+		}
+		composed := prefix + class
+		if _, ok := catalog[composed]; !ok {
+			continue
+		}
+		if _, ok := styles[composed]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func TestHiddenGeoIPResultsStayHiddenDespiteComponentDisplay(t *testing.T) {
 	contents, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {

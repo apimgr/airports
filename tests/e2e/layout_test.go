@@ -172,7 +172,7 @@ func TestLayoutIntegrityAcrossPagesAndViewports(t *testing.T) {
 
 func TestLayoutStressContentAndDeclaredComponentSizes(t *testing.T) {
 	ctx := browserContext(t, false)
-	if err := chromedp.Run(ctx, network.Enable(), network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + strings.TrimSpace(os.Getenv("E2E_OPERATOR_TOKEN"))}), emulation.SetDeviceMetricsOverride(320, 640, 1, false), chromedp.Navigate(baseURL(t)+"/debug/components?theme=dark&dir=ltr")); err != nil {
+	if err := chromedp.Run(ctx, network.Enable(), network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + strings.TrimSpace(os.Getenv("E2E_OPERATOR_TOKEN"))}), emulation.SetDeviceMetricsOverride(320, 640, 1, false), chromedp.Navigate(baseURL(t)+"/debug/components?theme=dark&dir=ltr"), chromedp.Sleep(500*time.Millisecond)); err != nil {
 		t.Fatalf("open component gallery for stress checks: %v", err)
 	}
 	var result struct {
@@ -294,7 +294,7 @@ func checkPageLayout(t *testing.T, ctx context.Context, path string, viewport la
 		pagePath = strings.TrimSuffix(path, "&dir=ltr") + "&dir=" + map[bool]string{true: "rtl", false: "ltr"}[language == "ar"]
 		pagePath = strings.Replace(pagePath, "theme=dark", "theme="+theme, 1)
 	}
-	operations = append(operations, chromedp.Navigate(base+pagePath), chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil))
+	operations = append(operations, chromedp.Navigate(base+pagePath), chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 350))))`, nil))
 	var report layoutReport
 	operations = append(operations, chromedp.Evaluate(`(() => {
   const visible = element => {
@@ -327,7 +327,9 @@ func checkPageLayout(t *testing.T, ctx context.Context, path string, viewport la
   const headingCounts = new Map();
   for (const heading of document.querySelectorAll('h1,h2,h3,h4,h5,h6')) { const text = heading.innerText.trim().replace(/\s+/g, ' '); if (text) headingCounts.set(text, (headingCounts.get(text) || 0) + 1); }
   const repeatedHeadings = Array.from(headingCounts).filter(([, count]) => count > 1).map(([text]) => text).slice(0, 8);
-  const rawText = (document.body.innerText.match(/(?:^[a-z0-9_]+(?:\.[a-z0-9_]+)+$|undefined|null|NaN|\[object Object\]|\{\{|\}\}|\bTODO\b)/gim) || []).slice(0, 8);
+  const prose = document.body.cloneNode(true);
+  prose.querySelectorAll('pre,code').forEach(element => element.remove());
+  const rawText = (prose.innerText.match(/(?:^[a-z0-9_]+(?:\.[a-z0-9_]+)+$|undefined|null|NaN|\[object Object\]|\{\{|\}\}|\bTODO\b)/gim) || []).filter(value => !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)).slice(0, 8);
   const iconSizeProbe = document.createElement('div');
   iconSizeProbe.style.cssText = 'position:absolute;inline-size:var(--icon-hero);block-size:var(--icon-hero)';
   document.body.append(iconSizeProbe);

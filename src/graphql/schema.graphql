@@ -60,16 +60,25 @@
   "Value selected from the description GraphQL field." description: String!
 }
 
+"Public data described by the HomepageAction GraphQL type." type HomepageAction {
+  "Value selected from the id GraphQL field." id: String!
+  "Value selected from the label GraphQL field." label: String!
+  "Value selected from the url GraphQL field." url: String!
+  "Value selected from the primary GraphQL field." primary: Boolean!
+}
+
 "Public data described by the HomepageSection GraphQL type." type HomepageSection {
   "Value selected from the id GraphQL field." id: String!
   "Value selected from the title GraphQL field." title: String!
   "Value selected from the description GraphQL field." description: String!
-  "Value selected from the items GraphQL field." items: [HomepageItem!]!
+  "Value selected from the items GraphQL field." items: [HomepageItem!]
+  "Value selected from the component GraphQL field." component: String
 }
 
 "Public data described by the Homepage GraphQL type." type Homepage {
   "Value selected from the title GraphQL field." title: String!
   "Value selected from the description GraphQL field." description: String!
+  "Value selected from the actions GraphQL field." actions: [HomepageAction!]!
   "Value selected from the sections GraphQL field." sections: [HomepageSection!]!
 }
 
@@ -226,7 +235,7 @@
 "Public data described by the HealthFeatures GraphQL type." type HealthFeatures {
   "Value selected from the tor GraphQL field." tor: HealthTor!
   "Value selected from the i2p GraphQL field." i2p: HealthI2P!
-  "Value selected from the geoip GraphQL field." geoip: Boolean!
+  "Value selected from the geoip GraphQL field." geoip: String!
   "Value selected from the cache GraphQL field." cache: HealthCache!
 }
 

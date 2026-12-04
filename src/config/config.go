@@ -709,16 +709,14 @@ type DatabaseConfig struct {
 	URL    string             `yaml:"url"`             // Connection URL (auto-created path for sqlite)
 	Token  string             `yaml:"token,omitempty"` // libsql authentication token; stored in secrets.yml
 	Pool   DatabasePoolConfig `yaml:"pool"`            // Connection pool tuning (AI.md PART 10 "Connection Pooling")
-	// Cache enables an optional local SQLite read replica for remote libSQL.
+	// Cache configures the always-on local SQLite mirror for remote libSQL.
 	Cache DatabaseCacheConfig `yaml:"cache"`
 }
 
-// DatabaseCacheConfig controls the optional SQLite read replica for libSQL.
+// DatabaseCacheConfig controls the local SQLite mirror for remote libSQL.
 type DatabaseCacheConfig struct {
-	Enabled      bool   `yaml:"enabled"`
 	Path         string `yaml:"path,omitempty"`
 	SyncInterval string `yaml:"sync_interval,omitempty"`
-	OfflineMode  *bool  `yaml:"offline_mode,omitempty"`
 	MaxAge       string `yaml:"max_age,omitempty"`
 }
 
@@ -2374,7 +2372,9 @@ func applyInitOnlyEnvOverrides(cfg *ApplicationConfig) {
 // values in the owning config file or secrets file.
 func applyInitialConnectionEnvOverrides(cfg *ApplicationConfig) {
 	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	databaseVariables := []string{"DB_TYPE", "DB_HOST", "DB_TOKEN", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"}
 	databaseDriver := normalizeDatabaseDriver(os.Getenv("DATABASE_DRIVER"))
+	databaseType := normalizeDatabaseDriver(os.Getenv("DB_TYPE"))
 	savedDatabaseURL := strings.TrimSpace(cfg.Server.Database.URL)
 	if savedDatabaseURL != "" && databaseURL != "" && databaseURL != savedDatabaseURL {
 		log.Printf("Warning: DATABASE_URL differs from the saved connection and is ignored")
@@ -2383,31 +2383,51 @@ func applyInitialConnectionEnvOverrides(cfg *ApplicationConfig) {
 		if databaseURL != "" {
 			cfg.Server.Database.URL = databaseURL
 			if driver := databaseDriverFromURL(databaseURL); driver != "" {
-				if databaseDriver != "" && databaseDriver != driver {
-					log.Printf("Warning: DATABASE_DRIVER disagrees with the DATABASE_URL scheme; the URL scheme wins")
-				}
 				cfg.Server.Database.Driver = driver
-			} else if databaseDriver != "" {
-				cfg.Server.Database.Driver = databaseDriver
 			}
-		} else if databaseDriver != "" {
-			cfg.Server.Database.Driver = databaseDriver
+			ignored := setEnvNames(databaseVariables)
+			if databaseDriver != "" && databaseDriver != cfg.Server.Database.Driver || databaseType != "" && databaseType != cfg.Server.Database.Driver {
+				ignored = append(ignored, "DATABASE_DRIVER")
+			}
+			if len(ignored) > 0 {
+				log.Printf("Warning: %s ignored because DATABASE_URL is set", strings.Join(ignored, ", "))
+			}
+		} else {
+			if databaseType != "" {
+				if databaseDriver != "" && databaseDriver != databaseType {
+					log.Printf("Warning: DB_TYPE disagrees with DATABASE_DRIVER; DB_TYPE wins")
+				}
+				databaseDriver = databaseType
+			}
+			applyInitialDatabaseFieldEnvOverrides(&cfg.Server.Database, databaseDriver)
 		}
 	}
 	cacheURL := strings.TrimSpace(os.Getenv("CACHE_URL"))
 	savedCacheURL := strings.TrimSpace(cfg.Server.Cache.URL)
-	if savedCacheURL != "" && cacheURL != "" && cacheURL != savedCacheURL {
-		log.Printf("Warning: CACHE_URL differs from the saved connection and is ignored")
+	cacheVariables := []string{"CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD"}
+	if savedCacheURL != "" {
+		ignored := setEnvNames(cacheVariables)
+		if cacheURL != "" && cacheURL != savedCacheURL {
+			ignored = append([]string{"CACHE_URL"}, ignored...)
+		}
+		if len(ignored) > 0 {
+			log.Printf("Warning: %s ignored because the saved cache URL takes precedence", strings.Join(ignored, ", "))
+		}
 	}
 	if savedCacheURL == "" && cacheURL != "" {
 		cfg.Server.Cache.URL = cacheURL
 		if cacheType := cacheTypeFromURL(cacheURL); cacheType != "" {
 			cfg.Server.Cache.Type = cacheType
 		}
+		if ignored := setEnvNames(cacheVariables); len(ignored) > 0 {
+			log.Printf("Warning: %s ignored because CACHE_URL is set", strings.Join(ignored, ", "))
+		}
+	} else if savedCacheURL == "" {
+		applyInitialCacheFieldEnvOverrides(&cfg.Server.Cache)
 	}
 	defaults := DefaultApplicationConfig()
 	validateDatabaseDriver(&cfg.Server.Database, defaults.Server.Database.Driver)
-	validateDatabaseCache(&cfg.Server.Database.Cache, cfg.Server.Database.Driver, defaults.Server.Database.Cache)
+	validateDatabaseCache(&cfg.Server.Database.Cache, defaults.Server.Database.Cache)
 }
 
 func warnIgnoredConnectionEnvOverrides(cfg *ApplicationConfig) {
@@ -2417,8 +2437,146 @@ func warnIgnoredConnectionEnvOverrides(cfg *ApplicationConfig) {
 	if value := normalizeDatabaseDriver(os.Getenv("DATABASE_DRIVER")); value != "" && value != normalizeDatabaseDriver(cfg.Server.Database.Driver) {
 		log.Printf("Warning: DATABASE_DRIVER differs from the saved connection and is ignored after first run")
 	}
-	if value := strings.TrimSpace(os.Getenv("CACHE_URL")); value != "" && value != strings.TrimSpace(cfg.Server.Cache.URL) {
-		log.Printf("Warning: CACHE_URL differs from the saved connection and is ignored after first run")
+	databaseFields := make([]string, 0, 7)
+	if value := normalizeDatabaseDriver(os.Getenv("DB_TYPE")); value != "" && value != normalizeDatabaseDriver(cfg.Server.Database.Driver) {
+		databaseFields = append(databaseFields, "DB_TYPE")
+	}
+	if value := normalizeDatabaseDriver(os.Getenv("DATABASE_DRIVER")); value != "" && value != normalizeDatabaseDriver(cfg.Server.Database.Driver) {
+		databaseFields = append(databaseFields, "DATABASE_DRIVER")
+	}
+	if host := strings.TrimSpace(os.Getenv("DB_HOST")); host != "" {
+		wantURL := host
+		if !strings.HasPrefix(strings.ToLower(host), "file:") && !filepath.IsAbs(host) && normalizeDatabaseDriver(cfg.Server.Database.Driver) == "libsql" {
+			wantURL = "libsql://" + host
+		}
+		if wantURL != strings.TrimSpace(cfg.Server.Database.URL) {
+			databaseFields = append(databaseFields, "DB_HOST")
+		}
+	}
+	if value, ok := os.LookupEnv("DB_TOKEN"); ok && value != cfg.Server.Database.Token {
+		databaseFields = append(databaseFields, "DB_TOKEN")
+	}
+	databaseFields = append(databaseFields, setEnvNames([]string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"})...)
+	if len(databaseFields) > 0 {
+		log.Printf("Warning: %s differ from or are ignored by the saved database connection after first run", strings.Join(databaseFields, ", "))
+	}
+	cacheURL := strings.TrimSpace(os.Getenv("CACHE_URL"))
+	savedCacheURL := strings.TrimSpace(cfg.Server.Cache.URL)
+	cacheFields := setEnvNames([]string{"CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD"})
+	if cacheURL != "" || savedCacheURL != "" {
+		ignored := cacheFields
+		if cacheURL != "" && cacheURL != savedCacheURL {
+			ignored = append([]string{"CACHE_URL"}, ignored...)
+		}
+		if len(ignored) > 0 {
+			log.Printf("Warning: %s differs from or is ignored by the saved cache connection after first run", strings.Join(ignored, ", "))
+		}
+	} else {
+		for _, entry := range []struct {
+			name  string
+			value string
+			saved string
+		}{
+			{"CACHE_TYPE", strings.TrimSpace(os.Getenv("CACHE_TYPE")), strings.TrimSpace(cfg.Server.Cache.Type)},
+			{"CACHE_HOST", strings.TrimSpace(os.Getenv("CACHE_HOST")), strings.TrimSpace(cfg.Server.Cache.Host)},
+			{"CACHE_PORT", strings.TrimSpace(os.Getenv("CACHE_PORT")), strconv.Itoa(cfg.Server.Cache.Port)},
+			{"CACHE_DB", strings.TrimSpace(os.Getenv("CACHE_DB")), strconv.Itoa(cfg.Server.Cache.DB)},
+			{"CACHE_USER", strings.TrimSpace(os.Getenv("CACHE_USER")), cfg.Server.Cache.Username},
+			{"CACHE_PASSWORD", os.Getenv("CACHE_PASSWORD"), cfg.Server.Cache.Password},
+		} {
+			if entry.value != "" && entry.value != entry.saved {
+				log.Printf("Warning: %s differs from the saved connection and is ignored after first run", entry.name)
+			}
+		}
+	}
+}
+
+func setEnvNames(names []string) []string {
+	var set []string
+	for _, name := range names {
+		if value, ok := os.LookupEnv(name); ok && value != "" {
+			set = append(set, name)
+		}
+	}
+	return set
+}
+
+func applyInitialDatabaseFieldEnvOverrides(database *DatabaseConfig, deprecatedDriver string) {
+	driver := deprecatedDriver
+	if value := normalizeDatabaseDriver(os.Getenv("DB_TYPE")); value != "" {
+		driver = value
+	}
+	if driver != "" {
+		database.Driver = driver
+	}
+	host := strings.TrimSpace(os.Getenv("DB_HOST"))
+	if host != "" {
+		if strings.HasPrefix(strings.ToLower(host), "file:") || filepath.IsAbs(host) {
+			database.URL = host
+			database.Driver = "sqlite"
+		} else if driver == "libsql" {
+			database.URL = "libsql://" + host
+		} else if driver == "" {
+			log.Printf("ERROR: DB_TYPE is required for a non-SQLite DB_HOST; set DB_TYPE or use a DATABASE_URL")
+			database.Driver = "libsql"
+			database.URL = "libsql://"
+		}
+	}
+	unsupported := setEnvNames([]string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"})
+	if len(unsupported) > 0 {
+		log.Printf("Warning: %s ignored because no supported database driver uses them", strings.Join(unsupported, ", "))
+	}
+	if database.Driver == "libsql" {
+		if token, ok := os.LookupEnv("DB_TOKEN"); ok {
+			database.Token = token
+		}
+	} else if token := strings.TrimSpace(os.Getenv("DB_TOKEN")); token != "" {
+		log.Printf("Warning: DB_TOKEN ignored because it is used only with libsql")
+	}
+}
+
+func applyInitialCacheFieldEnvOverrides(cache *CacheConfig) {
+	typeValue := strings.ToLower(strings.TrimSpace(os.Getenv("CACHE_TYPE")))
+	host := strings.TrimSpace(os.Getenv("CACHE_HOST"))
+	if typeValue != "" {
+		switch typeValue {
+		case "valkey", "redis", "memory", "none":
+			cache.Type = typeValue
+		default:
+			log.Printf("Warning: invalid CACHE_TYPE; using the default cache type")
+		}
+	} else if host != "" {
+		cache.Type = "valkey"
+	}
+	if host != "" {
+		if strings.HasPrefix(host, "unix://") {
+			cache.URL = host
+			cache.Type = "valkey"
+		} else {
+			cache.Host = host
+		}
+	}
+	for _, entry := range []struct {
+		name string
+		dst  *int
+	}{
+		{"CACHE_PORT", &cache.Port},
+		{"CACHE_DB", &cache.DB},
+	} {
+		if raw := strings.TrimSpace(os.Getenv(entry.name)); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil || value < 0 {
+				log.Printf("Warning: invalid %s; using the default cache setting", entry.name)
+				continue
+			}
+			*entry.dst = value
+		}
+	}
+	if value, ok := os.LookupEnv("CACHE_USER"); ok {
+		cache.Username = value
+	}
+	if value, ok := os.LookupEnv("CACHE_PASSWORD"); ok {
+		cache.Password = value
 	}
 }
 
@@ -2534,7 +2692,7 @@ func cacheTypeFromURL(value string) string {
 		return ""
 	}
 	switch scheme {
-	case "valkey":
+	case "valkey", "unix":
 		return "valkey"
 	case "redis", "rediss":
 		return "redis"
@@ -3383,11 +3541,9 @@ server:
     driver: "%s"
     url: "%s"
     cache:
-      # Local SQLite read replica for remote libSQL; disabled by default
-      enabled: %t
+      # Local SQLite mirror for a remote libSQL primary
       path: %s
       sync_interval: %s
-      offline_mode: %t
       max_age: %s
 
   # Optional shared cache
@@ -3853,10 +4009,8 @@ data:
 		cfg.Server.RateLimit.GlobalBurst,
 		cfg.Server.Database.Driver,
 		cfg.Server.Database.URL,
-		cfg.Server.Database.Cache.Enabled,
 		strconv.Quote(cfg.Server.Database.Cache.Path),
 		strconv.Quote(cfg.Server.Database.Cache.SyncInterval),
-		cfg.Server.Database.Cache.OfflineMode == nil || *cfg.Server.Database.Cache.OfflineMode,
 		strconv.Quote(cfg.Server.Database.Cache.MaxAge),
 		strconv.Quote(cfg.Server.Cache.Type),
 		strconv.Quote(cfg.Server.Cache.URL),

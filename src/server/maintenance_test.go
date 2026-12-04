@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/apimgr/airports/src/config"
+	dbpkg "github.com/apimgr/airports/src/db"
 )
 
 func TestMaintenanceWriteGateRejectsMutations(t *testing.T) {
@@ -21,7 +22,7 @@ func TestMaintenanceWriteGateRejectsMutations(t *testing.T) {
 
 	cfg := config.DefaultApplicationConfig()
 	cfg.Server.Maintenance.SelfHealing.RetryInterval = "45s"
-	s := &Server{config: cfg}
+	s := &Server{config: cfg, db: mirrorGateTestState{status: dbpkg.MirrorStatusDegraded}}
 	nextCalled := false
 	handler := s.maintenanceWriteGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		nextCalled = true
@@ -99,6 +100,46 @@ func TestMaintenanceWriteGatePassesWhenInactive(t *testing.T) {
 	}
 }
 
+func TestMaintenanceWriteGateServesWritesFromDegradedMirror(t *testing.T) {
+	SetHealthRuntimeState(HealthRuntimeState{})
+	t.Cleanup(func() { SetHealthRuntimeState(HealthRuntimeState{}) })
+	s := &Server{db: mirrorGateTestState{status: dbpkg.MirrorStatusDegraded}}
+	called := false
+	handler := s.maintenanceWriteGate(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/airports", nil))
+	if !called || response.Code != http.StatusNoContent {
+		t.Fatalf("degraded mirror blocked write: called=%t status=%d", called, response.Code)
+	}
+}
+
+func TestMaintenanceWriteGateBlocksWritesDuringMirrorSync(t *testing.T) {
+	SetHealthRuntimeState(HealthRuntimeState{})
+	t.Cleanup(func() { SetHealthRuntimeState(HealthRuntimeState{}) })
+	s := &Server{db: mirrorGateTestState{status: dbpkg.MirrorStatusSyncing, available: true}}
+	called := false
+	handler := s.maintenanceWriteGate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/airports", nil))
+	if called || response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("syncing mirror write result: called=%t status=%d", called, response.Code)
+	}
+	if response.Header().Get("Retry-After") != "5" || response.Header().Get("X-Maintenance-Reason") != "database_sync" {
+		t.Fatalf("syncing mirror headers = %#v", response.Header())
+	}
+	var body ErrorResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode maintenance response: %v", err)
+	}
+	details, ok := body.Details.(map[string]interface{})
+	if !ok || details["reason"] != "database_sync" {
+		t.Fatalf("syncing mirror details = %#v", body.Details)
+	}
+}
+
 func TestMaintenanceRetryAfter(t *testing.T) {
 	for input, want := range map[string]string{
 		"30s":    "30",
@@ -137,6 +178,20 @@ type remoteAvailabilityTestState bool
 
 func (state remoteAvailabilityTestState) RemoteAvailable() bool {
 	return bool(state)
+}
+
+type mirrorGateTestState struct {
+	dbpkg.Handle
+	status    dbpkg.MirrorStatus
+	available bool
+}
+
+func (state mirrorGateTestState) MirrorStatus() dbpkg.MirrorStatus {
+	return state.status
+}
+
+func (state mirrorGateTestState) RemoteAvailable() bool {
+	return state.available
 }
 
 func TestRemoteDatabaseAvailability(t *testing.T) {

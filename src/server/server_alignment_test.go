@@ -339,6 +339,17 @@ func TestRenderedPublicPagesKeepNoStoreAndMarkSharedFormsPublic(t *testing.T) {
 	if got := w.Header().Get("X-Offline-Cache"); got != "public" {
 		t.Errorf("X-Offline-Cache = %q, want public for shared-only forms", got)
 	}
+	if got := w.Header().Get("X-Offline-Variant"); got == "" {
+		t.Error("eligible public page is missing X-Offline-Variant")
+	}
+	for _, value := range []string{"Cookie", "Accept-Language"} {
+		if !strings.Contains(strings.Join(w.Header().Values("Vary"), ","), value) {
+			t.Errorf("Vary is missing %q for an eligible public page", value)
+		}
+	}
+	if !strings.Contains(w.Body.String(), `<meta name="offline-variant" content="`) {
+		t.Error("eligible public page is missing the offline-variant meta tag")
+	}
 }
 
 func TestErrorPageStatusTitleIsLocalized(t *testing.T) {

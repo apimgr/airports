@@ -196,7 +196,7 @@ API health `.txt` routes and `Accept: text/plain` responses use machine-readable
 | `GET /api/{api_version}/server/security/thanks` | Security acknowledgments (JSON) |
 | `GET /server/preferences` | Language and theme preferences |
 | `GET /server/preferences/sync` | Import or export shareable language and theme preferences |
-| `GET /server/preferences/tokens` | View and manage owner and linked tokens with the owner cookie; without it, only token issue and restore forms appear |
+| `GET /server/preferences/tokens` | View and manage owner and linked tokens with the owner cookie; token issue and restore are always available |
 | `GET /server/contact` | Public abuse, DMCA, privacy, or security report form |
 | `GET /server/security/report/{tracking_id}` | One-time emailed security report status; report contents are not shown |
 | `GET /api/{api_version}/server/contact` | Contact form descriptors and challenge (JSON) |
@@ -244,6 +244,12 @@ versioned API mirror supports primary and linked token management. Token
 values are returned only by issuance, reveal, and rotation actions. Browser
 reveals display one token for one page load; reloading masks it again. The API
 mirror returns issued values in its JSON response.
+
+Restore is available even when this browser already has an owner token. If the
+pasted primary token belongs to a different owner, restore links this browser's
+resources and tokens into that owner in one transaction. The old primary token
+continues to work as an unexpired read-write linked token. A merge that would
+exceed the linked-token limit is refused without changing either owner.
 
 ### Quick examples
 

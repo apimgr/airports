@@ -460,6 +460,9 @@ func TestResolveColorSetting(t *testing.T) {
 		{"auto", "auto", "auto", false},
 		{"yes", "yes", "yes", false},
 		{"no", "no", "no", false},
+		{"on", "on", "yes", false},
+		{"off", "off", "no", false},
+		{"truthy alias", "enabled", "yes", false},
 		{"invalid", "bogus", "", true},
 	}
 	for _, tt := range tests {
@@ -482,6 +485,35 @@ func TestResolveColorSetting(t *testing.T) {
 				t.Errorf("colorSetting after resolveColorSetting(%q) = %q, want %q", tt.in, colorSetting, tt.want)
 			}
 		})
+	}
+}
+
+func TestResolveTerminalOutputEnvironment(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		value     string
+		flagSet   bool
+		env       string
+		wantColor string
+		wantError bool
+	}{
+		{name: "environment true", value: "auto", env: "true", wantColor: "yes"},
+		{name: "explicit flag wins", value: "no", flagSet: true, env: "yes", wantColor: "no"},
+		{name: "invalid color environment falls back to auto", value: "auto", env: "invalid", wantColor: "auto"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := resolveOutputColor(test.value, test.flagSet, test.env)
+			if (err != nil) != test.wantError || got != test.wantColor {
+				t.Fatalf("resolveOutputColor() = %q, %v; want %q, error %v", got, err, test.wantColor, test.wantError)
+			}
+		})
+	}
+	configured := false
+	if got, err := resolveOutputEmoji(&configured, "yes"); err != nil || got == nil || !*got {
+		t.Fatalf("emoji environment override = %v, %v; want true", got, err)
+	}
+	if got, err := resolveOutputEmoji(&configured, ""); err != nil || got == nil || *got {
+		t.Fatalf("emoji config fallback = %v, %v; want false", got, err)
 	}
 }
 
@@ -993,7 +1025,7 @@ func TestRunInvalidColor(t *testing.T) {
 	if err == nil {
 		t.Fatal("run() with invalid --color: expected error, got nil")
 	}
-	want := "invalid --color value: bogus (must be auto, yes, or no)"
+	want := "invalid --color value: bogus (must be auto or a truthy/falsey value)"
 	if err.Error() != want {
 		t.Errorf("run() error = %q, want %q", err.Error(), want)
 	}

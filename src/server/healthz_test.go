@@ -143,6 +143,23 @@ func TestCheckDatabaseNil(t *testing.T) {
 	}
 }
 
+func TestDatabaseMirrorHealthState(t *testing.T) {
+	mirror := mirrorGateTestState{status: "degraded"}
+	if got := checkDatabase(mirror); got != "degraded" {
+		t.Fatalf("checkDatabase(degraded mirror) = %q, want degraded", got)
+	}
+	feature := databaseFeatureInfo(mirror, "libsql")
+	if feature == nil || !feature.Fallback {
+		t.Fatalf("remote degraded database feature = %+v, want fallback true", feature)
+	}
+	if got := databaseFeatureInfo(mirror, "sqlite"); got != nil {
+		t.Fatalf("local database feature = %+v, want omitted", got)
+	}
+	if got := overallStatus(ChecksInfo{Database: "degraded", Cache: "ok", Disk: "ok", Scheduler: "ok"}); got != "degraded" {
+		t.Fatalf("overallStatus(degraded database) = %q, want degraded", got)
+	}
+}
+
 func TestCheckCacheNil(t *testing.T) {
 	if got := checkCache(nil); got != "error" {
 		t.Errorf("checkCache(nil) = %q, want %q", got, "error")
@@ -245,6 +262,7 @@ func TestOverallStatus(t *testing.T) {
 	}{
 		{"all ok", ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok"}, "healthy"},
 		{"database error is unhealthy", ChecksInfo{Database: "error", Cache: "ok", Disk: "ok", Scheduler: "ok"}, "unhealthy"},
+		{"database mirror fallback is degraded", ChecksInfo{Database: "degraded", Cache: "ok", Disk: "ok", Scheduler: "ok"}, "degraded"},
 		{"cache error is degraded", ChecksInfo{Database: "ok", Cache: "error", Disk: "ok", Scheduler: "ok"}, "degraded"},
 		{"scheduler error is degraded", ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "error"}, "degraded"},
 		{"disk error is unhealthy", ChecksInfo{Database: "ok", Cache: "ok", Disk: "error", Scheduler: "ok"}, "unhealthy"},
@@ -294,6 +312,15 @@ func TestBuildHealthResponseNilDependencies(t *testing.T) {
 	if resp.Features.Tor.Status != "disabled" {
 		t.Errorf("Features.Tor.Status = %q, want %q", resp.Features.Tor.Status, "disabled")
 	}
+	if resp.Features.Tor.State != "disabled" {
+		t.Errorf("Features.Tor.State = %q, want disabled", resp.Features.Tor.State)
+	}
+	if resp.Features.GeoIP != "active" {
+		t.Errorf("Features.GeoIP = %q, want active", resp.Features.GeoIP)
+	}
+	if resp.DBType != "sqlite" || resp.DBLocality != "local" {
+		t.Errorf("database health fields = %q/%q, want sqlite/local", resp.DBType, resp.DBLocality)
+	}
 	if resp.Features.I2P.Enabled || resp.Features.I2P.Running || resp.Features.I2P.Status != "disabled" || resp.Features.I2P.State != "disabled" || resp.Features.I2P.Provider != "none" {
 		t.Errorf("Features.I2P = %+v, want disabled feature with no provider", resp.Features.I2P)
 	}
@@ -335,18 +362,20 @@ func TestRateLimitFallbackKeepsCacheHealthyAndIsPubliclyReported(t *testing.T) {
 
 func TestHealthResponseTextFormat(t *testing.T) {
 	resp := HealthResponse{
-		Project:   ProjectInfo{Name: "Airports API", Tagline: "Fly", Description: "Desc"},
-		Status:    "healthy",
-		Version:   "1.0.0",
-		GoVersion: "go1.23.0",
-		Build:     BuildInfo{Commit: "abc1234", Date: "2026-01-01T00:00:00Z"},
-		Uptime:    "2d 5h 30m",
-		Mode:      "production",
-		Timestamp: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+		Project:    ProjectInfo{Name: "Airports API", Tagline: "Fly", Description: "Desc"},
+		Status:     "healthy",
+		Version:    "1.0.0",
+		GoVersion:  "go1.23.0",
+		Build:      BuildInfo{Commit: "abc1234", Date: "2026-01-01T00:00:00Z"},
+		Uptime:     "2d 5h 30m",
+		Mode:       "production",
+		DBType:     "sqlite",
+		DBLocality: "local",
+		Timestamp:  time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
 		Features: FeaturesInfo{
-			Tor:   TorInfo{Status: "disabled"},
+			Tor:   TorInfo{State: "disabled", Status: "disabled"},
 			I2P:   I2PInfo{Status: "disabled", State: "disabled", Provider: "none"},
-			GeoIP: true,
+			GeoIP: "active",
 		},
 		Checks: ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok"},
 		Stats:  StatsInfo{RequestsTotal: 10, Requests24h: 5, ActiveConns: 1},
@@ -381,12 +410,11 @@ func TestHealthResponseTextFormat(t *testing.T) {
 		t.Errorf("text output contains checks.tor when resp.Checks.Tor is empty:\n%s", text)
 	}
 
-	// The spec's example places "# 6. Checks" immediately after
-	// "features.geoip" with no blank line, unlike every other section
-	// boundary — verify that quirk is reproduced verbatim.
-	want := "features.geoip: enabled\n# 6. Checks\n"
-	if !strings.Contains(text, want) {
-		t.Errorf("expected no blank line between features.geoip and # 6. Checks, got:\n%s", text)
+	if !strings.Contains(text, "db_type: sqlite\ndb_locality: local\n") {
+		t.Errorf("runtime output omits safe database type/locality:\n%s", text)
+	}
+	if !strings.Contains(text, "features.geoip: active\nfeatures.cache.fallback: false\n\n# 6. Checks\n") {
+		t.Errorf("feature output omits the canonical GeoIP/cache status lines:\n%s", text)
 	}
 	if !strings.Contains(text, "features.i2p: disabled provider=none state=disabled\n") {
 		t.Errorf("missing disabled I2P feature details:\n%s", text)
@@ -407,6 +435,26 @@ func TestHealthResponseTextIncludesTorCheckWhenPresent(t *testing.T) {
 	text := healthResponseText(resp)
 	if !strings.Contains(text, "checks.tor: ok\n") {
 		t.Errorf("expected checks.tor line when Checks.Tor is set:\n%s", text)
+	}
+}
+
+func TestHealthFrontendTextReportsDatabaseAndActiveGeoIP(t *testing.T) {
+	text := healthFrontendText("en", HealthResponse{
+		Project:    ProjectInfo{Name: "Airports", Tagline: "Airport data"},
+		Status:     "healthy",
+		DBType:     "sqlite",
+		DBLocality: "local",
+		Features: FeaturesInfo{
+			GeoIP: "active",
+			Tor:   TorInfo{Status: "disabled", State: "disabled"},
+			I2P:   I2PInfo{Status: "disabled", State: "disabled"},
+		},
+	})
+	if !strings.Contains(text, "Database:  SQLite (local)") {
+		t.Fatalf("frontend health text omits database type/locality:\n%s", text)
+	}
+	if !strings.Contains(text, "GeoIP:           active") {
+		t.Fatalf("frontend health text omits active GeoIP feature state:\n%s", text)
 	}
 }
 
@@ -525,10 +573,19 @@ func TestHandleServerHealthzJSONShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("response is not valid JSON: %v", err)
 	}
-	for _, field := range []string{"project", "status", "version", "go_version", "build", "uptime", "mode", "timestamp", "features", "checks", "stats"} {
+	for _, field := range []string{"project", "status", "version", "go_version", "build", "uptime", "mode", "db_type", "db_locality", "timestamp", "features", "checks", "stats"} {
 		if _, ok := raw[field]; !ok {
 			t.Errorf("missing top-level field %q in JSON response", field)
 		}
+	}
+	orderedFields := []string{"project", "status", "version", "go_version", "build", "uptime", "mode", "db_type", "db_locality", "timestamp", "features", "checks", "stats"}
+	lastPosition := -1
+	for _, field := range orderedFields {
+		position := strings.Index(body, `"`+field+`"`)
+		if position <= lastPosition {
+			t.Errorf("top-level JSON key %q is out of canonical order", field)
+		}
+		lastPosition = position
 	}
 	var timestamp time.Time
 	if err := json.Unmarshal(raw["timestamp"], &timestamp); err != nil {
@@ -536,6 +593,14 @@ func TestHandleServerHealthzJSONShape(t *testing.T) {
 	}
 	if timestamp.Nanosecond() != 0 || timestamp.Location() != time.UTC {
 		t.Errorf("timestamp = %s, want UTC whole seconds", timestamp.Format(time.RFC3339Nano))
+	}
+	var featureFields map[string]json.RawMessage
+	if err := json.Unmarshal(raw["features"], &featureFields); err != nil {
+		t.Fatalf("features is not an object: %v", err)
+	}
+	var geoIP string
+	if err := json.Unmarshal(featureFields["geoip"], &geoIP); err != nil || geoIP != "active" {
+		t.Errorf("features.geoip = %q, want literal active (decode error: %v)", geoIP, err)
 	}
 	for _, field := range []string{"pending_restart", "restart_reason"} {
 		if _, ok := raw[field]; ok {

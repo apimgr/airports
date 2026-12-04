@@ -7,7 +7,7 @@
     <section class="section-card" aria-labelledby="swagger-explorer-heading">
         <h2 id="swagger-explorer-heading">{{t "common.swagger_explorer"}}</h2>
         <div id="swagger-container">
-            <div id="swagger-ui" data-spec-url="{{.SwaggerURL}}" data-server-select-label="{{t "swagger.server_select_label"}}"></div>
+            <div id="swagger-ui" data-spec-url="{{.SwaggerURL}}" data-server-select-label="{{t "swagger.server_select_label"}}" data-script-sources="{{path "/static/vendor/swagger-ui/swagger-ui-bundle.js"}}?v={{.AssetStamp}}|{{path "/static/vendor/swagger-ui/swagger-ui-standalone-preset.js"}}?v={{.AssetStamp}}|{{path "/static/js/docs-swagger.js"}}?v={{.AssetStamp}}"></div>
         </div>
     </section>
     <noscript>
@@ -17,7 +17,4 @@
         </section>
     </noscript>
 </div>
-<script src="{{path "/static/vendor/swagger-ui/swagger-ui-bundle.js"}}?v={{.AssetStamp}}"></script>
-<script src="{{path "/static/vendor/swagger-ui/swagger-ui-standalone-preset.js"}}?v={{.AssetStamp}}"></script>
-<script src="{{path "/static/js/docs-swagger.js"}}?v={{.AssetStamp}}"></script>
 {{end}}

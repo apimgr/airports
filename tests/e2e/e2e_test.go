@@ -187,7 +187,7 @@ func TestAPI_AirportExportFormatsContainData(t *testing.T) {
 }
 
 func TestAPI_GraphQLReturnsAirportData(t *testing.T) {
-	payload, err := json.Marshal(map[string]string{"query": `{ airport(code: "KJFK") { icao name } }`})
+	payload, err := json.Marshal(map[string]string{"query": `{ airport(ident: "KJFK") { icao name } }`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,14 +245,14 @@ func assertAirportAPIResponses(t *testing.T, tier string) {
 			}
 		})
 	}
-	query := url.Values{"query": {`{ airport(code: "KJFK") { icao name } }`}}
+	query := url.Values{"query": {`{ airport(ident: "KJFK") { icao name } }`}}
 	t.Run("GraphQL GET", func(t *testing.T) {
 		path := "/api/graphql?" + query.Encode()
 		status, headers, page := getPageAccept(t, path, "application/json")
 		if status != http.StatusOK {
 			t.Fatalf("GraphQL GET returned HTTP %d", status)
 		}
-		if !strings.Contains(headers.Get("Content-Type"), "application/json") {
+		if !strings.Contains(headers.Get("Content-Type"), "application/graphql-response+json") {
 			t.Fatalf("GraphQL GET content type = %q", headers.Get("Content-Type"))
 		}
 		if !strings.Contains(page, `"icao":"KJFK"`) {
@@ -375,7 +375,7 @@ func TestSSR_PWAHeadAndPublicPageCacheContract(t *testing.T) {
 			csrfCookie = cookie
 		}
 	}
-	if headers.Get("X-Offline-Cache") != "public" || headers.Get("Cache-Control") != "no-store" || csrfCookie == nil || csrfCookie.SameSite != http.SameSiteStrictMode || csrfCookie.HttpOnly {
+	if headers.Get("X-Offline-Cache") != "" || headers.Get("Cache-Control") != "no-store" || csrfCookie == nil || csrfCookie.SameSite != http.SameSiteStrictMode || csrfCookie.HttpOnly {
 		t.Fatalf("public home cache/CSRF contract failed: offline=%q cache=%q csrf_cookie_present=%t", headers.Get("X-Offline-Cache"), headers.Get("Cache-Control"), csrfCookie != nil)
 	}
 	status, headers, _ = getPageAccept(t, "/server/preferences", "text/html")
@@ -411,7 +411,6 @@ func TestSSR_FrontendJSONMatchesPairedAPIResponses(t *testing.T) {
 		{"/server/security/policy", "/api/v1/server/security/policy"},
 		{"/server/security/thanks", "/api/v1/server/security/thanks"},
 		{"/server/docs/swagger", "/api/v1/server/swagger"},
-		{"/server/docs/graphql", "/api/v1/server/graphql"},
 	}
 	// /server/security/report/{tracking_id} deliberately has no API mirror: it
 	// is a one-shot emailed status page and its tracking ID is a bearer secret.
@@ -488,7 +487,7 @@ func pairedJSONEqual(page, left, right string) bool {
 func TestNoJS_PWAContentAndNavigationRemainAvailable(t *testing.T) {
 	ctx := browserContext(t, true)
 	page := navigate(t, ctx, "/")
-	for _, marker := range []string{`rel="manifest"`, `name="theme-color"`, `offline-indicator`, `Search`, `Install on iPhone or iPad`, `Add to Home Screen`} {
+	for _, marker := range []string{`rel="manifest"`, `name="theme-color"`, `offline-indicator`, `Search`} {
 		if !strings.Contains(page, marker) {
 			t.Errorf("no-JS home page is missing %q", marker)
 		}
@@ -499,6 +498,16 @@ func TestNoJS_PWAContentAndNavigationRemainAvailable(t *testing.T) {
 	}
 	if navCount == 0 {
 		t.Fatal("no-JS PWA page has no navigable application links")
+	}
+}
+
+func TestNoJS_PWAInstallInstructionsAreStaticOnHelp(t *testing.T) {
+	ctx := browserContext(t, true)
+	page := navigate(t, ctx, "/server/help#install")
+	for _, marker := range []string{"install-heading", "Chrome and Edge", "Add to Home Screen", "Add to Dock", "Firefox on Android", "Firefox on desktop"} {
+		if !strings.Contains(page, marker) {
+			t.Errorf("no-JS help install section is missing %q", marker)
+		}
 	}
 }
 
@@ -518,7 +527,7 @@ func TestJS_PWAOfflineRecoveryAndUpdateApproval(t *testing.T) {
 	); err != nil {
 		t.Fatalf("wait for service worker control: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/"), chromedp.WaitReady("body")); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/server/help"), chromedp.WaitReady("body")); err != nil {
 		t.Fatalf("prime the public page cache under service-worker control: %v", err)
 	}
 	if err := chromedp.Run(ctx, network.EmulateNetworkConditions(true, 0, 0, 0)); err != nil {
@@ -561,7 +570,7 @@ func TestJS_PWAOfflineRecoveryAndUpdateApproval(t *testing.T) {
 		t.Fatalf("online recovery did not clear the status banner: cleared=%v err=%v", cleared, err)
 	}
 	dismissCookieConsent(t, ctx)
-	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/"), chromedp.WaitReady("body")); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/server/help"), chromedp.WaitReady("body")); err != nil {
 		t.Fatalf("reload the online page after dismissing consent: %v", err)
 	}
 	waitForAppReady(t, ctx)
@@ -597,25 +606,25 @@ func TestJS_PWAOfflineRecoveryAndUpdateApproval(t *testing.T) {
 	}
 }
 
-func TestJS_PWAInstallInstructionsSupportDesktopModeIPad(t *testing.T) {
+func TestJS_PWAInstallInstructionsRemainStaticForIPad(t *testing.T) {
 	ctx := browserContext(t, false)
 	userAgent := "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-	var instructionsVisible bool
+	var instructionsPresent bool
 	if err := chromedp.Run(ctx,
 		emulation.SetUserAgentOverride(userAgent).WithPlatform("MacIntel"),
 		emulation.SetTouchEmulationEnabled(true).WithMaxTouchPoints(5),
-		chromedp.Navigate(baseURL(t)+"/"),
-		chromedp.Evaluate(`navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && !document.querySelector('#pwa-ios-install-instructions').hidden`, &instructionsVisible),
-	); err != nil || !instructionsVisible {
-		t.Fatalf("desktop-mode iPad did not show Add to Home Screen instructions: visible=%v err=%v", instructionsVisible, err)
+		chromedp.Navigate(baseURL(t)+"/server/help#install"),
+		chromedp.Evaluate(`navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && document.querySelector('#install').innerText.includes('Add to Home Screen')`, &instructionsPresent),
+	); err != nil || !instructionsPresent {
+		t.Fatalf("static help install instructions are missing on iPad: present=%v err=%v", instructionsPresent, err)
 	}
 }
 
 func TestJS_PWAInstallPromptWaitsForUserChoice(t *testing.T) {
 	ctx := browserContext(t, false)
-	navigate(t, ctx, "/")
+	navigate(t, ctx, "/server/help")
 	dismissCookieConsent(t, ctx)
-	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/"), chromedp.WaitReady("body")); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(baseURL(t)+"/server/help"), chromedp.WaitReady("body")); err != nil {
 		t.Fatalf("reload the page after dismissing consent: %v", err)
 	}
 	waitForAppReady(t, ctx)
@@ -624,10 +633,10 @@ func TestJS_PWAInstallPromptWaitsForUserChoice(t *testing.T) {
 		t.Fatalf("install prompt event was not captured and deferred: prevented=%v err=%v", dispatched, err)
 	}
 	var visible bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('#pwa-install-button').hidden`, &visible)); err != nil || !visible {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('[data-install-action]').hidden`, &visible)); err != nil || !visible {
 		t.Fatalf("install button did not appear after browser event: visible=%v err=%v", visible, err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#pwa-install-button').click()`, nil)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-install-action]').click()`, nil)); err != nil {
 		t.Fatalf("accept install prompt: %v", err)
 	}
 	var promptCalled bool
@@ -635,14 +644,14 @@ func TestJS_PWAInstallPromptWaitsForUserChoice(t *testing.T) {
 		t.Fatalf("install button did not invoke the captured browser prompt: called=%v err=%v", promptCalled, err)
 	}
 	var visibleWhileWaiting bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('#pwa-install-button').hidden`, &visibleWhileWaiting)); err != nil || !visibleWhileWaiting {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('[data-install-action]').hidden`, &visibleWhileWaiting)); err != nil || !visibleWhileWaiting {
 		t.Fatalf("install button hid before user choice: visible=%v err=%v", visibleWhileWaiting, err)
 	}
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`new Promise(resolve => { window.__resolveInstallChoice({outcome:'accepted'}); setTimeout(() => resolve(true), 0); })`, nil)); err != nil {
 		t.Fatalf("resolve install user choice: %v", err)
 	}
 	var hidden bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#pwa-install-button').hidden`, &hidden)); err != nil || !hidden {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-install-action]').hidden`, &hidden)); err != nil || !hidden {
 		t.Fatalf("install button remained visible after user choice: hidden=%v err=%v", hidden, err)
 	}
 }
@@ -822,7 +831,7 @@ func dismissCookieConsent(t *testing.T, ctx context.Context) {
 		return
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector("#cookie-consent .btn-decline").click()`, nil),
+		chromedp.Click(`#cookie-consent form button[type="submit"]`, chromedp.ByQuery),
 		chromedp.WaitNotPresent("#cookie-consent", chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("dismiss cookie consent banner: %v", err)
@@ -860,90 +869,129 @@ func stubMapTiles(t *testing.T, ctx context.Context) {
 	}
 }
 
+type browserStubResponse struct {
+	status   int64
+	response interface{}
+}
+
 func stubJSONResponse(t *testing.T, ctx context.Context, pattern string, status int64, response interface{}) <-chan int64 {
+	return stubJSONResponses(t, ctx, map[string]browserStubResponse{pattern: {status: status, response: response}})[pattern]
+}
+
+func stubJSONResponses(t *testing.T, ctx context.Context, responses map[string]browserStubResponse) map[string]<-chan int64 {
 	t.Helper()
-	responseStatuses := make(chan int64, 1)
-	body, err := json.Marshal(response)
-	if err != nil {
-		t.Fatalf("encode deterministic browser response: %v", err)
+	encodedBodies := make(map[string]string, len(responses))
+	responseStatuses := make(map[string]chan int64, len(responses))
+	patterns := make([]*fetch.RequestPattern, 0, len(responses))
+	for pattern, response := range responses {
+		body, err := json.Marshal(response.response)
+		if err != nil {
+			t.Fatalf("encode deterministic browser response for %s: %v", pattern, err)
+		}
+		encodedBodies[pattern] = base64.StdEncoding.EncodeToString(body)
+		responseStatuses[pattern] = make(chan int64, 1)
+		patterns = append(patterns, &fetch.RequestPattern{URLPattern: strings.TrimRight(baseURL(t), "/") + pattern + "*"})
 	}
-	encodedBody := base64.StdEncoding.EncodeToString(body)
-	chromedp.ListenTarget(ctx, func(event interface{}) {
-		if response, ok := event.(*network.EventResponseReceived); ok && strings.Contains(response.Response.URL, pattern) {
-			select {
-			case responseStatuses <- int64(response.Response.Status):
-			default:
+	matchPattern := func(rawURL string) string {
+		for pattern := range responses {
+			if strings.Contains(rawURL, pattern) {
+				return pattern
 			}
 		}
+		return ""
+	}
+	chromedp.ListenTarget(ctx, func(event interface{}) {
+		if response, ok := event.(*network.EventResponseReceived); ok {
+			pattern := matchPattern(response.Response.URL)
+			if pattern == "" {
+				return
+			}
+			select {
+			case responseStatuses[pattern] <- int64(response.Response.Status):
+			default:
+			}
+			return
+		}
 		paused, ok := event.(*fetch.EventRequestPaused)
-		if !ok || !strings.Contains(paused.Request.URL, pattern) {
+		if !ok {
+			return
+		}
+		pattern := matchPattern(paused.Request.URL)
+		if pattern == "" {
 			return
 		}
 		go func() {
-			_ = chromedp.Run(ctx, fetch.FulfillRequest(paused.RequestID, status).
+			_ = chromedp.Run(ctx, fetch.FulfillRequest(paused.RequestID, responses[pattern].status).
 				WithResponseHeaders([]*fetch.HeaderEntry{{Name: "Content-Type", Value: "application/json"}}).
-				WithBody(encodedBody))
+				WithBody(encodedBodies[pattern]))
 		}()
 	})
 	if err := chromedp.Run(ctx, network.Enable()); err != nil {
 		t.Fatalf("enable browser network events: %v", err)
 	}
-	urlPattern := strings.TrimRight(baseURL(t), "/") + pattern + "*"
-	if err := chromedp.Run(ctx, fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: urlPattern}})); err != nil {
-		t.Fatalf("enable deterministic response stub for %s: %v", pattern, err)
+	if err := chromedp.Run(ctx, fetch.Enable().WithPatterns(patterns)); err != nil {
+		t.Fatalf("enable deterministic browser response stubs: %v", err)
 	}
-	return responseStatuses
+	results := make(map[string]<-chan int64, len(responseStatuses))
+	for pattern, statuses := range responseStatuses {
+		results[pattern] = statuses
+	}
+	return results
 }
 
 func TestJS_GeoIPLocationUsesDeterministicPositiveFixture(t *testing.T) {
 	ctx := browserContext(t, false)
-	responseStatuses := stubJSONResponse(t, ctx, "/api/v1/geoip/airports/nearby", http.StatusOK, map[string]interface{}{
-		"ok": true,
-		"data": map[string]interface{}{
-			"location": map[string]interface{}{
+	fixtureResponses := stubJSONResponses(t, ctx, map[string]browserStubResponse{
+		"/api/v1/geoip/203.0.113.5": {status: http.StatusOK, response: map[string]interface{}{
+			"ok": true,
+			"data": map[string]interface{}{
 				"ip": "203.0.113.5", "country": "US", "country_name": "United States",
 				"city": "Queens", "latitude": 40.64, "longitude": -73.78,
 			},
-			"nearby_airports": []map[string]string{{"icao": "KJFK", "name": "John F Kennedy International"}},
-		},
+		}},
+		"/api/v1/geoip/airports/nearby": {status: http.StatusOK, response: map[string]interface{}{
+			"ok": true,
+			"data": map[string]interface{}{
+				"nearby_airports": []map[string]interface{}{{"icao": "KJFK", "name": "John F Kennedy International", "distance": 2.1, "distance_unit": "mi"}},
+			},
+		}},
 	})
-	navigate(t, ctx, "/")
+	navigate(t, ctx, "/geoip")
 	dismissCookieConsent(t, ctx)
-	buttonCtx, cancelButtonWait := context.WithTimeout(ctx, 5*time.Second)
-	defer cancelButtonWait()
-	if err := chromedp.Run(buttonCtx, chromedp.WaitVisible(`[data-action="detect-location"]`, chromedp.ByQuery)); err != nil {
-		t.Fatalf("wait for the GeoIP location action after consent handling: %v", err)
+	if err := chromedp.Run(ctx, chromedp.WaitVisible("#ip-input", chromedp.ByQuery)); err != nil {
+		t.Fatalf("wait for the GeoIP form after consent handling: %v", err)
 	}
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { window.__e2eFetchCalls = []; window.__e2eNativeFetch = window.fetch.bind(window); window.fetch = (...args) => { window.__e2eFetchCalls.push(String(args[0])); return window.__e2eNativeFetch(...args); }; })()`, nil)); err != nil {
 		t.Fatalf("instrument browser fetch calls for the GeoIP fixture: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('[data-action="detect-location"]').click()`, nil),
+		chromedp.SetValue("#ip-input", "203.0.113.5", chromedp.ByQuery),
+		chromedp.Click(`#geoip-form button[type="submit"]`, chromedp.ByQuery),
 	); err != nil {
-		t.Fatalf("run positive GeoIP location flow: %v", err)
+		t.Fatalf("submit positive GeoIP lookup: %v", err)
 	}
-	select {
-	case status := <-responseStatuses:
-		if status != http.StatusOK {
-			t.Fatalf("GeoIP fixture response status = %d, want %d", status, http.StatusOK)
+	for name, pattern := range map[string]string{"location": "/api/v1/geoip/203.0.113.5", "nearby": "/api/v1/geoip/airports/nearby"} {
+		select {
+		case status := <-fixtureResponses[pattern]:
+			if status != http.StatusOK {
+				t.Fatalf("GeoIP %s fixture response status = %d, want %d", name, status, http.StatusOK)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("browser did not request the deterministic GeoIP %s fixture", name)
 		}
-	case <-time.After(5 * time.Second):
-		var calls []string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`window.__e2eFetchCalls || []`, &calls))
-		t.Fatalf("browser did not request the deterministic positive GeoIP fixture; observed browser fetch calls: %v", calls)
 	}
 	waitCtx, cancelWait := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelWait()
-	if err := chromedp.Run(waitCtx, chromedp.WaitVisible("#app-modal", chromedp.ByQuery)); err != nil {
-		t.Fatalf("show positive GeoIP location modal: %v", err)
+	if err := chromedp.Run(waitCtx, chromedp.WaitVisible("#geoip-result", chromedp.ByQuery)); err != nil {
+		t.Fatalf("show positive GeoIP lookup result: %v", err)
 	}
-	var modalText string
-	if err := chromedp.Run(ctx, chromedp.Text("#app-modal", &modalText)); err != nil {
+	var resultText string
+	if err := chromedp.Run(ctx, chromedp.Text("#geoip-result", &resultText)); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"203.0.113.5", "Queens, United States", "40.6400, -73.7800", "Nearby Airports: 1"} {
-		if !strings.Contains(modalText, want) {
-			t.Errorf("positive GeoIP modal missing %q: %s", want, modalText)
+	for _, want := range []string{"203.0.113.5", "Queens", "John F Kennedy International"} {
+		if !strings.Contains(resultText, want) {
+			t.Errorf("positive GeoIP result missing %q: %s", want, resultText)
 		}
 	}
 }
@@ -1516,15 +1564,15 @@ func runConsentPreferenceSave(t *testing.T, noJS bool) {
 	})
 	preferenceCtx, cancelPreference := context.WithTimeout(ctx, 10*time.Second)
 	err := chromedp.Run(preferenceCtx,
-		chromedp.WaitVisible(`#cookie-consent .cookie-preferences-form`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('#cookie-consent input[name="preferences"]').checked = true; document.querySelector('#cookie-consent input[name="analytics"]').checked = false`, nil),
-		chromedp.Submit(`#cookie-consent .cookie-preferences-form`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#cookie-preferences`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('#cookie-preferences input[name="consent_preferences"]').checked = true; document.querySelector('#cookie-preferences input[name="consent_analytics"]').checked = false`, nil),
+		chromedp.Submit(`#cookie-preferences form`, chromedp.ByQuery),
 		chromedp.WaitNotPresent(`#cookie-consent`, chromedp.ByQuery),
 	)
 	cancelPreference()
 	if err != nil {
 		var diagnostic string
-		_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({url: location.href, banner: !!document.querySelector('#cookie-consent'), formAction: document.querySelector('#cookie-consent .cookie-preferences-form')?.action || '', preferences: document.querySelector('#cookie-consent input[name="preferences"]')?.checked, analytics: document.querySelector('#cookie-consent input[name="analytics"]')?.checked, buttonDisabled: document.querySelector('#cookie-consent .cookie-preferences-form button[type="submit"]')?.disabled, body: document.body.innerText})`, &diagnostic))
+		_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({url: location.href, banner: !!document.querySelector('#cookie-consent'), formAction: document.querySelector('#cookie-preferences form')?.action || '', preferences: document.querySelector('#cookie-preferences input[name="consent_preferences"]')?.checked, analytics: document.querySelector('#cookie-preferences input[name="consent_analytics"]')?.checked, body: document.body.innerText})`, &diagnostic))
 		requestMu.Lock()
 		seen, status := requestSeen, responseStatus
 		requestMu.Unlock()

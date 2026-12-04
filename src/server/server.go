@@ -1068,6 +1068,8 @@ const PRECACHE_ASSETS = [
   BASE_URL + '/static/css/components.css?v=__ASSET_STAMP__',
   BASE_URL + '/static/css/public.css?v=__ASSET_STAMP__',
   BASE_URL + '/static/js/app.js?v=__ASSET_STAMP__',
+  BASE_URL + '/static/icons/icon-192.png?v=__ASSET_STAMP__',
+  BASE_URL + '/static/icons/icon-512.png?v=__ASSET_STAMP__',
 ];
 const NAV_TIMEOUT_MS = 8000;
 
@@ -1118,6 +1120,10 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  const data = event.data || {};
+  if (data.type === 'OFFLINE_VARIANT' && validVariant(data.variant || '')) {
+    event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(VARIANT_KEY, new Response(data.variant))));
+  }
 });
 
 function boundedFetch(request, ms) {
@@ -1126,15 +1132,66 @@ function boundedFetch(request, ms) {
   return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
-function offlineFallbackResponse() {
-  return caches.open(STRINGS_CACHE).then(cache => cache.match('/offline-strings.json'))
-    .then(response => response ? response.json() : null)
-    .catch(() => null)
-    .then(strings => {
-      const value = Object.assign({ lang: 'en', dir: 'ltr', title: 'Offline', heading: 'You are offline', message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.' }, strings || {});
-      const escape = text => String(text).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
-      return new Response('<!doctype html><html lang="' + escape(value.lang) + '" dir="' + escape(value.dir) + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + escape(value.title) + '</title></head><body><main><h1>' + escape(value.heading) + '</h1><p>' + escape(value.message) + '</p></main></body></html>', { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-    }).catch(() => new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Offline</title></head><body><main><h1>You are offline</h1><p>This page could not be loaded.</p></main></body></html>', { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+async function fetchNavigation(request) {
+  try {
+    return await boundedFetch(request.clone(), NAV_TIMEOUT_MS);
+  } catch (error) {
+    return boundedFetch(request.clone(), NAV_TIMEOUT_MS);
+  }
+}
+
+const VARIANT_KEY = '/__offline/current-variant';
+const validVariant = value => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
+const offlineKey = (variant, url) => new Request(url.origin + '/__offline/' + variant + url.pathname + url.search);
+
+async function currentVariant(cache) {
+  const stored = await cache.match(VARIANT_KEY);
+  return stored ? stored.text() : '';
+}
+
+async function deleteOfflineCopies(cache, url) {
+  const wanted = url.pathname + url.search;
+  for (const key of await cache.keys()) {
+    const keyURL = new URL(key.url);
+    const path = keyURL.pathname + keyURL.search;
+    if (!path.startsWith('/__offline/')) continue;
+    const rest = path.slice('/__offline/'.length);
+    const slash = rest.indexOf('/');
+    if (slash > 0 && rest.slice(slash) === wanted) await cache.delete(key);
+  }
+}
+
+function fallbackHtml(url, strings, isOffline) {
+  const value = Object.assign({
+    lang: 'en', dir: 'ltr', title: 'Offline', heading: 'You are offline',
+    message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.',
+    unavailable_title: 'Unavailable', unavailable_heading: 'This page could not be loaded',
+    unavailable_message: 'The site did not respond. It may be restarting; this page will try again automatically.',
+    reload: 'Reload'
+  }, strings || {});
+  const escape = text => String(text).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));
+  const title = isOffline ? value.title : value.unavailable_title;
+  const heading = isOffline ? value.heading : value.unavailable_heading;
+  const message = isOffline ? value.message : value.unavailable_message;
+  const target = url ? url.pathname + url.search : BASE_URL + '/';
+  return new Response('<!doctype html><html lang="' + escape(value.lang) + '" dir="' + escape(value.dir) + '"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<meta name="color-scheme" content="dark light">'
+    + '<meta http-equiv="refresh" content="10">'
+    + '<title>' + escape(title) + '</title></head><body><main><h1>' + escape(heading) + '</h1><p>' + escape(message) + '</p>'
+    + '<p><a href="' + escape(target) + '">' + escape(value.reload) + '</a></p></main></body></html>',
+    { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
+async function offlineFallbackResponse(url) {
+  let strings = null;
+  try {
+    const response = await (await caches.open(STRINGS_CACHE)).match('/offline-strings.json');
+    if (response) strings = await response.json();
+  } catch (error) {
+    strings = null;
+  }
+  return fallbackHtml(url, strings, self.navigator.onLine === false);
 }
 
 self.addEventListener('fetch', event => {
@@ -1146,29 +1203,27 @@ self.addEventListener('fetch', event => {
   if (url.pathname === apiPath || url.pathname.startsWith(apiPath + '/')) return;
 
   if (request.mode === 'navigate') {
-    let allowCachedFallback = true;
     event.respondWith(
-      boundedFetch(request, NAV_TIMEOUT_MS).then(async response => {
-        const cache = await caches.open(CACHE_NAME);
-        if (!response.ok || response.redirected) {
-          allowCachedFallback = false;
-          await cache.delete(request).catch(() => {});
-          return offlineFallbackResponse();
-        }
-        if (response.headers.get('X-Offline-Cache') === 'public') {
-          await cacheStaticResponse(cache, request, response);
-        } else {
-          allowCachedFallback = false;
-          await cache.delete(request).catch(() => {});
+      fetchNavigation(request).then(async response => {
+        try {
+          const cache = await caches.open(CACHE_NAME);
+          const variant = response.headers.get('X-Offline-Variant') || '';
+          if (response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public' && validVariant(variant)) {
+            event.waitUntil(cache.put(offlineKey(variant, url), response.clone()).catch(() => {}));
+          } else {
+            await deleteOfflineCopies(cache, url);
+          }
+        } catch (error) {
+          // Cache storage failure does not replace a successful network response.
         }
         return response;
       }).catch(async () => {
-        if (!allowCachedFallback) return offlineFallbackResponse();
         const cache = await caches.open(CACHE_NAME);
-        const cached = await cache.match(request);
+        const variant = await currentVariant(cache);
+        const cached = validVariant(variant) ? await cache.match(offlineKey(variant, url)) : null;
         if (cached && cached.ok && !cached.redirected && cached.headers.get('X-Offline-Cache') === 'public') return cached;
-        return offlineFallbackResponse();
-      }).catch(() => offlineFallbackResponse())
+        return offlineFallbackResponse(url);
+      }).catch(() => fallbackHtml(url, null, self.navigator.onLine === false))
     );
     return;
   }

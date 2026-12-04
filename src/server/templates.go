@@ -30,7 +30,7 @@ var staticFS embed.FS
 
 // pageFiles maps a page key (used by renderTemplate callers) to its
 // content file under template/page/. Every page's file is parsed together
-// with layout/public.tmpl and all shared partial/component files into its
+// with layout/base.tmpl, layout/public.tmpl and all shared partial/component files into its
 // own isolated *template.Template (see initTemplates) rather than one
 // shared set, because every page file independently defines
 // {{define "content"}} — html/template's ParseFS resolves same-named
@@ -96,7 +96,10 @@ var pageTitleTranslationKeys = map[string]string{
 // every page's isolated *template.Template alongside its own page/*.tmpl
 // content file (see pageFiles and initTemplates).
 var sharedTemplateFiles = []string{
+	"template/layout/base.tmpl",
 	"template/layout/public.tmpl",
+	"template/partial/skip_links.tmpl",
+	"template/partial/banner_dock.tmpl",
 	"template/partial/head.tmpl",
 	"template/partial/scripts.tmpl",
 	"template/partial/public/header.tmpl",
@@ -248,7 +251,7 @@ func initTemplates() error {
 	pageTemplates = make(map[string]*template.Template, len(pageFiles))
 	for page, file := range pageFiles {
 		files := append(append([]string{}, sharedTemplateFiles...), "template/page/"+file)
-		t, err := template.New("public.tmpl").Funcs(i18nPlaceholderFuncs).ParseFS(templateFS, files...)
+		t, err := template.New("base.tmpl").Funcs(i18nPlaceholderFuncs).ParseFS(templateFS, files...)
 		if err != nil {
 			return err
 		}
@@ -258,7 +261,7 @@ func initTemplates() error {
 }
 
 // renderTemplate renders the named page (a key of pageFiles, e.g. "home",
-// "server_about") through public.tmpl with data. When data is a
+// "server_about") through the base layout with data. When data is a
 // map[string]interface{}, "APIBase" (the versioned API base path, e.g.
 // "/api/{api_version}" per AI.md PART 14) is injected automatically unless the
 // caller already set it, so templates never need to hardcode "v1".
@@ -277,6 +280,7 @@ func initTemplates() error {
 // "Hardcode dev values -> Detect at runtime").
 func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, page string, data interface{}) {
 	w.Header().Del("X-Offline-Cache")
+	w.Header().Del("X-Offline-Variant")
 	w.Header().Set("Cache-Control", "no-store")
 	robotValue := s.robotsDirective(r)
 	s.configMu.RLock()
@@ -340,7 +344,7 @@ func offlineCacheSharedFormsOnly(body []byte) bool {
 	var visit func(*xhtml.Node, bool) bool
 	visit = func(node *xhtml.Node, inSharedForm bool) bool {
 		if node.Type == xhtml.ElementNode && node.Data == "form" {
-			inSharedForm = hasHTMLClass(node, "theme-toggle-form") || hasHTMLClass(node, "cookie-consent-form")
+			inSharedForm = hasHTMLClass(node, "theme-toggle-form") || hasHTMLClass(node, "cookie-consent-form") || isSharedConsentForm(node) || isNativeDialogForm(node)
 			if !inSharedForm {
 				return false
 			}
@@ -360,6 +364,30 @@ func offlineCacheSharedFormsOnly(body []byte) bool {
 		return true
 	}
 	return visit(root, false)
+}
+
+func isSharedConsentForm(node *xhtml.Node) bool {
+	for _, attr := range node.Attr {
+		if attr.Key != "action" {
+			continue
+		}
+		action, err := url.Parse(attr.Val)
+		if err != nil || action.IsAbs() || action.Host != "" {
+			return false
+		}
+		path := strings.TrimSuffix(action.Path, "/")
+		return path == "/server/consent" || strings.HasSuffix(path, "/server/consent")
+	}
+	return false
+}
+
+func isNativeDialogForm(node *xhtml.Node) bool {
+	for _, attr := range node.Attr {
+		if attr.Key == "method" {
+			return strings.EqualFold(attr.Val, "dialog")
+		}
+	}
+	return false
 }
 
 func hasHTMLClass(node *xhtml.Node, class string) bool {
@@ -542,15 +570,29 @@ func (s *Server) injectCommonTemplateData(r *http.Request, m map[string]interfac
 		m["ConsentAnalytics"] = state.Analytics
 	}
 	lang := i18n.FromContext(r.Context())
+	preferences, _ := m["ConsentPreferences"].(bool)
+	analytics, _ := m["ConsentAnalytics"].(bool)
+	consentVariant := "p0-a0"
+	if preferences {
+		consentVariant = "p1-a0"
+	}
+	if analytics {
+		consentVariant = strings.Replace(consentVariant, "a0", "a1", 1)
+	}
+	m["OfflineVariant"] = fmt.Sprintf("%s.%s.%s", strings.TrimPrefix(fmt.Sprint(m["Theme"]), "theme-"), lang, consentVariant)
 	m["OfflineStrings"] = map[string]string{
-		"Title":           i18n.TranslateText(lang, "offline.title"),
-		"Heading":         i18n.TranslateText(lang, "offline.heading"),
-		"Message":         i18n.TranslateText(lang, "offline.message"),
-		"Indicator":       i18n.TranslateText(lang, "offline.indicator"),
-		"UpdateAvailable": i18n.TranslateText(lang, "app_update.available"),
-		"UpdateNow":       i18n.TranslateText(lang, "app_update.now"),
-		"UpdateLater":     i18n.TranslateText(lang, "app_update.later"),
-		"Reconnecting":    i18n.TranslateText(lang, "connection.reconnecting"),
+		"Title":              i18n.TranslateText(lang, "offline.title"),
+		"Heading":            i18n.TranslateText(lang, "offline.heading"),
+		"Message":            i18n.TranslateText(lang, "offline.message"),
+		"UnavailableTitle":   i18n.TranslateText(lang, "offline.unavailable_title"),
+		"UnavailableHeading": i18n.TranslateText(lang, "offline.unavailable_heading"),
+		"UnavailableMessage": i18n.TranslateText(lang, "offline.unavailable_message"),
+		"Reload":             i18n.TranslateText(lang, "offline.reload"),
+		"Indicator":          i18n.TranslateText(lang, "offline.indicator"),
+		"UpdateAvailable":    i18n.TranslateText(lang, "app_update.available"),
+		"UpdateNow":          i18n.TranslateText(lang, "app_update.now"),
+		"UpdateLater":        i18n.TranslateText(lang, "app_update.later"),
+		"Reconnecting":       i18n.TranslateText(lang, "connection.reconnecting"),
 	}
 	privacy := cfg.Server.Privacy
 	privacyText := localizedPrivacyDisplayText(privacy, lang)
@@ -607,6 +649,41 @@ func (s *Server) injectCommonTemplateData(r *http.Request, m map[string]interfac
 	m["TrackingSimple"] = tracking.Type == "simple"
 	if _, exists := m["CurrentYear"]; !exists {
 		m["CurrentYear"] = time.Now().Year()
+	}
+	if _, exists := m["Version"]; !exists {
+		m["Version"] = Version
+	}
+	if _, exists := m["BuildDate"]; !exists {
+		m["BuildDate"] = BuildDate
+	}
+	if _, exists := m["BuildDateTime"]; !exists {
+		buildDateTime := BuildDate
+		if built, err := time.Parse(time.RFC3339, BuildDate); err == nil {
+			buildDateTime = built.Local().Format("January 02, 2006 at 15:04:05 MST")
+		}
+		m["BuildDateTime"] = buildDateTime
+	}
+	if _, exists := m["LangName"]; !exists {
+		for _, language := range i18n.AvailableLanguages() {
+			if language.Code == lang {
+				m["LangName"] = language.NativeName
+				break
+			}
+		}
+	}
+	if s.tor != nil {
+		m["TorEnabled"] = s.tor.IsTorEnabled()
+		if cfg.Server.Tor.Expose {
+			m["OnionAddress"] = strings.TrimSpace(s.tor.OnionAddress())
+		}
+		m["TorRunning"] = strings.TrimSpace(fmt.Sprint(m["OnionAddress"])) != ""
+	}
+	if s.i2p != nil {
+		m["I2PEnabled"] = s.i2p.IsI2PEnabled()
+		m["I2PRunning"] = s.i2p.IsI2PRunning()
+		if cfg.Server.I2P.Expose && s.i2p.IsI2PRunning() {
+			m["I2PAddress"] = strings.TrimSpace(s.i2p.EepsiteAddress())
+		}
 	}
 	if _, exists := m["CSRFToken"]; !exists {
 		m["CSRFToken"] = csrfTokenFromContext(r.Context())
@@ -738,7 +815,7 @@ func seoVerificationTagViews(verification config.SEOVerificationConfig) []map[st
 }
 
 // executeTemplateStatus injects common layout data, sets the HTTP status code,
-// and renders page's public.tmpl with the request's resolved language. It
+// and renders the page through base.tmpl with the request's resolved language. It
 // returns an error only for failures that occur BEFORE the first byte is
 // written (so the caller may still substitute a different response); an
 // execute failure after headers are sent is logged and returns nil, since the
@@ -857,7 +934,6 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 				"graphql.editor_welcome", "graphql.editor_run_hint", "airport.map_unavailable",
 				"geoip.ip_label", "geoip.country_label", "geoip.city_label", "geoip.latitude_label",
 				"geoip.longitude_label", "geoip.asn_label", "geoip.isp_label",
-				"pwa.install", "pwa.ios_instructions", "pwa.share", "pwa.home_screen",
 			}
 			translations := make(map[string]string, len(keys))
 			for _, key := range keys {
@@ -913,7 +989,14 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		},
 	})
 	var rendered bytes.Buffer
-	if err := clone.ExecuteTemplate(&rendered, "public.tmpl", data); err != nil {
+	if m, ok := data.(map[string]interface{}); ok {
+		if page == "home" {
+			m["MainClass"] = "site-main page-home"
+		} else {
+			m["MainClass"] = "site-main"
+		}
+	}
+	if err := clone.ExecuteTemplate(&rendered, "base", data); err != nil {
 		return err
 	}
 	format := commonhttp.GetFrontendResponseFormat(r)
@@ -950,8 +1033,16 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 	}
 	s.configMu.RUnlock()
 	if offlineCacheEligible(r, page, status, contentType, body, w.Header(), csrfCookieName) {
-		w.Header().Set("X-Offline-Cache", "public")
-		w.Header().Add("Vary", "Accept-Language")
+		variant := ""
+		if values, ok := data.(map[string]interface{}); ok {
+			variant, _ = values["OfflineVariant"].(string)
+		}
+		if variant != "" {
+			w.Header().Set("X-Offline-Variant", variant)
+			addVary(w.Header(), "Cookie")
+			addVary(w.Header(), "Accept-Language")
+			w.Header().Set("X-Offline-Cache", "public")
+		}
 	}
 	if r.Method == http.MethodGet && status >= http.StatusOK && status < http.StatusMultipleChoices &&
 		strings.HasPrefix(contentType, "text/html") && !s.isTorRequest(r) && s.config.Server.Tor.OnionAddress != "" {

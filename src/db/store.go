@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/rand/v2"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/apimgr/airports/src/config"
@@ -40,23 +43,41 @@ func queryReadTimeout(query string) time.Duration {
 // Store owns the configured database pools and an optional local SQLite replica.
 // Callers must use Read and Write instead of receiving either raw handle.
 type Store struct {
-	w            *sql.DB
-	r            *sql.DB
-	remote       bool
-	cache        *sql.DB
-	cacheConfig  config.DatabaseCacheConfig
-	cacheSyncMu  sync.Mutex
-	cacheStateMu sync.RWMutex
-	cacheTables  map[string]cacheTable
-	cacheDirty   map[string]bool
-	cacheStop    chan struct{}
-	cacheDone    chan struct{}
-	cacheStopOne sync.Once
-	cacheCancel  context.CancelFunc
-	remoteURL    string
-	remoteToken  string
-	remoteOnline atomic.Bool
+	w                    *sql.DB
+	r                    *sql.DB
+	remote               bool
+	cache                *sql.DB
+	cacheConfig          config.DatabaseCacheConfig
+	cacheSyncMu          sync.Mutex
+	cacheWriteMu         sync.Mutex
+	cacheStateMu         sync.RWMutex
+	cacheTables          map[string]cacheTable
+	cacheDirty           map[string]bool
+	cacheStop            chan struct{}
+	cacheDone            chan struct{}
+	cacheStopOne         sync.Once
+	cacheCancel          context.CancelFunc
+	remoteURL            string
+	remoteToken          string
+	remoteOnline         atomic.Bool
+	remoteErrorMu        sync.RWMutex
+	lastRemoteError      string
+	syncPhase            atomic.Int32
+	syncConflictCount    atomic.Int64
+	replayedJournalCount atomic.Int64
+	conflictHandlerMu    sync.RWMutex
+	conflictHandler      func(SyncConflict)
+	statusHandlerMu      sync.RWMutex
+	statusHandler        func(MirrorStatusChange)
 }
+
+const (
+	cacheSyncIdle int32 = iota
+	cacheSyncReplaying
+	cacheSyncFull
+)
+
+var ErrDatabaseSyncing = errors.New("db: remote database reconciliation is in progress")
 
 // OpenStore opens the configured SQLite or remote libSQL database. SQLite
 // write handles have one connection and read pools are query-only.
@@ -69,7 +90,7 @@ func OpenStore(cfg config.DatabaseConfig, projectName string) (*Store, error) {
 }
 
 // OpenStoreWithDataDir opens the configured database using the resolved data
-// directory for an optional local cache.
+// directory for its remote-primary SQLite mirror.
 func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string) (*Store, error) {
 	if isLibSQLDriver(cfg.Driver) {
 		dsn := strings.TrimSpace(cfg.URL)
@@ -104,52 +125,40 @@ func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string
 		err = database.PingContext(ctx)
 		cancel()
 		store := &Store{w: database, r: database, remote: true, remoteURL: dsn, remoteToken: cfg.Token}
-		store.remoteOnline.Store(err == nil)
-		if err != nil && (!cfg.Cache.Enabled || !databaseCacheOfflineMode(cfg.Cache)) {
-			return nil, errors.Join(fmt.Errorf("db: connect to libsql: %w", err), database.Close())
+		store.setRemoteOnline(err == nil, err)
+		cacheDB, cacheErr := openDatabaseCache(cfg.Cache, projectName, dataDir)
+		if cacheErr != nil {
+			return nil, errors.Join(fmt.Errorf("db: open SQLite mirror: %w", cacheErr), database.Close())
 		}
-		if cfg.Cache.Enabled {
-			cacheDB, cacheErr := openDatabaseCache(cfg.Cache, projectName, dataDir)
-			if cacheErr != nil {
-				return nil, errors.Join(fmt.Errorf("db: open SQLite cache: %w", cacheErr), database.Close())
-			}
-			store.cache = cacheDB
-			store.cacheConfig = cfg.Cache
-			store.cacheTables = make(map[string]cacheTable)
-			store.cacheDirty = make(map[string]bool)
-			store.cacheStop = make(chan struct{})
-			store.cacheDone = make(chan struct{})
-			if loadErr := store.loadCacheCatalog(); loadErr != nil {
-				return nil, errors.Join(fmt.Errorf("db: load SQLite cache catalog: %w", loadErr), cacheDB.Close(), database.Close())
-			}
-			if err == nil {
-				if secretErr := initializeAppSecrets(store); secretErr != nil {
-					probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
-					probeErr := database.PingContext(probeCtx)
-					probeCancel()
-					if probeErr == nil || !databaseCacheOfflineMode(cfg.Cache) {
-						return nil, errors.Join(fmt.Errorf("db: initialize application secrets: %w", secretErr), cacheDB.Close(), database.Close())
-					}
-					store.remoteOnline.Store(false)
-				} else if syncErr := store.SyncCache(context.Background()); syncErr != nil {
-					log.Printf("WARN db.cache initial sync failed: %s", store.safeCacheError(syncErr))
+		store.cache = cacheDB
+		store.cacheConfig = cfg.Cache
+		store.cacheTables = make(map[string]cacheTable)
+		store.cacheDirty = make(map[string]bool)
+		store.cacheStop = make(chan struct{})
+		store.cacheDone = make(chan struct{})
+		if loadErr := store.loadCacheCatalog(); loadErr != nil {
+			return nil, errors.Join(fmt.Errorf("db: load SQLite mirror catalog: %w", loadErr), cacheDB.Close(), database.Close())
+		}
+		if err == nil {
+			if secretErr := initializeAppSecrets(store); secretErr != nil {
+				probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				probeErr := database.PingContext(probeCtx)
+				probeCancel()
+				if probeErr == nil {
+					return nil, errors.Join(fmt.Errorf("db: initialize application secrets: %w", secretErr), cacheDB.Close(), database.Close())
 				}
+				store.setRemoteOnline(false, secretErr)
+			} else if syncErr := store.SyncCache(context.Background()); syncErr != nil {
+				log.Printf("WARN db.mirror initial sync failed: %s", store.safeCacheError(syncErr))
 			}
-			cacheCtx, cacheCancel := context.WithCancel(context.Background())
-			store.cacheCancel = cacheCancel
-			go store.cacheSyncLoop(cacheCtx)
-			return store, nil
 		}
-		if err := initializeAppSecrets(store); err != nil {
-			return nil, errors.Join(fmt.Errorf("db: initialize application secrets: %w", err), database.Close())
-		}
+		cacheCtx, cacheCancel := context.WithCancel(context.Background())
+		store.cacheCancel = cacheCancel
+		go store.cacheSyncLoop(cacheCtx)
 		return store, nil
 	}
 	if !isSQLiteDriver(cfg.Driver) {
 		return nil, fmt.Errorf("db: unsupported driver %q", cfg.Driver)
-	}
-	if cfg.Cache.Enabled {
-		return nil, errors.New("db: SQLite read replica cache is only available with the libsql driver")
 	}
 	dsn, err := databaseDSN(cfg, projectName)
 	if err != nil {
@@ -237,7 +246,7 @@ func (s *Store) ExecContext(ctx context.Context, query string, args ...any) (sql
 	var result sql.Result
 	err := s.Write(ctx, func(tx *sql.Tx) error {
 		var err error
-		result, err = tx.Exec(rewriteTableNames(query, s.remote), args...)
+		result, err = tx.Exec(rewriteTableNames(query, s.remote && !s.localMirrorActive()), args...)
 		return err
 	})
 	return result, err
@@ -254,7 +263,7 @@ func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*s
 		return nil, errors.New("db: query from a closed store")
 	}
 	timeout := queryReadTimeout(query)
-	if cache := s.cacheReader(query); cache != nil {
+	if cache := s.cacheReader(query, s.localMirrorActive()); cache != nil {
 		cacheCtx, cacheCancel := context.WithCancel(ctx)
 		time.AfterFunc(timeout, cacheCancel)
 		rows, err := cache.QueryContext(cacheCtx, query, args...)
@@ -264,12 +273,21 @@ func (s *Store) QueryContext(ctx context.Context, query string, args ...any) (*s
 	}
 	queryCtx, cancel := context.WithCancel(ctx)
 	time.AfterFunc(timeout, cancel)
-	rows, err := s.r.QueryContext(queryCtx, rewriteTableNames(query, s.remote), args...)
-	if s.remote {
-		s.remoteOnline.Store(err == nil)
+	rows, err := s.r.QueryContext(queryCtx, rewriteTableNames(query, s.remote && !s.localMirrorActive()), args...)
+	if s.remote && (err == nil || isConnectionFailure(err)) {
+		s.setRemoteOnline(err == nil, err)
 	}
 	if err != nil {
 		cancel()
+		if s.remote && isConnectionFailure(err) {
+			if cache := s.cacheReader(query, true); cache != nil {
+				cacheCtx, cacheCancel := context.WithCancel(ctx)
+				time.AfterFunc(timeout, cacheCancel)
+				if cached, cacheErr := cache.QueryContext(cacheCtx, query, args...); cacheErr == nil {
+					return cached, nil
+				}
+			}
+		}
 		return nil, err
 	}
 	return rows, nil
@@ -286,7 +304,7 @@ func (s *Store) QueryRowContext(ctx context.Context, query string, args ...any) 
 		return (&sql.DB{}).QueryRowContext(ctx, query, args...)
 	}
 	timeout := queryReadTimeout(query)
-	if cache := s.cacheReader(query); cache != nil {
+	if cache := s.cacheReader(query, s.localMirrorActive()); cache != nil {
 		cacheCtx, cacheCancel := context.WithCancel(ctx)
 		time.AfterFunc(timeout, cacheCancel)
 		row := cache.QueryRowContext(cacheCtx, query, args...)
@@ -296,9 +314,19 @@ func (s *Store) QueryRowContext(ctx context.Context, query string, args ...any) 
 	}
 	queryCtx, cancel := context.WithCancel(ctx)
 	time.AfterFunc(timeout, cancel)
-	row := s.r.QueryRowContext(queryCtx, rewriteTableNames(query, s.remote), args...)
-	if s.remote {
-		s.remoteOnline.Store(row.Err() == nil)
+	row := s.r.QueryRowContext(queryCtx, rewriteTableNames(query, s.remote && !s.localMirrorActive()), args...)
+	if s.remote && (row.Err() == nil || isConnectionFailure(row.Err())) {
+		s.setRemoteOnline(row.Err() == nil, row.Err())
+	}
+	if s.remote && row.Err() != nil && isConnectionFailure(row.Err()) {
+		if cache := s.cacheReader(query, true); cache != nil {
+			cacheCtx, cacheCancel := context.WithCancel(ctx)
+			time.AfterFunc(timeout, cacheCancel)
+			cached := cache.QueryRowContext(cacheCtx, query, args...)
+			if cached.Err() == nil {
+				return cached
+			}
+		}
 	}
 	return row
 }
@@ -312,7 +340,7 @@ func (s *Store) PingContext(ctx context.Context) error {
 	defer cancel()
 	err := s.r.PingContext(pingCtx)
 	if s.remote {
-		s.remoteOnline.Store(err == nil)
+		s.setRemoteOnline(err == nil, err)
 	}
 	return err
 }
@@ -327,6 +355,144 @@ func (s *Store) CacheEnabled() bool {
 	return s != nil && s.cache != nil
 }
 
+type MirrorStatus string
+
+type MirrorStatusChange struct {
+	Previous MirrorStatus
+	Current  MirrorStatus
+	Error    string
+}
+
+// SyncConflict contains only table and row metadata; it never contains row values.
+type SyncConflict struct {
+	Table           string
+	RowKey          string
+	LocalUpdatedAt  string
+	RemoteUpdatedAt string
+}
+
+const (
+	MirrorStatusHealthy     MirrorStatus = "healthy"
+	MirrorStatusDegraded    MirrorStatus = "degraded"
+	MirrorStatusUnavailable MirrorStatus = "unavailable"
+	MirrorStatusReplaying   MirrorStatus = "replaying"
+	MirrorStatusSyncing     MirrorStatus = "syncing"
+)
+
+// MirrorStatus reports whether the remote is serving, the mirror is usable,
+// or reconciliation is in progress.
+func (s *Store) MirrorStatus() MirrorStatus {
+	if s == nil || !s.remote {
+		return MirrorStatusHealthy
+	}
+	if !s.remoteOnline.Load() {
+		if s.CacheReady() {
+			return MirrorStatusDegraded
+		}
+		return MirrorStatusUnavailable
+	}
+	switch s.syncPhase.Load() {
+	case cacheSyncReplaying:
+		return MirrorStatusReplaying
+	case cacheSyncFull:
+		return MirrorStatusSyncing
+	}
+	return MirrorStatusHealthy
+}
+
+// SetSyncConflictHandler registers a callback for safe row metadata only.
+func (s *Store) SetSyncConflictHandler(handler func(SyncConflict)) {
+	if s == nil {
+		return
+	}
+	s.conflictHandlerMu.Lock()
+	s.conflictHandler = handler
+	s.conflictHandlerMu.Unlock()
+}
+
+// SyncConflictCount reports the number of conflicts found by this process.
+func (s *Store) SyncConflictCount() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.syncConflictCount.Load()
+}
+
+// LastSyncReplayedCount reports journal entries applied to the remote during
+// the most recent mirror reconciliation, excluding entries resolved as conflicts.
+func (s *Store) LastSyncReplayedCount() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.replayedJournalCount.Load()
+}
+
+// SetMirrorStatusHandler registers a callback for degraded and recovered
+// transitions. Error text is redacted before it is supplied.
+func (s *Store) SetMirrorStatusHandler(handler func(MirrorStatusChange)) {
+	if s == nil {
+		return
+	}
+	s.statusHandlerMu.Lock()
+	s.statusHandler = handler
+	s.statusHandlerMu.Unlock()
+}
+
+func (s *Store) setRemoteOnline(online bool, cause error) {
+	if s == nil || !s.remote {
+		return
+	}
+	s.remoteErrorMu.Lock()
+	if online {
+		s.lastRemoteError = ""
+	} else if cause != nil {
+		s.lastRemoteError = s.safeCacheError(cause)
+	}
+	s.remoteErrorMu.Unlock()
+	previous := s.MirrorStatus()
+	s.remoteOnline.Store(online)
+	current := s.MirrorStatus()
+	if previous == current {
+		return
+	}
+	s.emitMirrorStatusChange(previous, current, cause)
+}
+
+// LastMirrorError returns the last redacted remote connectivity error.
+func (s *Store) LastMirrorError() string {
+	if s == nil {
+		return ""
+	}
+	s.remoteErrorMu.RLock()
+	defer s.remoteErrorMu.RUnlock()
+	return s.lastRemoteError
+}
+
+func (s *Store) setSyncPhase(phase int32) {
+	if s == nil {
+		return
+	}
+	previous := s.MirrorStatus()
+	s.syncPhase.Store(phase)
+	current := s.MirrorStatus()
+	if previous != current {
+		s.emitMirrorStatusChange(previous, current, nil)
+	}
+}
+
+func (s *Store) emitMirrorStatusChange(previous, current MirrorStatus, cause error) {
+	change := MirrorStatusChange{Previous: previous, Current: current}
+	if cause != nil {
+		change.Error = s.safeCacheError(cause)
+	}
+	s.statusHandlerMu.RLock()
+	handler := s.statusHandler
+	s.statusHandlerMu.RUnlock()
+	if handler != nil {
+		handler(change)
+	}
+}
+
 // HealthProbe verifies that both database pools can execute a trivial query.
 func (s *Store) HealthProbe(ctx context.Context) error {
 	if s == nil || s.r == nil || s.w == nil {
@@ -336,13 +502,13 @@ func (s *Store) HealthProbe(ctx context.Context) error {
 		var value int
 		if err := pool.QueryRowContext(ctx, "SELECT 1").Scan(&value); err != nil {
 			if s.remote {
-				s.remoteOnline.Store(false)
+				s.setRemoteOnline(false, err)
 			}
 			return fmt.Errorf("db: health probe: %w", err)
 		}
 	}
 	if s.remote {
-		s.remoteOnline.Store(true)
+		s.setRemoteOnline(true, nil)
 	}
 	return nil
 }
@@ -377,7 +543,7 @@ func (s *Store) WriteMapped(ctx context.Context, fn func(*sql.Tx, func(string) s
 		return errors.New("db: nil mapped write callback")
 	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		return fn(tx, func(query string) string { return rewriteTableNames(query, s.remote) })
+		return fn(tx, func(query string) string { return rewriteTableNames(query, s.remote && !s.localMirrorActive()) })
 	})
 }
 
@@ -390,8 +556,24 @@ func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 	if fn == nil {
 		return errors.New("db: nil write callback")
 	}
-	if s.remote && s.cache != nil && !s.remoteOnline.Load() {
-		return errors.New("db: remote database unavailable; writes are disabled while using the local cache")
+	writeLocked := false
+	if s.remote && s.cache != nil {
+		s.cacheWriteMu.Lock()
+		phase := s.syncPhase.Load()
+		if phase == cacheSyncFull {
+			s.cacheWriteMu.Unlock()
+			return ErrDatabaseSyncing
+		}
+		if !s.remoteOnline.Load() || phase == cacheSyncReplaying {
+			s.cacheWriteMu.Unlock()
+			return s.writeOfflineCache(ctx, fn)
+		}
+		writeLocked = true
+		defer func() {
+			if writeLocked {
+				s.cacheWriteMu.Unlock()
+			}
+		}()
 	}
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
@@ -413,12 +595,20 @@ func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 				log.Printf("WARN db.busy wait_ms=%d caller=%q", totalWait.Milliseconds(), caller)
 			}
 			if s.remote && s.cache != nil {
+				if writeLocked {
+					s.cacheWriteMu.Unlock()
+					writeLocked = false
+				}
 				if err != nil {
 					probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
-					s.remoteOnline.Store(s.r.PingContext(probeCtx) == nil)
+					probeErr := s.r.PingContext(probeCtx)
+					s.setRemoteOnline(probeErr == nil, probeErr)
 					probeCancel()
+					if retry && isConnectionFailure(err) && probeErr != nil {
+						return s.writeOfflineCache(ctx, fn)
+					}
 				} else {
-					s.remoteOnline.Store(true)
+					s.setRemoteOnline(true, nil)
 					if syncErr := s.SyncCache(ctx); syncErr != nil {
 						s.invalidateCache(syncErr)
 					}
@@ -446,6 +636,27 @@ func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 		log.Printf("WARN db.busy wait_ms=%d caller=%q", totalWait.Milliseconds(), caller)
 	}
 	return err
+}
+
+func (s *Store) localMirrorActive() bool {
+	return s != nil && s.remote && s.cache != nil && (!s.remoteOnline.Load() || s.syncPhase.Load() == cacheSyncReplaying)
+}
+
+func isConnectionFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) || errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	for _, marker := range []string{"connection refused", "connection reset", "connection closed", "connection lost", "network is unreachable", "host is unreachable", "failed to connect", "connection timed out", "no route to host", "server is unavailable"} {
+		if strings.Contains(message, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) writeOnce(ctx context.Context, fn func(*sql.Tx) error) (bool, time.Duration, error) {

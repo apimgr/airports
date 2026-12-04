@@ -4,8 +4,8 @@
     <p>{{t "nearby.subtitle"}}</p>
 </div>
 
-<div class="nearby-container">
-    <form method="get" action="{{path "/airports/nearby"}}" class="section-card stack" data-action="submit-nearby">
+<div class="container container-md stack">
+    <form method="get" action="{{path "/airports/nearby"}}" class="section-card stack" data-js-action="submit-nearby">
         <div class="grid">
             <div class="form-group">
                 <label class="form-group-label" for="latitude">{{t "nearby.latitude"}}</label>
@@ -39,7 +39,7 @@
 
         <div class="form-actions">
             <button type="submit" class="btn btn-primary">{{t "nearby.find_airports"}}</button>
-            <button type="button" data-action="use-my-location" class="btn btn-secondary">{{t "nearby.use_my_location"}}</button>
+            <button type="button" data-js-action="use-my-location" class="btn btn-secondary">{{t "nearby.use_my_location"}}</button>
         </div>
     </form>
 

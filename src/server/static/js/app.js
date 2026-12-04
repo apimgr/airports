@@ -3,6 +3,40 @@ const API_BASE = document.documentElement.getAttribute('data-api-base');
 const BASE_URL = document.documentElement.getAttribute('data-base-url') || '';
 const CLIENT_TRANSLATIONS = JSON.parse(document.documentElement.getAttribute('data-client-translations') || '{}');
 
+const pageScriptLoads = new Map();
+function loadPageScript(source) {
+    if (!pageScriptLoads.has(source)) {
+        pageScriptLoads.set(source, new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = source;
+            script.async = true;
+            script.onload = resolve;
+            script.onerror = () => reject(new Error(`Unable to load page script: ${source}`));
+            document.head.append(script);
+        }));
+    }
+    return pageScriptLoads.get(source);
+}
+
+async function loadPageFeatures() {
+    const featureNodes = document.querySelectorAll('[data-script-sources], [data-script-url]');
+    for (const node of featureNodes) {
+        const sources = node.dataset.scriptSources
+            ? node.dataset.scriptSources.split('|').filter(Boolean)
+            : [node.dataset.scriptUrl];
+        for (const source of sources) {
+            try {
+                await loadPageScript(source);
+            } catch (error) {
+                console.error(error);
+                break;
+            }
+        }
+    }
+}
+
+loadPageFeatures();
+
 function translate(key) {
     return CLIENT_TRANSLATIONS[key] || key;
 }
@@ -289,16 +323,16 @@ function initNavigation() {
 
 initNavigation();
 
-// Toast durations come from the server-rendered body attributes; errors never auto-dismiss.
-const bodyData = document.body.dataset;
+// Toast durations come from the server-rendered toast region; errors never auto-dismiss.
+const toastData = document.getElementById('toast-container')?.dataset ?? {};
 const toastSeconds = (value, fallback) => {
     const parsed = Number.parseFloat(value);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 };
 const TOAST_DURATIONS = {
-    success: toastSeconds(bodyData.toastDuration, 3) * 1000,
-    info: toastSeconds(bodyData.toastDuration, 3) * 1000,
-    warning: toastSeconds(bodyData.toastWarningDuration, 5) * 1000,
+    success: toastSeconds(toastData.toastDuration, 3) * 1000,
+    info: toastSeconds(toastData.toastDuration, 3) * 1000,
+    warning: toastSeconds(toastData.toastWarningDuration, 5) * 1000,
     error: 0
 };
 const TOAST_ICONS = { success: '✓', error: '✗', warning: '⚠', info: 'ℹ' };
@@ -386,6 +420,12 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('[data-js-copy]').forEach(function(button) {
+        button.addEventListener('click', function() { copyValue(button); });
+    });
+});
+
+document.addEventListener('DOMContentLoaded', function() {
     const trigger = document.querySelector('[data-js-gallery-modal-open]');
     const dialog = document.querySelector('dialog[aria-labelledby="gallery-modal-title"]');
     if (!trigger || !dialog || typeof dialog.showModal !== 'function') return;
@@ -393,6 +433,44 @@ document.addEventListener('DOMContentLoaded', function() {
     trigger.addEventListener('click', function() { dialog.showModal(); });
     dialog.addEventListener('click', function(event) {
         if (event.target === dialog) dialog.close();
+    });
+});
+
+document.addEventListener('DOMContentLoaded', function() {
+    const dialog = document.getElementById('confirm-modal');
+    const message = document.getElementById('confirm-modal-message');
+    const confirmButton = document.getElementById('confirm-modal-submit');
+    if (!dialog || !message || !confirmButton || typeof dialog.showModal !== 'function') return;
+
+    let pendingForm;
+    let pendingSubmitter;
+    let allowSubmit = false;
+    document.querySelectorAll('form').forEach(function(form) {
+        form.addEventListener('submit', function(event) {
+            if (allowSubmit) {
+                allowSubmit = false;
+                return;
+            }
+            const submitter = event.submitter;
+            if (!submitter || !submitter.hasAttribute('data-confirm-dialog')) return;
+            event.preventDefault();
+            pendingForm = form;
+            pendingSubmitter = submitter;
+            message.textContent = submitter.dataset.confirmMessage || '';
+            confirmButton.textContent = submitter.dataset.confirmLabel || translate('common.confirm');
+            dialog.showModal();
+        });
+    });
+    confirmButton.addEventListener('click', function() {
+        if (!pendingForm) return;
+        const form = pendingForm;
+        const submitter = pendingSubmitter;
+        if (!form.reportValidity()) return;
+        pendingForm = undefined;
+        pendingSubmitter = undefined;
+        dialog.close();
+        allowSubmit = true;
+        form.requestSubmit(submitter);
     });
 });
 
@@ -407,11 +485,11 @@ function showModal(title, content) {
 
     container.innerHTML =
         '<dialog id="app-modal" class="modal" aria-labelledby="app-modal-title">' +
-        '<div class="modal-header">' +
+        '<div class="dialog-header">' +
         '<h2 id="app-modal-title">' + escapeHtml(title) + '</h2>' +
-        '<form method="dialog"><button class="modal-close" aria-label="' + escapeHtml(translate('ui.close')) + '">×</button></form>' +
+        '<form method="dialog"><button class="btn btn-icon" aria-label="' + escapeHtml(translate('ui.close')) + '">×</button></form>' +
         '</div>' +
-        '<div class="modal-body">' + content + '</div>' +
+        '<div class="dialog-body">' + content + '</div>' +
         '</dialog>';
 
     const dialog = document.getElementById('app-modal');
@@ -499,7 +577,10 @@ if ('caches' in window) {
         title: metaValue('offline-title'),
         heading: metaValue('offline-heading'),
         message: metaValue('offline-message'),
-        reload: metaValue('app-update-now')
+        unavailable_title: metaValue('offline-unavailable-title'),
+        unavailable_heading: metaValue('offline-unavailable-heading'),
+        unavailable_message: metaValue('offline-unavailable-message'),
+        reload: metaValue('offline-reload')
     };
     caches.open('airports-offline-strings').then(function(cache) {
         return cache.put('/offline-strings.json', new Response(JSON.stringify(offlineStrings), {
@@ -509,11 +590,23 @@ if ('caches' in window) {
 }
 
 if ('serviceWorker' in navigator) {
+    const offlineVariant = document.querySelector('meta[name="offline-variant"]');
+    const postOfflineVariant = function(worker) {
+        const variant = offlineVariant ? offlineVariant.content : '';
+        if (navigator.onLine !== false && worker && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(variant)) {
+            worker.postMessage({type: 'OFFLINE_VARIANT', variant: variant});
+        }
+    };
     navigator.serviceWorker.addEventListener('controllerchange', function() {
+        postOfflineVariant(navigator.serviceWorker.controller);
         if (serviceWorkerUpdateAccepted) reloadOnce();
     });
     window.addEventListener('load', function() {
         navigator.serviceWorker.register(appPath('/sw.js')).then(function(registration) {
+            postOfflineVariant(navigator.serviceWorker.controller || registration.active);
+            navigator.serviceWorker.ready.then(function(readyRegistration) {
+                postOfflineVariant(navigator.serviceWorker.controller || readyRegistration.active);
+            }).catch(function() {});
             setInterval(function() { registration.update().catch(function() {}); }, 60 * 60 * 1000);
             registration.addEventListener('updatefound', function() {
                 const worker = registration.installing;
@@ -528,23 +621,15 @@ if ('serviceWorker' in navigator) {
 }
 
 let deferredInstallPrompt;
-const installButton = document.getElementById('pwa-install-button');
-const iosInstallInstructions = document.getElementById('pwa-ios-install-instructions');
+const installButton = document.querySelector('[data-install-action]');
 const isStandaloneInstall = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-if (isStandaloneInstall && iosInstallInstructions) iosInstallInstructions.hidden = true;
-const isIOSDevice = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-if (isIOSDevice && !isStandaloneInstall && iosInstallInstructions) {
-    iosInstallInstructions.hidden = false;
-} else if (iosInstallInstructions) {
-    iosInstallInstructions.hidden = true;
-}
-window.addEventListener('beforeinstallprompt', function(event) {
-    if (isStandaloneInstall) return;
-    event.preventDefault();
-    deferredInstallPrompt = event;
-    if (installButton) installButton.hidden = false;
-});
 if (installButton) {
+    window.addEventListener('beforeinstallprompt', function(event) {
+        if (isStandaloneInstall) return;
+        event.preventDefault();
+        deferredInstallPrompt = event;
+        installButton.hidden = false;
+    });
     installButton.addEventListener('click', function() {
         if (!deferredInstallPrompt) return;
         deferredInstallPrompt.prompt();
@@ -556,12 +641,11 @@ if (installButton) {
             installButton.hidden = true;
         });
     });
-}
 window.addEventListener('appinstalled', function() {
     deferredInstallPrompt = null;
     if (installButton) installButton.hidden = true;
-    if (iosInstallInstructions) iosInstallInstructions.hidden = true;
 });
+}
 
 // ── Home page ────────────────────────────────────────────────────────────────
 var searchTimeout;
@@ -626,7 +710,7 @@ function detectLocation(fallbackURL) {
                 '<p><strong>' + escapeHtml(translate('ui.location')) + ':</strong> ' + escapeHtml(loc.city || translate('ui.unknown')) + ', ' + escapeHtml(loc.country_name || loc.country) + '</p>' +
                 '<p><strong>' + escapeHtml(translate('geoip.latitude_label')) + ' / ' + escapeHtml(translate('geoip.longitude_label')) + ':</strong> ' + escapeHtml(loc.latitude.toFixed(4)) + ', ' + escapeHtml(loc.longitude.toFixed(4)) + '</p>' +
                 '<h3>' + escapeHtml(translate('geoip.nearby_heading')) + '</h3>' + nearbyList +
-                '<button data-action="navigate" data-href="' + escapeHtml(nearbyHref) + '">' + escapeHtml(translate('ui.view_nearby_airports')) + '</button>'
+                '<button data-js-action="navigate" data-href="' + escapeHtml(nearbyHref) + '">' + escapeHtml(translate('ui.view_nearby_airports')) + '</button>'
             );
         })
         .catch(function() {
@@ -647,7 +731,7 @@ function performSearch() {
 }
 
 // ── Airport detail page ──────────────────────────────────────────────────────
-// Coordinates are read from data-lat / data-lon attributes on .airport-detail
+// Coordinates are read from data-lat / data-lon attributes on the airport detail page
 // to avoid inline script template variables.
 function findNearby() {
     const el = document.querySelector('[data-lat][data-lon]');
@@ -754,24 +838,26 @@ function lookupIP(event) {
                 errBox.hidden = false;
                 return;
             }
+            data = data.data || data;
             const loc = document.getElementById('location-data');
             loc.innerHTML =
                 '<dl>' +
                 '<dt>' + escapeHtml(translate('geoip.ip_label')) + '</dt><dd>' + escapeHtml(data.ip || ip) + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.country_label')) + '</dt><dd>' + escapeHtml(data.country_name || '-') + ' (' + escapeHtml(data.country_code || '-') + ')</dd>' +
+                '<dt>' + escapeHtml(translate('geoip.country_label')) + '</dt><dd>' + escapeHtml(data.country_name || '-') + ' (' + escapeHtml(data.country || '-') + ')</dd>' +
                 '<dt>' + escapeHtml(translate('geoip.city_label')) + '</dt><dd>' + escapeHtml(data.city || '-') + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.latitude_label')) + '</dt><dd>' + escapeHtml(data.lat || '-') + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.longitude_label')) + '</dt><dd>' + escapeHtml(data.lon || '-') + '</dd>' +
+                '<dt>' + escapeHtml(translate('geoip.latitude_label')) + '</dt><dd>' + escapeHtml(data.latitude == null ? '-' : data.latitude) + '</dd>' +
+                '<dt>' + escapeHtml(translate('geoip.longitude_label')) + '</dt><dd>' + escapeHtml(data.longitude == null ? '-' : data.longitude) + '</dd>' +
                 '<dt>' + escapeHtml(translate('geoip.asn_label')) + '</dt><dd>' + escapeHtml(data.asn || '-') + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.isp_label')) + '</dt><dd>' + escapeHtml(data.isp || '-') + '</dd>' +
+                '<dt>' + escapeHtml(translate('geoip.isp_label')) + '</dt><dd>' + escapeHtml(data.asn_org || '-') + '</dd>' +
                 '</dl>';
             result.hidden = false;
 
-            if (data.lat && data.lon) {
+            if (data.latitude != null && data.longitude != null && Number.isFinite(Number(data.latitude)) && Number.isFinite(Number(data.longitude))) {
                 fetch(API_BASE + '/geoip/airports/nearby?ip=' + encodeURIComponent(ip))
                     .then(function(r) { return r.json(); })
                     .then(function(nearby) {
-                        const airports = nearby.data || [];
+                        const result = nearby.data || nearby;
+                        const airports = Array.isArray(result.nearby_airports) ? result.nearby_airports : (Array.isArray(result) ? result : []);
                         const nearbyEl = document.getElementById('nearby-data');
                         if (!airports.length) {
                             nearbyEl.textContent = translate('ui.no_airports_nearby');
@@ -779,9 +865,9 @@ function lookupIP(event) {
                         }
                         nearbyEl.innerHTML = airports.slice(0, 10).map(function(a) {
                             return '<div class="airport-item">' +
-                                '<strong>' + a.name + '</strong>' +
-                                '<span class="airport-codes">' + (a.icao || '') + (a.iata ? ' / ' + a.iata : '') + '</span>' +
-                                '<span class="airport-dist">' + (a.distance_km ? a.distance_km.toFixed(1) + ' km' : '') + '</span>' +
+                                '<strong>' + escapeHtml(a.name || '') + '</strong>' +
+                                '<span class="airport-codes">' + escapeHtml((a.icao || '') + (a.iata ? ' / ' + a.iata : '')) + '</span>' +
+                                '<span class="airport-dist">' + escapeHtml(a.distance ? a.distance + ' ' + (a.distance_unit || '') : '') + '</span>' +
                                 '</div>';
                         }).join('');
                     })
@@ -798,7 +884,7 @@ function lookupIP(event) {
 
 // ── Centralized event delegation ────────────────────────────────────────────
 // CSP script-src 'self' forbids inline event handler attributes, so every
-// interactive element is bound via a single data-action attribute and
+// interactive element is bound via a single data-js-action attribute and
 // dispatched here instead of scattering per-element listeners.
 function dispatchAction(action, target) {
     switch (action) {
@@ -852,10 +938,10 @@ function showCookiePreferences() {
 }
 
 document.addEventListener('click', function(e) {
-    const actionTarget = e.target.closest('[data-action]');
+    const actionTarget = e.target.closest('[data-js-action]');
     if (actionTarget) {
-        if (actionTarget.tagName === 'A' && actionTarget.getAttribute('data-action') === 'detect-location') e.preventDefault();
-        dispatchAction(actionTarget.getAttribute('data-action'), actionTarget);
+        if (actionTarget.tagName === 'A' && ['detect-location', 'cookie-preferences'].includes(actionTarget.getAttribute('data-js-action')) && document.getElementById('cookie-preferences-modal')) e.preventDefault();
+        dispatchAction(actionTarget.getAttribute('data-js-action'), actionTarget);
     }
 
     // Close mobile menu when clicking outside it.
@@ -867,28 +953,28 @@ document.addEventListener('click', function(e) {
 });
 
 document.addEventListener('keyup', function(e) {
-    const target = e.target.closest('[data-action]');
+    const target = e.target.closest('[data-js-action]');
     if (!target) return;
-    const action = target.getAttribute('data-action');
+    const action = target.getAttribute('data-js-action');
     if (action === 'quick-search') {
         quickSearch(e);
     }
 });
 
 document.addEventListener('change', function(e) {
-    const target = e.target.closest('[data-action]');
+    const target = e.target.closest('[data-js-action]');
     if (!target) return;
-    if (target.getAttribute('data-action') === 'limit-change') {
+    if (target.getAttribute('data-js-action') === 'limit-change') {
         performSearch();
-    } else if (target.getAttribute('data-action') === 'submit-lang-form') {
+    } else if (target.getAttribute('data-js-action') === 'submit-lang-form') {
         target.form.submit();
     }
 });
 
 document.addEventListener('submit', function(e) {
-    const target = e.target.closest('[data-action]');
+    const target = e.target.closest('[data-js-action]');
     if (!target) return;
-    const action = target.getAttribute('data-action');
+    const action = target.getAttribute('data-js-action');
     // Every form below works as a plain GET without JavaScript (AI.md
     // PART 16 "No JavaScript-Disabled Broken State"). When JS is available,
     // preventDefault() takes over the submission via AJAX/client-side

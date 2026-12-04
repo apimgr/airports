@@ -70,9 +70,11 @@ type HealthResponse struct {
 	Build     BuildInfo `json:"build"`
 
 	// 4. Runtime info (PART 6: application modes)
-	Uptime    string    `json:"uptime"`
-	Mode      string    `json:"mode"`
-	Timestamp time.Time `json:"timestamp"`
+	Uptime     string    `json:"uptime"`
+	Mode       string    `json:"mode"`
+	DBType     string    `json:"db_type"`
+	DBLocality string    `json:"db_locality"`
+	Timestamp  time.Time `json:"timestamp"`
 
 	// 5. Features - PUBLIC only (PARTS 19, 31)
 	Features FeaturesInfo `json:"features"`
@@ -241,10 +243,16 @@ type BuildInfo struct {
 // FeaturesInfo lists PUBLIC, non-negotiable features only. /metrics
 // (PART 20, internal-only) is never surfaced here.
 type FeaturesInfo struct {
-	Tor   TorInfo   `json:"tor"`
-	I2P   I2PInfo   `json:"i2p"`
-	GeoIP bool      `json:"geoip"`
-	Cache CacheInfo `json:"cache"`
+	Tor      TorInfo       `json:"tor"`
+	I2P      I2PInfo       `json:"i2p"`
+	GeoIP    string        `json:"geoip"`
+	Cache    CacheInfo     `json:"cache"`
+	Database *DatabaseInfo `json:"database,omitempty"`
+}
+
+// DatabaseInfo reports whether remote requests are currently served by the local mirror.
+type DatabaseInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // CacheInfo reports whether rate-limit counters are using their persistent fallback.
@@ -256,6 +264,7 @@ type CacheInfo struct {
 type TorInfo struct {
 	Enabled  bool   `json:"enabled"`
 	Running  bool   `json:"running"`
+	State    string `json:"state"`
 	Status   string `json:"status"`
 	Hostname string `json:"hostname"`
 }
@@ -264,13 +273,13 @@ type TorInfo struct {
 type I2PInfo struct {
 	Enabled  bool   `json:"enabled"`
 	Running  bool   `json:"running"`
-	Status   string `json:"status"`
 	State    string `json:"state"`
+	Status   string `json:"status"`
 	Hostname string `json:"hostname"`
 	Provider string `json:"provider"`
 }
 
-// ChecksInfo reports component health as "ok"/"error" only — never
+// ChecksInfo reports component health as "ok", "degraded", or "error" — never
 // connection strings, paths, or any other implementation detail
 // (AI.md PART 13 "Security: Public Info Only").
 type ChecksInfo struct {
@@ -315,7 +324,7 @@ func formatUptime(d time.Duration) string {
 	return b.String()
 }
 
-// checkDatabase pings db and reports "ok"/"error" only — per PART 13,
+// checkDatabase reports the health of the active database path per PART 13,
 // no connection string, host, or path ever leaves this function. A nil
 // db (healthz built without a database dependency, e.g. in tests) is
 // reported as "error" since the component is not actually reachable.
@@ -323,12 +332,36 @@ func checkDatabase(db dbpkg.Handle) string {
 	if db == nil {
 		return "error"
 	}
+	if status := databaseMirrorHealthStatus(db); status != "" {
+		return status
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), healthCheckTimeout)
 	defer cancel()
 	if err := dbpkg.HealthProbe(ctx, db); err != nil {
+		if status := databaseMirrorHealthStatus(db); status != "" {
+			return status
+		}
 		return "error"
 	}
+	if status := databaseMirrorHealthStatus(db); status != "" {
+		return status
+	}
 	return "ok"
+}
+
+func databaseMirrorHealthStatus(database dbpkg.Handle) string {
+	status, ok := database.(interface{ MirrorStatus() dbpkg.MirrorStatus })
+	if !ok {
+		return ""
+	}
+	switch status.MirrorStatus() {
+	case dbpkg.MirrorStatusDegraded, dbpkg.MirrorStatusReplaying, dbpkg.MirrorStatusSyncing:
+		return "degraded"
+	case dbpkg.MirrorStatusUnavailable:
+		return "error"
+	default:
+		return ""
+	}
 }
 
 // checkCache round-trips a small, short-lived probe value through the
@@ -487,26 +520,24 @@ func mapI2PFeatureInfo(state string, enabled, running bool, hostname string, pro
 // actual state even when Tor is fully disabled.
 func torFeatureInfo(mgr *tor.TorManager, check string, expose bool) TorInfo {
 	if mgr == nil || !mgr.IsTorEnabled() {
-		return TorInfo{Status: "disabled"}
+		return TorInfo{State: "disabled", Status: "disabled"}
 	}
 
-	info := TorInfo{Enabled: true}
+	info := TorInfo{Enabled: true, State: "starting", Status: "starting"}
 	switch check {
 	case "degraded":
-		info.Status = "unavailable"
+		info.State, info.Status = "error", "unavailable"
 	case "ok":
 		hostname := mgr.OnionAddress()
 		if expose {
 			info.Hostname = hostname
 		}
 		if hostname == "" {
-			info.Status = "starting"
+			info.State, info.Status = "starting", "starting"
 		} else {
-			info.Status = "healthy"
+			info.State, info.Status = "running", "healthy"
 			info.Running = true
 		}
-	default:
-		info.Status = "starting"
 	}
 	return info
 }
@@ -600,7 +631,7 @@ func overallStatus(checks ChecksInfo) string {
 	if checks.Database == "error" || checks.Disk == "error" {
 		return "unhealthy"
 	}
-	degraded := checks.Cache != "ok" || checks.Scheduler != "ok" || checks.Tor == "error" || checks.Tor == "degraded" || checks.I2P == "error" || checks.I2P == "degraded"
+	degraded := checks.Database == "degraded" || checks.Cache != "ok" || checks.Scheduler != "ok" || checks.Tor == "error" || checks.Tor == "degraded" || checks.I2P == "error" || checks.I2P == "degraded"
 	for _, check := range checks.Datasets {
 		if check.Status == "error" && check.Critical {
 			return "unhealthy"
@@ -681,13 +712,16 @@ func buildHealthResponse(s *Server) HealthResponse {
 		},
 		Uptime:      uptime,
 		Mode:        s.config.Server.Mode,
+		DBType:      healthDatabaseType(s.config.Server.Database.Driver),
+		DBLocality:  healthDatabaseLocality(s.config.Server.Database.Driver),
 		Timestamp:   time.Now().UTC().Truncate(time.Second),
 		Maintenance: runtimeState.Maintenance,
 		Features: FeaturesInfo{
-			Tor:   torFeatureInfo(s.tor, checks.Tor, s.config.Server.Tor.Expose),
-			I2P:   i2pFeatureInfo(s.i2p, s.config.Server.I2P.Expose),
-			GeoIP: true,
-			Cache: CacheInfo{Fallback: s.rateLimiter != nil && s.rateLimiter.ExternalCacheDegraded()},
+			Tor:      torFeatureInfo(s.tor, checks.Tor, s.config.Server.Tor.Expose),
+			I2P:      i2pFeatureInfo(s.i2p, s.config.Server.I2P.Expose),
+			GeoIP:    "active",
+			Cache:    CacheInfo{Fallback: s.rateLimiter != nil && s.rateLimiter.ExternalCacheDegraded()},
+			Database: databaseFeatureInfo(s.db, s.config.Server.Database.Driver),
 		},
 		Checks: checks,
 		Stats: StatsInfo{
@@ -703,12 +737,45 @@ func buildHealthResponse(s *Server) HealthResponse {
 	return response
 }
 
-// healthResponseText renders resp as flattened dot-notation plain text,
-// in the exact field order, section comments, and grouping given by
-// AI.md PART 13's "Plain Text (Accept: text/plain)" example — including
-// its section-6 header appearing directly after "features.geoip" with
-// no blank line, unlike every other section boundary. That placement is
-// reproduced verbatim/intentionally to match the spec's example exactly.
+func healthDatabaseType(driver string) string {
+	if strings.EqualFold(driver, "libsql") {
+		return "libsql"
+	}
+	return "sqlite"
+}
+
+func healthDatabaseLocality(driver string) string {
+	if strings.EqualFold(driver, "libsql") {
+		return "remote"
+	}
+	return "local"
+}
+
+func healthDatabaseName(driver string) string {
+	if healthDatabaseType(driver) == "libsql" {
+		return "libSQL"
+	}
+	return "SQLite"
+}
+
+func databaseFeatureInfo(database dbpkg.Handle, driver string) *DatabaseInfo {
+	if driver == "" || driver == "sqlite" || driver == "sqlite3" {
+		return nil
+	}
+	status, ok := database.(interface{ MirrorStatus() dbpkg.MirrorStatus })
+	if !ok {
+		return &DatabaseInfo{}
+	}
+	switch status.MirrorStatus() {
+	case dbpkg.MirrorStatusDegraded, dbpkg.MirrorStatusReplaying, dbpkg.MirrorStatusSyncing:
+		return &DatabaseInfo{Fallback: true}
+	default:
+		return &DatabaseInfo{Fallback: false}
+	}
+}
+
+// healthResponseText renders resp as flattened dot-notation plain text in
+// the canonical field order required by AI.md PART 13.
 func healthResponseText(resp HealthResponse) string {
 	var b strings.Builder
 
@@ -736,6 +803,8 @@ func healthResponseText(resp HealthResponse) string {
 	b.WriteString("# 4. Runtime (PART 6)\n")
 	fmt.Fprintf(&b, "uptime: %s\n", resp.Uptime)
 	fmt.Fprintf(&b, "mode: %s\n", resp.Mode)
+	fmt.Fprintf(&b, "db_type: %s\n", resp.DBType)
+	fmt.Fprintf(&b, "db_locality: %s\n", resp.DBLocality)
 	fmt.Fprintf(&b, "timestamp: %s\n", resp.Timestamp.Format(time.RFC3339))
 	if resp.Maintenance != nil {
 		fmt.Fprintf(&b, "maintenance.reason: %s\n", resp.Maintenance.Reason)
@@ -757,18 +826,18 @@ func healthResponseText(resp HealthResponse) string {
 	if resp.Features.Tor.Hostname != "" {
 		fmt.Fprintf(&b, " %s", resp.Features.Tor.Hostname)
 	}
-	b.WriteString("\n")
+	fmt.Fprintf(&b, " state=%s\n", resp.Features.Tor.State)
 	fmt.Fprintf(&b, "features.i2p: %s", resp.Features.I2P.Status)
 	if resp.Features.I2P.Hostname != "" {
 		fmt.Fprintf(&b, " %s", resp.Features.I2P.Hostname)
 	}
 	fmt.Fprintf(&b, " provider=%s state=%s\n", resp.Features.I2P.Provider, resp.Features.I2P.State)
-	if resp.Features.GeoIP {
-		b.WriteString("features.geoip: enabled\n")
-	} else {
-		b.WriteString("features.geoip: disabled\n")
+	fmt.Fprintf(&b, "features.geoip: %s\n", resp.Features.GeoIP)
+	fmt.Fprintf(&b, "features.cache.fallback: %t\n", resp.Features.Cache.Fallback)
+	if resp.Features.Database != nil {
+		fmt.Fprintf(&b, "features.database.fallback: %t\n", resp.Features.Database.Fallback)
 	}
-	b.WriteString("# 6. Checks\n")
+	b.WriteString("\n# 6. Checks\n")
 	fmt.Fprintf(&b, "checks.database: %s\n", resp.Checks.Database)
 	fmt.Fprintf(&b, "checks.cache: %s\n", resp.Checks.Cache)
 	fmt.Fprintf(&b, "checks.disk: %s\n", resp.Checks.Disk)
@@ -810,17 +879,14 @@ func healthFrontendText(lang string, resp HealthResponse) string {
 	fmt.Fprintf(&b, "%-10s %s\n", label("go_version")+":", resp.GoVersion)
 	fmt.Fprintf(&b, "%-10s %s\n", label("uptime")+":", commonformat.Duration(lang, parseCompactUptime(resp.Uptime)))
 	fmt.Fprintf(&b, "%-10s %s\n", label("mode")+":", resp.Mode)
+	fmt.Fprintf(&b, "%-10s %s (%s)\n", label("database")+":", healthDatabaseName(resp.DBType), healthDatabaseLocality(resp.DBType))
 	checkedLabel := strings.TrimRight(label("last_checked"), ": ")
 	fmt.Fprintf(&b, "%-10s %s\n\n", checkedLabel+":", humanHealthTimestamp(resp.Timestamp))
 
 	b.WriteString(label("features") + "\n")
 	fmt.Fprintf(&b, "  %-16s %s\n", label("tor")+":", humanFeatureStatus(lang, resp.Features.Tor.Status, resp.Features.Tor.Hostname))
 	fmt.Fprintf(&b, "  %-16s %s\n", "I2P:", humanFeatureStatus(lang, resp.Features.I2P.Status, resp.Features.I2P.Hostname))
-	featureState := "disabled"
-	if resp.Features.GeoIP {
-		featureState = "enabled"
-	}
-	fmt.Fprintf(&b, "  %-16s %s\n\n", label("geoip")+":", i18n.TranslateText(lang, "common."+featureState))
+	fmt.Fprintf(&b, "  %-16s %s\n\n", label("geoip")+":", resp.Features.GeoIP)
 
 	b.WriteString(label("component_status") + "\n")
 	checks := []struct{ key, status string }{

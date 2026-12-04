@@ -25,7 +25,9 @@ func TestColorEnabledPriority(t *testing.T) {
 		term       string
 		want       bool
 	}{
-		{"TERM dumb disables even CLI override", &forceOn, &configOff, "1", false, "dumb", false},
+		{"CLI on restores color under TERM dumb", &forceOn, &configOff, "", true, "dumb", true},
+		{"NO_COLOR disables CLI override", &forceOn, &configOn, "1", true, "xterm", false},
+		{"nonterminal disables CLI override", &forceOn, &configOn, "", false, "xterm", false},
 		{"CLI off overrides config", &forceOff, &configOn, "", true, "xterm", false},
 		{"config on cannot override TERM dumb", nil, &configOn, "1", false, "dumb", false},
 		{"config off overrides terminal", nil, &configOff, "", true, "xterm", false},
@@ -55,6 +57,7 @@ func TestEmojiEnabledPriority(t *testing.T) {
 		want       bool
 	}{
 		{"TERM dumb disables configured emoji", &forceOn, "1", "dumb", false},
+		{"NO_COLOR disables configured emoji", &forceOn, "1", "xterm", false},
 		{"configured false follows NO_COLOR", &forceOff, "1", "xterm", false},
 		{"NO_COLOR disables", nil, "1", "xterm", false},
 		{"TERM dumb disables", nil, "", "dumb", false},

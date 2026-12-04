@@ -96,6 +96,7 @@ func DefaultApplicationConfig() *ApplicationConfig {
 				Driver: "sqlite",
 				URL:    "",
 				Cache: DatabaseCacheConfig{
+					Path:         "",
 					SyncInterval: "30s",
 					MaxAge:       "1h",
 				},

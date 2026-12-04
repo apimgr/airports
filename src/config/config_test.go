@@ -375,6 +375,73 @@ func TestDatabaseAndCacheEnvironmentSeedOnlyFirstRun(t *testing.T) {
 	}
 }
 
+func TestDatabaseTokenEnvironmentSeedsOnlyLibSQLOnFirstRun(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	for _, name := range []string{"DATABASE_URL", "DATABASE_DRIVER", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DB_TYPE", "libsql")
+	t.Setenv("DB_HOST", "airports.example.test")
+	t.Setenv("DB_TOKEN", "libsql-init-token")
+
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("LoadApplicationConfig: %v", err)
+	}
+	if cfg.Server.Database.Driver != "libsql" || cfg.Server.Database.URL != "libsql://airports.example.test" {
+		t.Fatalf("first-run database = %+v, want libsql URL built from DB_HOST", cfg.Server.Database)
+	}
+	if cfg.Server.Database.Token != "libsql-init-token" {
+		t.Fatal("DB_TOKEN was not applied to the first-run libsql configuration")
+	}
+	secretBytes, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read secrets.yml: %v", err)
+	}
+	if !strings.Contains(string(secretBytes), "token: libsql-init-token") {
+		t.Fatal("DB_TOKEN was not saved to secrets.yml")
+	}
+
+	resetGlobalState(t)
+	t.Setenv("DB_TYPE", "sqlite")
+	t.Setenv("DB_HOST", filepath.Join(dir, "sqlite.db"))
+	t.Setenv("DB_TOKEN", "ignored-token")
+	sqlite, err := LoadApplicationConfig(filepath.Join(dir, "sqlite", "server.yml"))
+	if err != nil {
+		t.Fatalf("LoadApplicationConfig for sqlite: %v", err)
+	}
+	if sqlite.Server.Database.Driver != "sqlite" || sqlite.Server.Database.Token != "" {
+		t.Fatalf("sqlite first-run database = %+v, want sqlite with no token", sqlite.Server.Database)
+	}
+}
+
+func TestDatabaseURLEnvironmentWinsOverSeparateDBSettings(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	t.Setenv("DATABASE_URL", "libsql://url.example.test/db?authToken=url-token")
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+	t.Setenv("DB_TYPE", "sqlite")
+	t.Setenv("DB_HOST", filepath.Join(dir, "ignored.db"))
+	t.Setenv("DB_TOKEN", "ignored-token")
+	for _, name := range []string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"} {
+		t.Setenv(name, "")
+	}
+
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("LoadApplicationConfig: %v", err)
+	}
+	if cfg.Server.Database.Driver != "libsql" || cfg.Server.Database.URL != "libsql://url.example.test/db?authToken=url-token" {
+		t.Fatalf("database = %+v, want URL-selected libsql connection", cfg.Server.Database)
+	}
+	if cfg.Server.Database.Token != "" {
+		t.Fatal("DB_TOKEN overrode DATABASE_URL credentials")
+	}
+}
+
 func TestLoadReadsExistingFile(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
@@ -587,15 +654,15 @@ func TestLoadApplicationConfigContinuesWithMalformedSecretsFile(t *testing.T) {
 
 func TestDatabaseCacheConfigurationAndValidation(t *testing.T) {
 	cfg := DefaultApplicationConfig()
-	if cfg.Server.Database.Cache.Enabled || cfg.Server.Database.Cache.SyncInterval != "30s" || cfg.Server.Database.Cache.MaxAge != "1h" {
+	if cfg.Server.Database.Cache.SyncInterval != "30s" || cfg.Server.Database.Cache.MaxAge != "1h" {
 		t.Fatalf("database cache defaults = %#v", cfg.Server.Database.Cache)
 	}
 	cachePath := filepath.Join(newTestDir(t), "db-cache.db")
-	content := "server:\n  database:\n    driver: libsql\n    cache:\n      enabled: true\n      path: " + cachePath + "\n      sync_interval: 45s\n      offline_mode: false\n      max_age: 2h\n"
+	content := "server:\n  database:\n    driver: libsql\n    cache:\n      path: " + cachePath + "\n      sync_interval: 45s\n      max_age: 2h\n"
 	if err := applyConfigYAML(cfg, []byte(content), "server.yml"); err != nil {
 		t.Fatalf("apply cache config: %v", err)
 	}
-	if !cfg.Server.Database.Cache.Enabled || cfg.Server.Database.Cache.Path != cachePath || cfg.Server.Database.Cache.OfflineMode == nil || *cfg.Server.Database.Cache.OfflineMode {
+	if cfg.Server.Database.Cache.Path != cachePath {
 		t.Fatalf("database cache config = %#v", cfg.Server.Database.Cache)
 	}
 	cfg.Server.Database.Cache.SyncInterval = "invalid"
@@ -606,10 +673,9 @@ func TestDatabaseCacheConfigurationAndValidation(t *testing.T) {
 	}
 	cfg = DefaultApplicationConfig()
 	cfg.Server.Database.Driver = "sqlite3"
-	cfg.Server.Database.Cache.Enabled = true
 	validateConfig(cfg)
-	if cfg.Server.Database.Driver != "sqlite" || cfg.Server.Database.Cache.Enabled {
-		t.Fatalf("SQLite alias/cache validation = driver %q, cache %t", cfg.Server.Database.Driver, cfg.Server.Database.Cache.Enabled)
+	if cfg.Server.Database.Driver != "sqlite" {
+		t.Fatalf("SQLite alias validation = driver %q", cfg.Server.Database.Driver)
 	}
 	cfg.Server.Database.Driver = "unsupported"
 	validateConfig(cfg)
@@ -1273,6 +1339,73 @@ func TestApplyInitialConnectionEnvOverridesUseURLSchemes(t *testing.T) {
 	}
 }
 
+func TestDatabaseHostWithoutTypeKeepsFirstRunInRejectedDatabaseState(t *testing.T) {
+	for _, name := range []string{"DATABASE_URL", "DATABASE_DRIVER", "DB_TYPE", "DB_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("DB_HOST", "remote.example.test")
+	cfg := DefaultApplicationConfig()
+	applyInitialConnectionEnvOverrides(cfg)
+	if cfg.Server.Database.Driver != "libsql" || cfg.Server.Database.URL != "libsql://" {
+		t.Fatalf("database = %+v, want rejected libSQL URL so startup enters database maintenance", cfg.Server.Database)
+	}
+}
+
+func TestCacheFieldEnvironmentSeedsFirstRunAndSecrets(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	t.Setenv("CACHE_HOST", "cache.example.test")
+	t.Setenv("CACHE_PORT", "6380")
+	t.Setenv("CACHE_DB", "3")
+	t.Setenv("CACHE_USER", "airport-app")
+	t.Setenv("CACHE_PASSWORD", "secret-value")
+
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("first Load: %v", err)
+	}
+	if cfg.Server.Cache.Type != "valkey" || cfg.Server.Cache.Host != "cache.example.test" || cfg.Server.Cache.Port != 6380 || cfg.Server.Cache.DB != 3 || cfg.Server.Cache.Username != "airport-app" || cfg.Server.Cache.Password != "secret-value" {
+		t.Fatalf("first-run cache = %+v, want separate CACHE_* values", cfg.Server.Cache)
+	}
+	secretBytes, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read first-run secrets: %v", err)
+	}
+	if !strings.Contains(string(secretBytes), "secret-value") {
+		t.Errorf("CACHE_PASSWORD is missing from secrets.yml")
+	}
+}
+
+func TestCacheURLOverridesSeparateCacheEnvironment(t *testing.T) {
+	t.Setenv("CACHE_URL", "redis://cache.example.test:6379/2")
+	t.Setenv("CACHE_TYPE", "valkey")
+	t.Setenv("CACHE_HOST", "ignored.example.test")
+	cfg := DefaultApplicationConfig()
+	applyInitialConnectionEnvOverrides(cfg)
+	if cfg.Server.Cache.Type != "redis" || cfg.Server.Cache.URL != "redis://cache.example.test:6379/2" || cfg.Server.Cache.Host != "localhost" {
+		t.Fatalf("cache = %+v, want CACHE_URL to override CACHE_*", cfg.Server.Cache)
+	}
+}
+
+func TestCacheUnixSocketEnvironmentSeedsURL(t *testing.T) {
+	t.Setenv("CACHE_HOST", "unix:///run/valkey/valkey.sock")
+	cfg := DefaultApplicationConfig()
+	applyInitialConnectionEnvOverrides(cfg)
+	if cfg.Server.Cache.Type != "valkey" || cfg.Server.Cache.URL != "unix:///run/valkey/valkey.sock" {
+		t.Fatalf("cache = %+v, want Unix socket URL with Valkey", cfg.Server.Cache)
+	}
+}
+
+func TestCacheUnixSocketURLSelectsValkey(t *testing.T) {
+	t.Setenv("CACHE_URL", "unix:///run/valkey/valkey.sock?db=0")
+	cfg := DefaultApplicationConfig()
+	applyInitialConnectionEnvOverrides(cfg)
+	if cfg.Server.Cache.Type != "valkey" || cfg.Server.Cache.URL != "unix:///run/valkey/valkey.sock?db=0" {
+		t.Fatalf("cache from Unix socket URL = %+v, want valkey with the configured URL", cfg.Server.Cache)
+	}
+}
+
 func TestApplyInitialConnectionEnvOverridesPreserveSavedValues(t *testing.T) {
 	t.Setenv("DATABASE_URL", "file:ignored.db")
 	t.Setenv("CACHE_URL", "redis://ignored:6379")
@@ -1584,10 +1717,13 @@ func TestGenerateConfigYAMLContainsOnlyNodeSettings(t *testing.T) {
 	if strings.Contains(yaml, "compliance:\n    enabled:") {
 		t.Error("generated server.yml contains a separate compliance-mode switch")
 	}
-	for _, expected := range []string{"baseurl: \"/\"", "database:", "cache:", "enabled: false\n      path: \"\"", "sync_interval: \"30s\"", "offline_mode: true", "max_age: \"1h\"", "ssl:", "trusted_proxies:"} {
+	for _, expected := range []string{"baseurl: \"/\"", "database:", "cache:\n      # Local SQLite mirror for a remote libSQL primary", "path: \"\"", "sync_interval: \"30s\"", "max_age: \"1h\"", "ssl:", "trusted_proxies:"} {
 		if !strings.Contains(yaml, expected) {
 			t.Errorf("generated server.yml missing node setting %q:\n%s", expected, yaml)
 		}
+	}
+	if strings.Contains(yaml, "offline_mode:") || strings.Contains(yaml, "cache:\n      enabled:") {
+		t.Errorf("generated server.yml contains removed database-cache switches:\n%s", yaml)
 	}
 	for _, key := range []string{"metrics:", "scheduler:", "i18n:", "session:", "cli:", "output:", "web:"} {
 		if strings.Contains(yaml, key) {

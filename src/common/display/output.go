@@ -29,27 +29,27 @@ func EmojiEnabledFor(configEmoji *bool, noColor, terminalType string) bool {
 }
 
 func colorEnabled(forceColor, configColor *bool, noColor string, isTerminal bool, terminalType string) bool {
-	if terminalType == "dumb" {
+	if !isTerminal || noColor != "" {
 		return false
 	}
 	if forceColor != nil {
 		return *forceColor
 	}
+	if terminalType == "dumb" {
+		return false
+	}
 	if configColor != nil {
 		return *configColor
-	}
-	if noColor != "" || !isTerminal {
-		return false
 	}
 	return true
 }
 
 func emojiEnabled(configEmoji *bool, noColor, terminalType string) bool {
-	if terminalType == "dumb" {
+	if noColor != "" || terminalType == "dumb" {
 		return false
 	}
-	if configEmoji != nil && *configEmoji {
-		return true
+	if configEmoji != nil {
+		return *configEmoji
 	}
-	return noColor == ""
+	return true
 }

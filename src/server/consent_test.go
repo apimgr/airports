@@ -21,8 +21,8 @@ func TestHandleServerConsentChoices(t *testing.T) {
 	}{
 		{name: "accept enabled categories", form: url.Values{"choice": {"accept"}}, preferences: true, analytics: true},
 		{name: "decline optional categories", form: url.Values{"choice": {"decline"}}},
-		{name: "save granular choices", form: url.Values{"choice": {"save"}, "preferences": {"true"}, "analytics": {"false"}}, preferences: true},
-		{name: "save no optional categories", form: url.Values{"choice": {"save"}, "preferences": {"false"}, "analytics": {"false"}}},
+		{name: "save granular choices", form: url.Values{"choice": {"save"}, "consent_preferences": {"true"}, "consent_analytics": {"false"}}, preferences: true},
+		{name: "save no optional categories", form: url.Values{"choice": {"save"}, "consent_preferences": {"false"}, "consent_analytics": {"false"}}},
 	}
 
 	for _, tt := range tests {

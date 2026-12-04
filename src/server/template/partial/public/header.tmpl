@@ -1,10 +1,9 @@
 {{define "header"}}
-<div class="header-container">
-    <a class="logo" href="{{path "/"}}">{{if .LogoURL}}<img src="{{path .LogoURL}}"{{if .LogoSrcSet}} srcset="{{pathSet .LogoSrcSet}}" sizes="(max-width: 600px) 50px, 200px"{{end}} alt="{{.BrandTitle}}">{{else}}{{.BrandTitle}}{{end}}</a>
+    <a class="site-brand" href="{{path "/"}}">{{if .LogoURL}}<img src="{{path .LogoURL}}"{{if .LogoSrcSet}} srcset="{{pathSet .LogoSrcSet}}" sizes="(max-width: 600px) 50px, 200px"{{end}} alt="{{.BrandTitle}}">{{else}}{{.BrandTitle}}{{end}}</a>
     {{template "nav" .}}
-    <label class="nav-toggle" for="nav-toggle" aria-controls="nav-panel" aria-label="{{t "nav.open_navigation"}}">☰</label>
-    <div class="header-actions">
-        <a class="preferences-link" href="{{path "/server/preferences"}}" {{if eq .CanonicalURL (printf "%s/server/preferences" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.preferences"}}</a>
+    <label class="nav-toggle" for="nav-toggle" aria-label="{{t "nav.open_navigation"}}">☰</label>
+    <div class="site-header-actions">
+        <a class="site-header-link" href="{{path "/server/preferences"}}" {{if eq .CanonicalURL (printf "%s/server/preferences" .BaseURL)}}aria-current="page"{{end}}>{{t "nav.preferences"}}</a>
         <form class="theme-toggle-form" method="post" action="{{path "/server/preferences"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="theme" value="{{nextTheme .Theme}}">
@@ -23,6 +22,5 @@
             </button>
         </form>
     </div>
-</div>
 {{operatorHTML "header"}}
 {{end}}

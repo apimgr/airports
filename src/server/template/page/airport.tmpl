@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="container container-lg">
 {{if .Airport}}
-<div class="airport-detail" data-lat="{{.Airport.Lat}}" data-lon="{{.Airport.Lon}}">
+<div data-lat="{{.Airport.Lat}}" data-lon="{{.Airport.Lon}}">
     <div class="airport-detail-header">
         <div>
             <h1 class="page-title airport-detail-title">{{.Airport.ICAO}}{{if .Airport.IATA}} / {{.Airport.IATA}}{{end}}</h1>
@@ -77,10 +77,10 @@
     </section>
 
     <div class="action-buttons">
-        <button data-action="find-nearby" class="btn btn-primary">{{t "airport.find_nearby"}}</button>
+        <button data-js-action="find-nearby" class="btn btn-primary">{{t "airport.find_nearby"}}</button>
         <a href="https://www.openstreetmap.org/?mlat={{.Airport.Lat}}&mlon={{.Airport.Lon}}#map=15/{{.Airport.Lat}}/{{.Airport.Lon}}"
-           target="_blank" rel="noopener" data-action="view-on-map" class="btn btn-secondary">{{t "airport.view_on_map"}}</a>
-        <button data-action="copy-json" class="btn btn-secondary">{{t "airport.copy_json"}}</button>
+           target="_blank" rel="noopener" data-js-action="view-on-map" class="btn btn-secondary">{{t "airport.view_on_map"}}</a>
+        <button data-js-action="copy-json" class="btn btn-secondary">{{t "airport.copy_json"}}</button>
     </div>
 
     <div class="json-section">
@@ -89,7 +89,7 @@
     </div>
 </div>
 {{else}}
-<div class="error-page">
+<div class="container container-sm section-card stack">
     <h1 class="page-title">❌ {{t "airport.not_found_title"}}</h1>
     <p>{{tf "airport.not_found_body" "code" .Code}}</p>
     <a class="btn btn-primary" href="{{path "/airports/search"}}">{{t "airport.search_airports_button"}}</a>

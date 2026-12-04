@@ -97,8 +97,8 @@
                 <input class="input" id="contact-captcha" name="captcha_answer" type="text" inputmode="numeric" required>
             </div>
             {{else}}
-            {{if eq .CaptchaType "recaptcha"}}<div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div><script src="https://www.google.com/recaptcha/api.js" defer></script>{{end}}
-            {{if eq .CaptchaType "hcaptcha"}}<div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div><script src="https://js.hcaptcha.com/1/api.js" defer></script>{{end}}
+            {{if eq .CaptchaType "recaptcha"}}<div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}" data-script-url="https://www.google.com/recaptcha/api.js"></div>{{end}}
+            {{if eq .CaptchaType "hcaptcha"}}<div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}" data-script-url="https://js.hcaptcha.com/1/api.js"></div>{{end}}
             <noscript>
                 <div class="form-group">
                     <label class="form-group-label" for="contact-captcha-fallback">{{t "contact.captcha_fallback"}}: {{.CaptchaQuestion}}</label>

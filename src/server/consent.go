@@ -230,12 +230,12 @@ func (s *Server) handleServerConsent(w http.ResponseWriter, r *http.Request) {
 		state.Preferences = false
 		state.Analytics = false
 	case "save":
-		preferences, err := config.ParseBool(r.FormValue("preferences"), false)
+		preferences, err := config.ParseBool(r.FormValue("consent_preferences"), false)
 		if err != nil {
 			s.respondError(w, r, http.StatusBadRequest, "VALIDATION_FAILED", "errors.invalid_choice")
 			return
 		}
-		analytics, err := config.ParseBool(r.FormValue("analytics"), false)
+		analytics, err := config.ParseBool(r.FormValue("consent_analytics"), false)
 		if err != nil {
 			s.respondError(w, r, http.StatusBadRequest, "VALIDATION_FAILED", "errors.invalid_choice")
 			return

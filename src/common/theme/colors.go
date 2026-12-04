@@ -46,7 +46,7 @@ var ThemePaletteLight = ThemePalette{
 	Success:    "#1a7f37",
 	Warning:    "#9a6700",
 	Error:      "#d1242f",
-	Info:       "#0969da",
+	Info:       "#075bb8",
 	Border:     "#d1d9e0",
 	Muted:      "#59636e",
 }

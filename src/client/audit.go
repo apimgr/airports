@@ -1,19 +1,19 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"time"
 )
 
-const (
-	cliUpdateOldVersionEnv = "APIMGR_AIRPORTS_CLI_UPDATE_OLD"
-	cliUpdateNewVersionEnv = "APIMGR_AIRPORTS_CLI_UPDATE_NEW"
-)
+type cliUpdateRestartRecord struct {
+	OldVersion string `json:"old_version"`
+	NewVersion string `json:"new_version"`
+}
 
 func cliLogFilePath() string {
 	if runtime.GOOS == "windows" {
@@ -51,24 +51,36 @@ func writeCLIAudit(event, fields string) {
 	_, _ = fmt.Fprintln(os.Stderr, line)
 }
 
-func withCLIUpdateRestartMarker(env []string, oldVersion, newVersion string) []string {
-	result := make([]string, 0, len(env)+2)
-	for _, item := range env {
-		if strings.HasPrefix(item, cliUpdateOldVersionEnv+"=") || strings.HasPrefix(item, cliUpdateNewVersionEnv+"=") {
-			continue
-		}
-		result = append(result, item)
+func writeCLIUpdateRestartMarker(oldVersion, newVersion string) error {
+	logPath := cliLogFilePath()
+	if logPath == "" {
+		return fmt.Errorf("cannot resolve CLI audit log path")
 	}
-	return append(result, cliUpdateOldVersionEnv+"="+oldVersion, cliUpdateNewVersionEnv+"="+newVersion)
+	path := logPath + ".update"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create CLI audit directory: %w", err)
+	}
+	data, err := json.Marshal(cliUpdateRestartRecord{OldVersion: oldVersion, NewVersion: newVersion})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o600)
 }
 
 func logCLIUpdateRestart() {
-	oldVersion := os.Getenv(cliUpdateOldVersionEnv)
-	newVersion := os.Getenv(cliUpdateNewVersionEnv)
-	_ = os.Unsetenv(cliUpdateOldVersionEnv)
-	_ = os.Unsetenv(cliUpdateNewVersionEnv)
-	if oldVersion == "" || newVersion == "" || normalizeSemver(newVersion) != normalizeSemver(Version) {
+	logPath := cliLogFilePath()
+	if logPath == "" {
 		return
 	}
-	writeCLIAudit("cli.update_completed", "old_version="+strconv.Quote(oldVersion)+" new_version="+strconv.Quote(newVersion)+" os_arch="+strconv.Quote(runtime.GOOS+"-"+runtime.GOARCH))
+	path := logPath + ".update"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	_ = os.Remove(path)
+	var record cliUpdateRestartRecord
+	if json.Unmarshal(data, &record) != nil || record.OldVersion == "" || record.NewVersion == "" || normalizeSemver(record.NewVersion) != normalizeSemver(Version) {
+		return
+	}
+	writeCLIAudit("cli.update_completed", "old_version="+strconv.Quote(record.OldVersion)+" new_version="+strconv.Quote(record.NewVersion)+" os_arch="+strconv.Quote(runtime.GOOS+"-"+runtime.GOARCH))
 }

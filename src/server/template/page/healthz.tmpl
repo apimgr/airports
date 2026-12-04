@@ -48,6 +48,7 @@
             <dt>{{t "health.build"}}</dt><dd class="code-block">{{$h.Build.Commit}}{{if .BuildTimestamp}} · {{.BuildTimestamp}}{{end}}</dd>
             <dt>{{t "health.uptime"}}</dt><dd>{{.Uptime}}</dd>
             <dt>{{t "health.mode"}}</dt><dd>{{$h.Mode}}</dd>
+            <dt>{{t "health.database"}}</dt><dd>{{if eq $h.DBType "libsql"}}libSQL{{else}}SQLite{{end}} ({{$h.DBLocality}})</dd>
             <dt>{{t "health.status"}}</dt><dd>{{if eq $h.Status "healthy"}}{{t "health.healthy"}}{{else if eq $h.Status "degraded"}}{{t "health.degraded"}}{{else if eq $h.Status "unhealthy"}}{{t "health.unhealthy"}}{{else if eq $h.Status "maintenance"}}{{t "health.maintenance"}}{{else if eq $h.Status "restart_required"}}{{t "health.restart_required"}}{{else if eq $h.Status "shutting_down"}}{{t "health.shutting_down"}}{{end}}</dd>
         </dl>
     </section>
@@ -55,15 +56,15 @@
     <section class="section-card" aria-labelledby="health-features-heading">
         <h2 id="health-features-heading">{{t "health.features"}}</h2>
         <ul class="feature-list">
-            <li class="{{if $h.Features.GeoIP}}feature-enabled{{else}}feature-disabled{{end}}">
-                {{t "health.geoip"}}: {{if $h.Features.GeoIP}}{{t "common.enabled"}}{{else}}{{t "common.disabled"}}{{end}}
+            <li class="feature-enabled">
+                {{t "health.geoip"}}: {{$h.Features.GeoIP}}
             </li>
             <li class="{{if $h.Features.Tor.Enabled}}feature-enabled{{else}}feature-disabled{{end}}">
                 {{t "health.tor"}}: {{if $h.Features.Tor.Enabled}}{{t "common.enabled"}}{{else}}{{t "common.disabled"}}{{end}}
                 {{if $h.Features.Tor.Enabled}}
                 <span class="badge">{{if eq $h.Features.Tor.Status "healthy"}}{{t "health.healthy"}}{{else if eq $h.Features.Tor.Status "starting"}}{{t "common.loading"}}{{else}}{{t "common.error"}}{{end}}</span>
                 {{if $h.Features.Tor.Hostname}}
-                <button type="button" class="copy-btn" data-action="copy-value" data-copy="{{$h.Features.Tor.Hostname}}" data-copied-label="{{t "common.copied"}}" aria-label="{{tf "health.copy_onion_address" "address" $h.Features.Tor.Hostname}}">{{t "common.copy"}}</button>
+                <button type="button" class="copy-btn" data-js-copy data-js-action="copy-value" data-copy="{{$h.Features.Tor.Hostname}}" data-copied-label="{{t "common.copied"}}" aria-label="{{tf "health.copy_onion_address" "address" $h.Features.Tor.Hostname}}">{{t "common.copy"}}</button>
                 {{end}}
                 {{end}}
             </li>
@@ -72,7 +73,7 @@
                 {{if $h.Features.I2P.Enabled}}
                 <span class="badge">{{if eq $h.Features.I2P.Status "healthy"}}{{t "health.healthy"}}{{else if eq $h.Features.I2P.Status "starting"}}{{t "common.loading"}}{{else}}{{t "common.error"}}{{end}}</span>
                 {{if $h.Features.I2P.Hostname}}
-                <button type="button" class="copy-btn" data-action="copy-value" data-copy="{{$h.Features.I2P.Hostname}}" data-copied-label="{{t "common.copied"}}" aria-label="{{t "common.copy_to_clipboard"}}">{{t "common.copy"}}</button>
+                <button type="button" class="copy-btn" data-js-copy data-js-action="copy-value" data-copy="{{$h.Features.I2P.Hostname}}" data-copied-label="{{t "common.copied"}}" aria-label="{{t "common.copy_to_clipboard"}}">{{t "common.copy"}}</button>
                 {{end}}
                 {{end}}
             </li>
@@ -86,11 +87,11 @@
                 <caption>{{t "health.component_status"}}</caption>
                 <thead><tr><th class="data-table-heading" scope="col">{{t "health.component"}}</th><th class="data-table-heading" scope="col">{{t "health.status"}}</th></tr></thead>
                 <tbody>
-                    <tr><td class="data-table-cell">{{t "health.database"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Database "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Database "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
+                    <tr><td class="data-table-cell">{{t "health.database"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Database "ok"}}ok{{else if eq $h.Checks.Database "degraded"}}warning{{else}}error{{end}}">{{if eq $h.Checks.Database "ok"}}{{t "health.ok"}}{{else if eq $h.Checks.Database "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
                     <tr><td class="data-table-cell">{{t "health.cache"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Cache "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Cache "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
                     <tr><td class="data-table-cell">{{t "health.disk"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Disk "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Disk "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
                     <tr><td class="data-table-cell">{{t "health.scheduler"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Scheduler "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Scheduler "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>
-                    {{if $h.Checks.Tor}}<tr><td class="data-table-cell">{{t "health.tor"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Tor "ok"}}ok{{else}}error{{end}}">{{if eq $h.Checks.Tor "ok"}}{{t "health.ok"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
+                    {{if $h.Checks.Tor}}<tr><td class="data-table-cell">{{t "health.tor"}}</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.Tor "ok"}}ok{{else if eq $h.Checks.Tor "degraded"}}warning{{else}}error{{end}}">{{if eq $h.Checks.Tor "ok"}}{{t "health.ok"}}{{else if eq $h.Checks.Tor "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
                     {{if $h.Checks.I2P}}<tr><td class="data-table-cell">I2P</td><td class="data-table-cell"><span class="status-{{if eq $h.Checks.I2P "ok"}}ok{{else if eq $h.Checks.I2P "degraded"}}warning{{else}}error{{end}}">{{if eq $h.Checks.I2P "ok"}}{{t "health.ok"}}{{else if eq $h.Checks.I2P "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
                     {{range $h.Checks.Datasets}}<tr><td class="data-table-cell">{{healthCheckLabel .Key}}</td><td class="data-table-cell"><span class="status-{{if eq .Status "ok"}}ok{{else if eq .Status "degraded"}}warning{{else}}error{{end}}">{{if eq .Status "ok"}}{{t "health.ok"}}{{else if eq .Status "degraded"}}{{t "health.degraded"}}{{else}}{{t "common.error"}}{{end}}</span></td></tr>{{end}}
                 </tbody>

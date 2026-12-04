@@ -1,49 +1,21 @@
 {{define "footer"}}
-<div class="footer-container">
-    {{if operatorContentSet "footer"}}
-    {{operatorHTML "footer"}}
-    {{else}}
-    <section class="footer-section" aria-labelledby="footer-brand">
-        <h2 class="footer-section-title" id="footer-brand">{{.BrandTitle}}</h2>
-        <p class="footer-copy">{{if .BrandTagline}}{{.BrandTagline}}{{else}}{{t "footer.tagline"}}{{end}}</p>
-    </section>
-    {{end}}
-    <section class="footer-section" aria-labelledby="footer-resources">
-        <h2 class="footer-section-title" id="footer-resources">{{t "footer.resources"}}</h2>
-        <a class="footer-link" href="{{path (printf "%s/airports.json" .APIBasePath)}}">{{t "footer.download_database"}}</a>
-        <a class="footer-link" href="{{path "/server/healthz"}}">{{t "footer.health_check"}}</a>
-        <a class="footer-link" href="{{path "/server/docs/swagger"}}">{{t "footer.swagger"}}</a>
-        <a class="footer-link" href="{{path "/server/docs/graphql"}}">{{t "footer.graphiql"}}</a>
-    </section>
-    <section class="footer-section" aria-labelledby="footer-information">
-        <h2 class="footer-section-title" id="footer-information">{{t "footer.information"}}</h2>
-        <a class="footer-link" href="{{path "/server/about"}}">{{t "nav.about"}}</a>
-        <a class="footer-link" href="{{path "/server/help"}}">{{t "nav.help"}}</a>
-        <a class="footer-link" href="{{path "/server/privacy"}}">{{t "nav.privacy"}}</a>
-        <a class="footer-link" href="{{path "/server/dpo"}}">{{t "footer.dpo"}}</a>
-        <a class="footer-link" href="{{path "/server/terms"}}">{{t "nav.terms"}}</a>
-        <a class="footer-link" href="{{path "/server/security"}}">{{t "footer.security"}}</a>
-    </section>
-    <section class="footer-section" aria-labelledby="footer-preferences">
-        <h2 class="footer-section-title" id="footer-preferences">{{t "footer.preferences"}}</h2>
-        <a class="footer-link" href="{{path "/server/preferences"}}">{{t "footer.preferences"}}</a>
-        <a class="footer-link" href="{{path "/server/preferences"}}#language">{{range .AvailableLanguages}}{{if eq .Code $.Lang}}{{.NativeName}}{{end}}{{end}}</a>
-    </section>
-    <section class="footer-section" aria-labelledby="footer-data-sources">
-        <h2 class="footer-section-title" id="footer-data-sources">{{t "footer.data_sources"}}</h2>
-        <p class="footer-copy">{{t "footer.source_airports"}}</p>
-        <p class="footer-copy">{{t "footer.source_geoip"}}</p>
-    </section>
-    <section class="footer-section" aria-labelledby="pwa-install-heading">
-        <h2 class="footer-section-title" id="pwa-install-heading">{{t "pwa.install"}}</h2>
-        <button id="pwa-install-button" type="button" class="btn btn-secondary" hidden>{{t "pwa.install"}}</button>
-        <details id="pwa-ios-install-instructions">
-            <summary>{{t "pwa.ios_instructions"}}</summary>
-            <ol><li>{{t "pwa.share"}}</li><li>{{t "pwa.home_screen"}}</li></ol>
-        </details>
-    </section>
-</div>
-<div class="footer-bottom">
-    <p class="footer-copy">{{tf "footer.copyright" "year" .CurrentYear}}</p>
-</div>
+{{if operatorContentSet "footer"}}{{operatorHTML "footer"}}{{end}}
+{{if and .TorEnabled .TorRunning .OnionAddress}}
+<p class="footer-onion"><a href="{{path "/server/help#tor-access"}}" aria-label="Tor Support">🧅</a> <code class="onion-address">{{.OnionAddress}}</code> <button type="button" class="copy-btn" data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="Copy onion address">📋</button></p>
+{{end}}
+{{if and .I2PEnabled .I2PRunning .I2PAddress}}
+<p class="footer-i2p"><a href="{{path "/server/help#i2p-access"}}" aria-label="I2P Support">🔗</a> <code class="i2p-address">{{.I2PAddress}}</code> <button type="button" class="copy-btn" data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="Copy I2P address">📋</button></p>
+{{end}}
+<p>
+    <a href="{{path "/server/about"}}">{{t "nav.about"}}</a><span> • </span>
+    <a href="{{path "/server/privacy"}}">{{t "nav.privacy"}}</a><span> • </span>
+    <a href="{{path "/server/terms"}}">{{t "nav.terms"}}</a><span> • </span>
+    <a href="{{path "/server/help"}}">{{t "nav.help"}}</a><span> • </span>
+    <a href="{{path "/server/docs/swagger"}}">{{t "footer.swagger"}}</a><span> • </span>
+    <a href="{{path "/server/docs/graphql"}}">{{t "common.graphql_explorer"}}</a><span> • </span>
+    <a href="{{path "/server/preferences"}}">{{t "footer.preferences"}}</a><span> • </span>
+    <a href="{{path "/server/preferences#language"}}" lang="{{.Lang}}">{{.LangName}}</a>
+</p>
+<p><a href="https://github.com/apimgr/airports" target="_blank" rel="noopener noreferrer">{{t "common.made_with"}}</a> ❤️ <span>{{.Version}}</span></p>
+<p><a href="{{path "/server/healthz"}}">{{tf "common.last_updated" "datetime" .BuildDateTime}}</a></p>
 {{end}}

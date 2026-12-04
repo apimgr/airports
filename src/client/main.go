@@ -92,6 +92,7 @@ type cliConfig struct {
 	Token  string          `yaml:"token,omitempty"`
 	Output cliOutputConfig `yaml:"output,omitempty"`
 	Update cliUpdateConfig `yaml:"update,omitempty"`
+	Debug  bool            `yaml:"debug,omitempty"`
 	// Color reads the legacy root-level config key and is omitted when saved.
 	Color string `yaml:"color,omitempty"`
 	Lang  string `yaml:"lang"`
@@ -146,13 +147,19 @@ func (c *cliColorValue) UnmarshalYAML(node *yaml.Node) error {
 		return nil
 	case "!!str":
 		value := node.Value
-		switch value {
-		case "", "auto", "yes", "no":
+		if value == "" || value == "auto" {
 			*c = cliColorValue(value)
 			return nil
-		default:
-			return fmt.Errorf("invalid output.color value %q (must be auto, yes, or no)", value)
 		}
+		if enabled, err := config.ParseBool(value, false); err == nil {
+			if enabled {
+				*c = "yes"
+			} else {
+				*c = "no"
+			}
+			return nil
+		}
+		return fmt.Errorf("invalid output.color value %q (must be auto or a truthy/falsey value)", value)
 	default:
 		return fmt.Errorf("invalid output.color YAML type %q", node.Tag)
 	}
@@ -350,19 +357,20 @@ func saveCLIConfig(cfg *cliConfig, name string) error {
 }
 
 func colorSettingOverride(value string) *bool {
-	switch value {
-	case "yes":
-		setting := true
-		return &setting
-	case "no":
-		setting := false
-		return &setting
-	default:
+	if value == "auto" || value == "" {
 		return nil
 	}
+	setting, err := config.ParseBool(value, false)
+	if err != nil {
+		return nil
+	}
+	return &setting
 }
 
 func cliConfigColor(cfg *cliConfig) *bool {
+	if value := strings.TrimSpace(os.Getenv("AIRPORTS_OUTPUT_COLOR")); validCLIColorValue(value) {
+		return colorSettingOverride(value)
+	}
 	if cfg == nil {
 		return nil
 	}
@@ -480,15 +488,16 @@ func resolveLang(raw string) string {
 	return i18n.ResolveOutputLanguage(raw, "auto")
 }
 
-// validColor reports whether v is one of the three spec-allowed --color
-// values (PART 32: "must support exactly the three values auto/yes/no").
+// validColor reports whether v is auto or a supported truthy/falsey value.
 func validColor(v string) bool {
-	switch v {
-	case "auto", "yes", "no":
+	if v == "auto" {
 		return true
-	default:
+	}
+	if strings.TrimSpace(v) == "" {
 		return false
 	}
+	_, err := config.ParseBool(v, false)
+	return err == nil
 }
 
 // selectDisplayMode applies the CLI's command-over-environment priority.
@@ -560,7 +569,7 @@ func main() {
 
 	var (
 		baseURL    = flag.String("server", envOr("AIRPORTS_SERVER_PRIMARY", resolvedBaseURL), "Server base URL (env: AIRPORTS_SERVER_PRIMARY)")
-		apiVersion = flag.String("api-version", envOr("AIRPORTS_API_VERSION", firstNonEmptyStr(savedCfg.Server.APIVersion, defaultAPIVersion)), "API version path segment")
+		apiVersion = flag.String("api-version", firstNonEmptyStr(savedCfg.Server.APIVersion, defaultAPIVersion), "API version path segment")
 		format     = flag.String("format", envOr("AIRPORTS_OUTPUT_FORMAT", savedCfg.Output.Format), "Output format: table|json|yaml|plain|csv")
 		limitFlag  = flag.Int("limit", cliLimitDefault(savedCfg), "Maximum search results (1-1000)")
 		jsonFlag   = flag.Bool("json", false, "Output as JSON")
@@ -569,9 +578,9 @@ func main() {
 		showHelp   = flag.Bool("help", false, "Print help and exit")
 		token      = flag.String("token", envOr("AIRPORTS_TOKEN", configuredToken), "API token for authenticated operations (env: AIRPORTS_TOKEN)")
 		configFlag = flag.String("config", "", "Config profile name (default: cli.yml)")
-		colorFlag  = flag.String("color", "auto", "Color output: auto|yes|no")
+		colorFlag  = flag.String("color", cliColorDefault(savedCfg), "Color output: auto|on|off (or another truthy/falsey value)")
 		langFlag   = flag.String("lang", "auto", "Language for output (default: config > LC_ALL/LANG env)")
-		debugFlag  = flag.Bool("debug", false, "Enable debug output")
+		debugFlag  = flag.Bool("debug", envBool("AIRPORTS_DEBUG", savedCfg.Debug), "Enable debug output (env: AIRPORTS_DEBUG)")
 		updateFlag = flag.String("update", "", "Check or apply a client update: check|yes|no")
 	)
 	flag.StringVar(format, "output", *format, "Alias for --format")
@@ -595,6 +604,7 @@ func main() {
 	}
 
 	lang := i18n.ResolveOutputLanguage(*langFlag, savedCfg.Lang)
+	mode.SetDebugEnabled(*debugFlag)
 	if *limitFlag < 1 || *limitFlag > 1000 {
 		fmt.Fprintln(os.Stderr, i18n.TranslateText(lang, "cli.err_invalid_limit"))
 		os.Exit(2)
@@ -620,6 +630,15 @@ func main() {
 	if !validColor(*colorFlag) {
 		fmt.Fprintln(os.Stderr, i18n.TranslateText(lang, "cli.error_prefix"), i18n.TranslateFormattedText(lang, "cli.err_invalid_color", "value", *colorFlag))
 		os.Exit(2)
+	}
+	if *colorFlag != "auto" {
+		if enabled, err := config.ParseBool(*colorFlag, false); err == nil {
+			if enabled {
+				*colorFlag = "yes"
+			} else {
+				*colorFlag = "no"
+			}
+		}
 	}
 	displayEnv := display.DetectDisplayEnv()
 	displayMode := selectDisplayMode(displayEnv, args)
@@ -654,7 +673,7 @@ func main() {
 		appbanner.PrintStartupBanner(appbanner.BannerConfig{
 			AppName: binaryName, Version: Version, AppMode: mode.GetAppModeString(),
 			URLs: urls, ForceColor: colorSettingOverride(*colorFlag),
-			ConfigColor: cliConfigColor(savedCfg), ConfigEmoji: savedCfg.Output.Emoji,
+			ConfigColor: cliConfigColor(savedCfg), ConfigEmoji: cliConfigEmoji(savedCfg),
 		})
 	}
 	if *baseURL != "" {
@@ -721,7 +740,6 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	mode.SetDebugEnabled(*debugFlag)
 	serverFlagProvided := flagProvided("server")
 	tokenFlagProvided := flagProvided("token")
 
@@ -741,7 +759,7 @@ func main() {
 		savedCfg.Server.APIVersion = *apiVersion
 		dirty = true
 	}
-	if savedCfg.Output.Color == "" && savedCfg.Color == "" && *colorFlag != "" {
+	if flagProvided("color") && savedCfg.Output.Color == "" && savedCfg.Color == "" && *colorFlag != "" {
 		savedCfg.Output.Color = cliColorValue(*colorFlag)
 		dirty = true
 	}
@@ -781,11 +799,6 @@ func main() {
 }
 
 func cliLimitDefault(cfg *cliConfig) int {
-	if raw := strings.TrimSpace(os.Getenv("AIRPORTS_LIMIT")); raw != "" {
-		if value, err := strconv.Atoi(raw); err == nil && value >= 1 && value <= 1000 {
-			return value
-		}
-	}
 	if cfg != nil && cfg.Defaults.Limit >= 1 && cfg.Defaults.Limit <= 1000 {
 		return cfg.Defaults.Limit
 	}
@@ -802,23 +815,84 @@ func newClient(baseURL, token, lang string) *client {
 
 func newConfiguredClient(baseURL, token, lang string, cfg *cliConfig) *client {
 	c := newClient(baseURL, token, lang)
-	if cfg == nil {
-		return c
+	if cfg != nil {
+		if cfg.Server.APIVersion != "" {
+			c.apiVersion = cfg.Server.APIVersion
+		}
+		if timeout, err := time.ParseDuration(cfg.Server.Timeout); err == nil && timeout > 0 {
+			c.timeout = timeout
+			c.http.Timeout = timeout
+		}
+		if cfg.Server.Retry >= 0 {
+			c.retryCount = cfg.Server.Retry
+		}
+		if delay, err := time.ParseDuration(cfg.Server.RetryDelay); err == nil && delay >= 0 {
+			c.retryDelay = delay
+		}
 	}
-	if cfg.Server.APIVersion != "" {
-		c.apiVersion = cfg.Server.APIVersion
-	}
-	if timeout, err := time.ParseDuration(cfg.Server.Timeout); err == nil && timeout > 0 {
+	if timeout, err := time.ParseDuration(strings.TrimSpace(os.Getenv("AIRPORTS_SERVER_TIMEOUT"))); err == nil && timeout > 0 {
 		c.timeout = timeout
 		c.http.Timeout = timeout
 	}
-	if cfg.Server.Retry >= 0 {
-		c.retryCount = cfg.Server.Retry
-	}
-	if delay, err := time.ParseDuration(cfg.Server.RetryDelay); err == nil && delay >= 0 {
-		c.retryDelay = delay
-	}
 	return c
+}
+
+func cliColorDefault(cfg *cliConfig) string {
+	if value := strings.TrimSpace(os.Getenv("AIRPORTS_OUTPUT_COLOR")); value != "" {
+		if validCLIColorValue(value) {
+			if value == "auto" {
+				return value
+			}
+			enabled, _ := config.ParseBool(value, false)
+			if enabled {
+				return "yes"
+			}
+			return "no"
+		}
+		fmt.Fprintf(os.Stderr, "WARN: ignoring invalid AIRPORTS_OUTPUT_COLOR value %q; using CLI configuration or automatic output policy\n", value)
+	}
+	if cfg != nil {
+		if cfg.Output.Color != "" {
+			return string(cfg.Output.Color)
+		}
+		if cfg.Color != "" {
+			return cfg.Color
+		}
+	}
+	return "auto"
+}
+
+func validCLIColorValue(value string) bool {
+	if value == "" || value == "auto" {
+		return value != ""
+	}
+	_, err := config.ParseBool(value, false)
+	return err == nil
+}
+
+func cliConfigEmoji(cfg *cliConfig) *bool {
+	if value := strings.TrimSpace(os.Getenv("AIRPORTS_OUTPUT_EMOJI")); value != "" {
+		parsed, err := config.ParseBool(value, false)
+		if err == nil {
+			return &parsed
+		}
+	}
+	if cfg == nil {
+		return nil
+	}
+	return cfg.Output.Emoji
+}
+
+func envBool(name string, fallback bool) bool {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := config.ParseBool(value, fallback)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func runTUI(baseURL, token, lang string, savedCfg *cliConfig, configName string, useColor bool) error {
@@ -1047,7 +1121,7 @@ func printUsage(w io.Writer, binaryName string, lang string) {
 	_, _ = fmt.Fprintf(w, "  --format FORMAT           %s\n", i18n.TranslateText(lang, "cli.flag_format"))
 	_, _ = fmt.Fprintf(w, "  --limit N                 %s\n", i18n.TranslateText(lang, "cli.flag_limit"))
 	_, _ = fmt.Fprintln(w, "  --output FORMAT           Alias for --format")
-	_, _ = fmt.Fprintf(w, "  --color {auto|yes|no}      %s\n", i18n.TranslateText(lang, "cli.flag_color"))
+	_, _ = fmt.Fprintf(w, "  --color {auto|on|off}      %s\n", i18n.TranslateText(lang, "cli.flag_color"))
 	_, _ = fmt.Fprintf(w, "  --lang CODE                %s\n", i18n.TranslateText(lang, "cli.flag_lang"))
 	_, _ = fmt.Fprintf(w, "  --debug                    %s\n", i18n.TranslateText(lang, "cli.flag_debug"))
 	_, _ = fmt.Fprintln(w, "  --update {check|yes|no}     Check or apply a CLI update")

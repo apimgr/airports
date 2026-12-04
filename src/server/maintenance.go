@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	dbpkg "github.com/apimgr/airports/src/db"
 	"github.com/go-chi/chi/v5/middleware"
 )
 
@@ -81,6 +82,16 @@ func isMaintenanceHealthPath(path string) bool {
 // other methods while the process is in maintenance state.
 func (s *Server) maintenanceWriteGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mirrorStatus, hasMirrorStatus := databaseMirrorStatus(s.db)
+		state := currentHealthRuntimeState()
+		if state.Maintenance == nil && hasMirrorStatus && (mirrorStatus == dbpkg.MirrorStatusDegraded || mirrorStatus == dbpkg.MirrorStatusReplaying) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if state.Maintenance == nil && hasMirrorStatus && mirrorStatus == dbpkg.MirrorStatusSyncing && isReadOnlyMethod(r.Method) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		remoteUnavailable := remoteDatabaseUnavailable(s.db)
 		if remoteUnavailable && isReadOnlyMethod(r.Method) && (isMaintenanceHealthPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/static/") || hasReadReplica(s) && isStartupCacheReadPath(r.URL.Path)) {
 			next.ServeHTTP(w, r)
@@ -91,9 +102,14 @@ func (s *Server) maintenanceWriteGate(next http.Handler) http.Handler {
 			return
 		}
 
-		state := currentHealthRuntimeState()
 		maintenance := state.Maintenance
-		if maintenance == nil && remoteUnavailable {
+		if maintenance == nil && hasMirrorStatus && mirrorStatus == dbpkg.MirrorStatusSyncing {
+			maintenance = &MaintenanceHealthInfo{
+				Reason:      "database_sync",
+				Message:     "Database synchronization is in progress",
+				SelfHealing: SelfHealingHealthStatus{Enabled: false},
+			}
+		} else if maintenance == nil && remoteUnavailable {
 			maintenance = &MaintenanceHealthInfo{
 				Reason:      "database_connection",
 				Message:     "Database connection failed",
@@ -105,7 +121,11 @@ func (s *Server) maintenanceWriteGate(next http.Handler) http.Handler {
 			return
 		}
 
-		w.Header().Set("Retry-After", maintenanceRetryAfter(s.maintenanceRetryInterval()))
+		retryAfter := maintenanceRetryAfter(s.maintenanceRetryInterval())
+		if maintenance.Reason == "database_sync" {
+			retryAfter = "5"
+		}
+		w.Header().Set("Retry-After", retryAfter)
 		w.Header().Set("X-Maintenance-Mode", "true")
 		w.Header().Set("X-Maintenance-Reason", maintenance.Reason)
 		w.Header().Set("Content-Type", "application/json")
@@ -128,6 +148,14 @@ func (s *Server) maintenanceWriteGate(next http.Handler) http.Handler {
 			log.Printf("maintenanceWriteGate: encode error response: %v", err)
 		}
 	})
+}
+
+func databaseMirrorStatus(database interface{}) (dbpkg.MirrorStatus, bool) {
+	status, ok := database.(interface{ MirrorStatus() dbpkg.MirrorStatus })
+	if ok {
+		return status.MirrorStatus(), true
+	}
+	return "", false
 }
 
 func isReadOnlyMethod(method string) bool {

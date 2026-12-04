@@ -174,7 +174,10 @@ func downloadAndReplaceCLI(ctx context.Context, c *client, release cliRelease) e
 		}
 		return fmt.Errorf("replace CLI binary: %w", err)
 	}
-	return reexecCLI(currentPath, os.Args, withCLIUpdateRestartMarker(os.Environ(), Version, release.Version))
+	if err := writeCLIUpdateRestartMarker(Version, release.Version); err != nil {
+		fmt.Fprintf(os.Stderr, "WARN: could not record CLI update restart audit marker: %v\n", err)
+	}
+	return reexecCLI(currentPath, os.Args, os.Environ())
 }
 
 func cliBinaryDownloadURL(serverURL string) (string, *url.URL, error) {

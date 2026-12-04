@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/apimgr/airports/src/config"
+	"github.com/redis/go-redis/v9"
 )
 
 func TestNewNoneType(t *testing.T) {
@@ -267,5 +268,25 @@ func TestNormalizeCacheURL(t *testing.T) {
 	}
 	if got := normalizeCacheURL("redis://localhost:6379/0"); got != "redis://localhost:6379/0" {
 		t.Fatalf("unexpected normalized URL: %q", got)
+	}
+}
+
+func TestUnixSocketCacheURL(t *testing.T) {
+	options, err := redis.ParseURL("unix:///run/valkey/valkey.sock?db=0")
+	if err != nil {
+		t.Fatalf("parse Unix socket cache URL: %v", err)
+	}
+	if options.Network != "unix" || options.Addr != "/run/valkey/valkey.sock" || options.DB != 0 {
+		t.Fatalf("Unix socket options = network %q, addr %q, db %d", options.Network, options.Addr, options.DB)
+	}
+	options, err = redis.ParseURL("unix://:secret@/run/valkey/valkey.sock")
+	if err != nil {
+		t.Fatalf("parse password-protected Unix socket URL: %v", err)
+	}
+	if options.Password != "secret" {
+		t.Fatalf("Unix socket password = %q, want configured password", options.Password)
+	}
+	if _, err := NewCache(config.CacheConfig{Type: "valkey", URL: "unix:///run/valkey/valkey.sock", TLS: true}); err == nil {
+		t.Fatal("TLS was accepted for a Unix socket cache URL")
 	}
 }

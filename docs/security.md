@@ -9,7 +9,7 @@ Airports is a public, read-only airport reference API. There are **no login acco
 | Surface | Auth | Notes |
 |---------|------|-------|
 | Public HTML page reads | None | Public; forms accept only their documented submissions |
-| `/server/preferences/tokens` | Owner token cookie | Lists and manages only the token owner's credentials and linked tokens; without a valid owner cookie, only token issue/restore forms appear |
+| `/server/preferences/tokens` | Owner token cookie | Lists and manages only the token owner's credentials and linked tokens; token issue/restore forms are always available |
 | Airport REST endpoints (`/api/{api_version}/airports`, `/countries`, `/states`, `/stats`, `/geoip`) | None | Public read-only airport and location data |
 | Public server information (`/api/{api_version}/server/*`) | Varies by route | Information reads are public; contact submissions and owner-token management follow their route-specific controls |
 | GraphQL (`/api/{api_version}/server/graphql`, alias `/api/graphql`) | None | Public read-only; depth + complexity limited |
@@ -73,6 +73,13 @@ users and enhanced to a toast when JavaScript is available.
 The API equivalents do not redirect: create, reveal, and rotate return the raw
 token in the JSON response body. Store that response securely. Token lists and
 ordinary page loads never decrypt token values.
+
+Restore accepts only an active primary token. If another valid owner token is
+saved in the browser, its resources and linked credentials are merged into the
+restored owner in one database transaction. The previous primary credential is
+preserved as an unexpired read-write linked token. If the merged active linked
+token count would exceed the configured limit, the transaction makes no changes.
+The audit event records both owner IDs and token prefixes, never token values.
 
 ## Transport Security
 

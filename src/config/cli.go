@@ -15,6 +15,7 @@ import (
 type LaunchConfig struct {
 	Port, Address, ConfigDir, DataDir, CacheDir, LogDir, PIDFile, BackupDir, BaseURL, Mode string
 	Color, Lang                                                                            string
+	ColorSet                                                                               bool
 	BinaryName                                                                             string
 	Debug, Daemon, EnableI2P, I2PFlagSet, Maintenance                                      bool
 	ShowVersion, ShowStatus, ShowHelp                                                      bool
@@ -69,7 +70,7 @@ func Load(args []string) (*ServerConfig, error) {
 	flags.BoolVar(&launch.ShowHelp, "help", false, "Show help message")
 	flags.BoolVar(&launch.ShowHelp, "h", false, "Show help message")
 	flags.BoolVar(&launch.Debug, "debug", false, "Enable debug mode")
-	flags.StringVar(&launch.Color, "color", "auto", "Color output: auto, yes, no")
+	flags.StringVar(&launch.Color, "color", "auto", "Color output: auto, on, off (or another truthy/falsey value)")
 	flags.StringVar(&launch.Lang, "lang", "", "Language code")
 	flags.StringVar(&launch.BackupDir, "backup", "", "Backup directory")
 	flags.StringVar(&launch.CacheDir, "cache", "", "Cache directory")
@@ -88,6 +89,9 @@ func Load(args []string) (*ServerConfig, error) {
 	flags.Visit(func(current *flag.Flag) {
 		if current.Name == "i2p" {
 			launch.I2PFlagSet = true
+		}
+		if current.Name == "color" {
+			launch.ColorSet = true
 		}
 	})
 

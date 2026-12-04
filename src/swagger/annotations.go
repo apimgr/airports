@@ -252,22 +252,49 @@ func BuildSpec(version, apiVersion string, lang string, baseURL ...string) map[s
 				},
 				"HomepageData": map[string]interface{}{
 					"type":     "object",
-					"required": []string{"title", "description", "sections"},
+					"required": []string{"title", "description", "actions", "sections"},
 					"properties": map[string]interface{}{
 						"title":       map[string]string{"type": "string"},
 						"description": map[string]string{"type": "string"},
+						"actions": map[string]interface{}{
+							"type": "array", "maxItems": 2, "description": "At most two actions; only the first may be primary.",
+							"items": map[string]interface{}{"$ref": "#/components/schemas/HomepageAction"},
+						},
 						"sections": map[string]interface{}{
 							"type": "array", "items": map[string]interface{}{"$ref": "#/components/schemas/HomepageSection"},
 						},
 					},
 				},
+				"HomepageAction": map[string]interface{}{
+					"type": "object", "required": []string{"id", "label", "url", "primary"},
+					"properties": map[string]interface{}{
+						"id": map[string]string{"type": "string"}, "label": map[string]string{"type": "string"},
+						"url":     map[string]string{"type": "string", "format": "uri-reference"},
+						"primary": map[string]string{"type": "boolean"},
+					},
+				},
 				"HomepageSection": map[string]interface{}{
+					"oneOf": []interface{}{
+						map[string]interface{}{"$ref": "#/components/schemas/HomepageItemsSection"},
+						map[string]interface{}{"$ref": "#/components/schemas/HomepageComponentSection"},
+					},
+				},
+				"HomepageItemsSection": map[string]interface{}{
 					"type": "object", "required": []string{"id", "title", "description", "items"},
 					"properties": map[string]interface{}{
 						"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"},
 						"description": map[string]string{"type": "string"},
 						"items":       map[string]interface{}{"type": "array", "items": map[string]interface{}{"$ref": "#/components/schemas/HomepageItem"}},
 					},
+					"additionalProperties": false,
+				},
+				"HomepageComponentSection": map[string]interface{}{
+					"type": "object", "required": []string{"id", "title", "description", "component"},
+					"properties": map[string]interface{}{
+						"id": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"},
+						"description": map[string]string{"type": "string"}, "component": map[string]string{"type": "string"},
+					},
+					"additionalProperties": false,
 				},
 				"HomepageItem": map[string]interface{}{
 					"type": "object", "required": []string{"id", "label", "url", "description"},
@@ -790,7 +817,7 @@ func addPublicResponseSchemas(spec map[string]interface{}) {
 		"HealthTor":            object(map[string]interface{}{"enabled": booleanSchema, "running": booleanSchema, "status": stringSchema, "hostname": stringSchema}, "enabled", "running", "status", "hostname"),
 		"HealthI2P":            object(map[string]interface{}{"enabled": booleanSchema, "running": booleanSchema, "status": stringSchema, "state": stringSchema, "hostname": stringSchema, "provider": stringSchema}, "enabled", "running", "status", "state", "hostname", "provider"),
 		"HealthFeatures": object(map[string]interface{}{
-			"tor": ref("HealthTor"), "i2p": ref("HealthI2P"), "geoip": booleanSchema, "cache": ref("HealthCache"),
+			"tor": ref("HealthTor"), "i2p": ref("HealthI2P"), "geoip": stringSchema, "cache": ref("HealthCache"),
 		}, "tor", "i2p", "geoip", "cache"),
 		"HealthSelfHealing": object(map[string]interface{}{
 			"enabled": booleanSchema, "exhausted": booleanSchema, "attempts": integerSchema, "last_attempt": stringSchema, "next_attempt": stringSchema,

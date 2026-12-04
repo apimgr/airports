@@ -7,7 +7,7 @@
     <section class="section-card" aria-labelledby="graphql-explorer-heading">
         <h2 id="graphql-explorer-heading">{{t "common.graphql_explorer"}}</h2>
         <div id="graphql-container">
-            <div id="graphiql" data-endpoint-url="{{.GraphQLEndpoint}}" data-editor-label="{{t "graphql.editor_label"}}"></div>
+            <div id="graphiql" data-endpoint-url="{{.GraphQLEndpoint}}" data-editor-label="{{t "graphql.editor_label"}}" data-script-sources="{{path "/static/vendor/graphiql/react.production.min.js"}}?v={{.AssetStamp}}|{{path "/static/vendor/graphiql/react-dom.production.min.js"}}?v={{.AssetStamp}}|{{path "/static/vendor/graphiql/graphiql.min.js"}}?v={{.AssetStamp}}|{{path "/static/js/docs-graphql.js"}}?v={{.AssetStamp}}"></div>
         </div>
     </section>
     <noscript>
@@ -17,8 +17,4 @@
         </section>
     </noscript>
 </div>
-<script src="{{path "/static/vendor/graphiql/react.production.min.js"}}?v={{.AssetStamp}}"></script>
-<script src="{{path "/static/vendor/graphiql/react-dom.production.min.js"}}?v={{.AssetStamp}}"></script>
-<script src="{{path "/static/vendor/graphiql/graphiql.min.js"}}?v={{.AssetStamp}}"></script>
-<script src="{{path "/static/js/docs-graphql.js"}}?v={{.AssetStamp}}"></script>
 {{end}}

@@ -107,6 +107,29 @@ func TestDocumentationUIThemeAssets(t *testing.T) {
 	}
 }
 
+func TestSharedConfirmDialogMarkup(t *testing.T) {
+	s := contactTestServer(t)
+	response := servePage(t, s, "/server/about")
+	if response.Code != http.StatusOK {
+		t.Fatalf("page status = %d", response.Code)
+	}
+	document, err := xhtml.Parse(strings.NewReader(response.Body.String()))
+	if err != nil {
+		t.Fatalf("parse page: %v", err)
+	}
+	dialog := findElement(document, "dialog", "confirm-modal")
+	if dialog == nil || attrValue(dialog, "role") != "dialog" || attrValue(dialog, "aria-modal") != "true" {
+		t.Fatal("shared confirmation dialog is missing or lacks modal semantics")
+	}
+	for _, expected := range []struct{ tag, id string }{
+		{"h2", "confirm-modal-title"}, {"p", "confirm-modal-message"}, {"button", "confirm-modal-submit"},
+	} {
+		if findElement(dialog, expected.tag, expected.id) == nil {
+			t.Errorf("confirmation dialog is missing %s#%s", expected.tag, expected.id)
+		}
+	}
+}
+
 func TestServerPageHTMLConformance(t *testing.T) {
 	s := contactTestServer(t)
 	s.config.Server.Healthz.Root.Enabled = true
@@ -196,7 +219,7 @@ func TestServerPageHTMLConformance(t *testing.T) {
 		var header *xhtml.Node
 		var findHeader func(*xhtml.Node)
 		findHeader = func(node *xhtml.Node) {
-			if node.Type == xhtml.ElementNode && node.Data == "header" && attrValue(node, "id") == "main-header" {
+			if node.Type == xhtml.ElementNode && node.Data == "header" && hasClass(node, "site-header") {
 				header = node
 				return
 			}
@@ -214,8 +237,8 @@ func TestServerPageHTMLConformance(t *testing.T) {
 				elementChildren = append(elementChildren, child)
 			}
 		}
-		if len(elementChildren) != 2 || attrValue(elementChildren[0], "class") != "header-container" || attrValue(elementChildren[1], "id") != "operator-header-fragment" {
-			t.Errorf("header element children = %d; want unchanged container followed by operator fragment", len(elementChildren))
+		if len(elementChildren) != 5 || attrValue(elementChildren[0], "class") != "site-brand" || attrValue(elementChildren[4], "id") != "operator-header-fragment" {
+			t.Errorf("header element children = %d; want brand, navigation, toggle, actions, then operator fragment", len(elementChildren))
 		}
 	})
 	s.config.Server.Privacy.Data.Sold = true
@@ -310,7 +333,7 @@ func assertPageHTML(t *testing.T, source string) {
 			case "body":
 				body = node
 			case "header":
-				if attrValue(node, "id") == "main-header" {
+				if hasClass(node, "site-header") {
 					pageHeader = node
 				}
 			case "main":
@@ -381,30 +404,36 @@ func assertHeaderChildren(t *testing.T, header *xhtml.Node) {
 		t.Error("page has no shared header")
 		return
 	}
-	var container *xhtml.Node
+	container := header
 	for child := header.FirstChild; child != nil; child = child.NextSibling {
-		if child.Type == xhtml.ElementNode && hasClass(child, "header-container") {
-			container = child
-			break
+		if child.Type == xhtml.ElementNode && attrValue(child, "id") == "operator-header-fragment" {
+			continue
 		}
 	}
-	if container == nil {
-		t.Error("shared header has no .header-container")
-		return
-	}
 	var actual []string
+	fragmentFound := false
+	fragmentIsLast := false
 	for child := container.FirstChild; child != nil; child = child.NextSibling {
 		if child.Type == xhtml.ElementNode {
+			if attrValue(child, "id") == "operator-header-fragment" {
+				fragmentFound = true
+				fragmentIsLast = true
+				continue
+			}
+			fragmentIsLast = false
 			actual = append(actual, child.Data+"."+firstClass(child))
 		}
 	}
-	want := []string{"a.logo", "nav.nav-links", "label.nav-toggle", "div.header-actions"}
+	want := []string{"a.site-brand", "nav.nav-links", "label.nav-toggle", "div.site-header-actions"}
 	if strings.Join(actual, ",") != strings.Join(want, ",") {
-		t.Errorf("header elements = %v, want %v", actual, want)
+		t.Errorf("header elements = %v, want %v with an optional operator fragment last", actual, want)
+	}
+	if fragmentFound && !fragmentIsLast {
+		t.Error("operator header fragment must be the final header child")
 	}
 	brand := firstElement(container, "a")
-	if brand == nil || attrValue(brand, "class") != "logo" || attrValue(brand, "href") != "/" {
-		t.Errorf("brand link = %#v, want one .logo link to /", brand)
+	if brand == nil || attrValue(brand, "class") != "site-brand" || attrValue(brand, "href") != "/" {
+		t.Errorf("brand link = %#v, want one .site-brand link to /", brand)
 	}
 	var nav, actions *xhtml.Node
 	for child := container.FirstChild; child != nil; child = child.NextSibling {
@@ -414,7 +443,7 @@ func assertHeaderChildren(t *testing.T, header *xhtml.Node) {
 		if hasClass(child, "nav-links") {
 			nav = child
 		}
-		if hasClass(child, "header-actions") {
+		if hasClass(child, "site-header-actions") {
 			actions = child
 		}
 	}
@@ -427,7 +456,7 @@ func assertHeaderChildren(t *testing.T, header *xhtml.Node) {
 			continue
 		}
 		switch {
-		case child.Data == "a" && hasClass(child, "preferences-link"):
+		case child.Data == "a" && hasClass(child, "site-header-link"):
 			preferences++
 		case child.Data == "form" && hasClass(child, "theme-toggle-form"):
 			themeForm++

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"database/sql"
@@ -109,6 +108,7 @@ var databaseErrorState = struct {
 var (
 	errRestartForUpdate  = errors.New("staged update applied; restart required")
 	updateRestartRequest = make(chan struct{}, 1)
+	updateLogsDir        = ""
 )
 
 // buildEpoch parses the embedded BuildEpoch ldflag; 0 when unset or invalid.
@@ -127,6 +127,7 @@ type runConfig struct {
 	Port, Address, ConfigDir, DataDir, CacheDir, LogDir, PIDFile, BaseURL, Mode string
 	Debug, Daemon, EnableI2P, I2PFlagSet, Maintenance                           bool
 	Color, Lang                                                                 string
+	ColorSet                                                                    bool
 	Version, CommitID, BuildEpoch, OfficialSite                                 string
 	Listener                                                                    net.Listener
 	Ready                                                                       chan<- struct{}
@@ -204,8 +205,9 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 		return nil
 	}
 	backupDirOverride = launch.BackupDir
-	_, defaultDataDir, _ := paths.GetDefaultDirs(ProjectName)
+	_, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
 	backupDataDir = firstNonEmpty(launch.DataDir, os.Getenv("DATA_DIR"), defaultDataDir)
+	updateLogsDir = firstNonEmpty(launch.LogDir, os.Getenv("LOG_DIR"), defaultLogsDir)
 	if launch.ServiceFound {
 		return handleServiceCommand(launch.ServiceAction)
 	}
@@ -272,7 +274,7 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 	err := run(ctx, runConfig{
 		Port: launch.Port, Address: launch.Address, ConfigDir: launch.ConfigDir, DataDir: launch.DataDir,
 		CacheDir: launch.CacheDir, LogDir: launch.LogDir, PIDFile: launch.PIDFile, BaseURL: launch.BaseURL,
-		Mode: launch.Mode, Debug: launch.Debug, Color: launch.Color, Lang: launch.Lang,
+		Mode: launch.Mode, Debug: launch.Debug, Color: launch.Color, ColorSet: launch.ColorSet, Lang: launch.Lang,
 		Maintenance: launch.Maintenance, Daemon: launch.Daemon, EnableI2P: launch.EnableI2P, I2PFlagSet: launch.I2PFlagSet,
 		Version: Version, CommitID: CommitID, BuildEpoch: BuildEpoch, OfficialSite: OfficialSite,
 	})
@@ -825,8 +827,13 @@ func run(ctx context.Context, options runConfig) error {
 	server.CommitID = commitID
 	server.BuildDate = buildDate
 
-	// Handle color flag (auto, yes, no); resolveColorSetting also stores the
+	// Handle color flag (auto or any truthy/falsey value); resolveColorSetting also stores the
 	// validated value into colorSetting for getEmoji to consult.
+	resolvedColor, colorErr := resolveOutputColor(color, options.ColorSet, os.Getenv("AIRPORTS_OUTPUT_COLOR"))
+	if colorErr != nil {
+		return colorErr
+	}
+	color = resolvedColor
 	if _, err := resolveColorSetting(color); err != nil {
 		return err
 	}
@@ -946,7 +953,10 @@ func run(ctx context.Context, options runConfig) error {
 	if i2PFlagSet {
 		cfg.Server.I2P.Enabled = enableI2P
 	}
-	outputEmojiSetting = cfg.Output.Emoji
+	outputEmojiSetting, err = resolveOutputEmoji(cfg.Output.Emoji, os.Getenv("AIRPORTS_OUTPUT_EMOJI"))
+	if err != nil {
+		return err
+	}
 	lang = i18n.ResolveOutputLanguage(lang, cfg.Server.Lang)
 	log.Println("Configuration loaded successfully")
 	if baseURLFlag != "" {
@@ -969,6 +979,9 @@ func run(ctx context.Context, options runConfig) error {
 	log.Printf("email.configured=%t", notify.CanSend(cfg))
 
 	reportStagedUpdate(dataDir, logsDir, configDir, cfg, stagedUpdateFailure)
+	if stagedUpdateFailure != nil && stagedUpdateFailure.fatal {
+		return fmt.Errorf("staged update recovery failed; startup stopped: %w", stagedUpdateFailure.cause)
+	}
 
 	// Resolve application mode per AI.md PART 6 priority: --mode flag, MODE
 	// environment variable, then production. Mode is runtime-only and does not
@@ -1133,7 +1146,7 @@ func run(ctx context.Context, options runConfig) error {
 		err = initializeStartupDatabase(dbHandle, cfg, configDir)
 	}
 	if err != nil {
-		if cached, ok := dbHandle.(*db.Store); ok && cached.CacheEnabled() && cfg.Server.Database.Cache.Enabled && (cfg.Server.Database.Cache.OfflineMode == nil || *cfg.Server.Database.Cache.OfflineMode) {
+		if cached, ok := dbHandle.(*db.Store); ok && cached.CacheReady() {
 			startupCacheHandle = dbHandle
 		} else if dbHandle != nil {
 			_ = dbHandle.Close()
@@ -1228,6 +1241,9 @@ func run(ctx context.Context, options runConfig) error {
 	}
 	schedDeps.i2pMgr = i2pMgr
 	srv.SetSecurityLog(schedDeps.logMgr.Security())
+	if mirrorStore, ok := dbHandle.(*db.Store); ok {
+		configureDatabaseMirrorObservability(ctx, mirrorStore, cfg, configDir, schedDeps.logMgr)
+	}
 	if triggered, cleanupErr := runDiskPressureCleanup(cfg.Server.Maintenance.Cleanup, dataDir, resolvedBackupDir, schedDeps.logMgr, time.Now(), backup.DiskUsage); cleanupErr != nil {
 		log.Printf("Warning: maintenance disk-pressure cleanup failed: %v", cleanupErr)
 	} else if triggered {
@@ -1356,6 +1372,8 @@ func run(ctx context.Context, options runConfig) error {
 	var forceColorSetting *bool
 	if colorSetting != "auto" {
 		forceColorSetting = &forceColor
+	} else if !options.ColorSet && validOutputColorEnvironment(os.Getenv("AIRPORTS_OUTPUT_COLOR")) {
+		forceColorSetting = nil
 	} else {
 		forceColorSetting = cfg.Output.Color
 	}
@@ -1386,6 +1404,9 @@ func run(ctx context.Context, options runConfig) error {
 		log.Printf("Server listening on %s", listenURL)
 	}
 	log.Printf("Server ready on %s", strings.Join(urls, ", "))
+	if err := markUpdateCandidateReady(dataDir); err != nil {
+		return err
+	}
 	if options.Ready != nil {
 		close(options.Ready)
 	}
@@ -1727,7 +1748,7 @@ func printHelp(binaryName string) {
 	fmt.Println("  --baseurl PATH        URL path prefix (default: /)")
 	fmt.Println("  --daemon              Daemonize (detach from terminal)")
 	fmt.Println("  --debug               Enable debug mode")
-	fmt.Println("  --color {auto|yes|no} Color output (default: auto)")
+	fmt.Println("  --color {auto|on|off} Color output (default: auto)")
 	fmt.Println("  --lang CODE           Language code (e.g. en, es, zh, fr, ar, de, ja)")
 	fmt.Println()
 	fmt.Println("Shell Integration:")
@@ -2799,6 +2820,12 @@ func runDatabaseConnectionCheck(database db.Handle, cfg *config.ApplicationConfi
 	if !settings.Enabled {
 		return nil
 	}
+	if mirror, ok := database.(interface{ MirrorStatus() db.MirrorStatus }); ok {
+		switch mirror.MirrorStatus() {
+		case db.MirrorStatusDegraded, db.MirrorStatusReplaying, db.MirrorStatusSyncing:
+			return nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	probeErr := db.HealthProbe(ctx, database)
 	cancel()
@@ -2842,6 +2869,131 @@ func runDatabaseConnectionCheck(database db.Handle, cfg *config.ApplicationConfi
 		log.Printf("Warning: failed to send database_error notification email: %v", sendErr)
 	}
 	return nil
+}
+
+func configureDatabaseMirrorObservability(ctx context.Context, store *db.Store, cfg *config.ApplicationConfig, configDir string, logManager *logging.LogManager) {
+	if store == nil || logManager == nil {
+		return
+	}
+	var stateMu sync.Mutex
+	var outageSince time.Time
+	var lastError string
+	var outageActive bool
+	var lastNotification time.Time
+	var conflictsAtOutage int64
+	writeDegraded := func(errText string, now time.Time, sendNotification bool) {
+		if errText == "" {
+			errText = "connection failed"
+		}
+		errText = sanitizeDatabaseProbeError(errors.New(errText), cfg.Server.Database.URL, cfg.Server.Database.Token)
+		line := fmt.Sprintf("Database degraded: the remote database is unreachable (%s); running from the local SQLite mirror. Fix the remote database now: writes are kept locally and synced when it returns.", errText)
+		log.Printf("ERROR %s", line)
+		_ = logManager.Error().Write("ERROR " + line)
+		_ = logManager.Server().Write("ERROR " + line)
+		if sendNotification {
+			vars := notify.GlobalVars(cfg)
+			vars["error"] = errText
+			vars["since"] = now.UTC().Format(time.RFC3339)
+			if err := notify.Send(cfg, configDir, "database_error", notifyRecipient(cfg), vars); err != nil {
+				log.Printf("Warning: failed to send database_error notification email: %v", err)
+			}
+		}
+	}
+	handleStatus := func(change db.MirrorStatusChange) {
+		now := time.Now()
+		stateMu.Lock()
+		switch change.Current {
+		case db.MirrorStatusDegraded:
+			if !outageActive {
+				outageSince = now
+				lastError = change.Error
+				outageActive = true
+				lastNotification = now
+				conflictsAtOutage = store.SyncConflictCount()
+				stateMu.Unlock()
+				writeDegraded(change.Error, now, true)
+				if err := logManager.WriteAudit(logging.AuditCategoryServer, fmt.Sprintf("event=database.degraded since=%q error=%q", now.UTC().Format(time.RFC3339), sanitizeDatabaseProbeError(errors.New(change.Error), cfg.Server.Database.URL, cfg.Server.Database.Token))); err != nil {
+					log.Printf("Warning: could not write database.degraded audit event: %v", err)
+				}
+				return
+			}
+			stateMu.Unlock()
+		case db.MirrorStatusHealthy:
+			if !outageActive {
+				stateMu.Unlock()
+				return
+			}
+			since := outageSince
+			duration := now.Sub(since).Round(time.Second)
+			conflicts := store.SyncConflictCount() - conflictsAtOutage
+			if conflicts < 0 {
+				conflicts = 0
+			}
+			outageActive = false
+			outageSince = time.Time{}
+			lastNotification = time.Time{}
+			stateMu.Unlock()
+			line := fmt.Sprintf("Database connection recovered, mirror synced; degraded duration=%s conflicts=%d", duration, conflicts)
+			log.Printf("INFO %s", line)
+			_ = logManager.Server().Write("INFO " + line)
+			replayed := store.LastSyncReplayedCount()
+			if err := logManager.WriteAudit(logging.AuditCategoryServer, fmt.Sprintf("event=database.recovered since=%q duration=%q replayed=%d conflicts=%d", since.UTC().Format(time.RFC3339), duration.String(), replayed, conflicts)); err != nil {
+				log.Printf("Warning: could not write database.recovered audit event: %v", err)
+			}
+			vars := notify.GlobalVars(cfg)
+			vars["since"] = since.UTC().Format(time.RFC3339)
+			vars["duration"] = duration.String()
+			vars["replayed"] = strconv.FormatInt(replayed, 10)
+			vars["conflicts"] = strconv.FormatInt(conflicts, 10)
+			if err := notify.Send(cfg, configDir, "database_recovered", notifyRecipient(cfg), vars); err != nil {
+				log.Printf("Warning: failed to send database_recovered notification email: %v", err)
+			}
+		default:
+			stateMu.Unlock()
+		}
+	}
+	store.SetMirrorStatusHandler(handleStatus)
+	store.SetSyncConflictHandler(func(conflict db.SyncConflict) {
+		line := fmt.Sprintf("event=database.sync_conflict table=%q row_key=%q local_updated_at=%q remote_updated_at=%q", conflict.Table, conflict.RowKey, conflict.LocalUpdatedAt, conflict.RemoteUpdatedAt)
+		if err := logManager.WriteAudit(logging.AuditCategoryServer, line); err != nil {
+			log.Printf("Warning: could not write database.sync_conflict audit event: %v", err)
+		}
+	})
+	if store.MirrorStatus() == db.MirrorStatusDegraded {
+		handleStatus(db.MirrorStatusChange{Previous: db.MirrorStatusUnavailable, Current: db.MirrorStatusDegraded, Error: store.LastMirrorError()})
+	}
+	go func() {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				stateMu.Lock()
+				active, since, errText := outageActive, outageSince, lastError
+				shouldNotify := false
+				if status := store.MirrorStatus(); status == db.MirrorStatusHealthy || status == db.MirrorStatusUnavailable {
+					active = false
+				}
+				if active && errText == "" {
+					errText = "connection failed"
+				}
+				repeat, err := time.ParseDuration(cfg.Server.Notifications.DatabaseError.Repeat)
+				if err != nil || repeat <= 0 {
+					repeat = 24 * time.Hour
+				}
+				if active && cfg.Server.Notifications.DatabaseError.Enabled && (lastNotification.IsZero() || now.Sub(lastNotification) >= repeat) {
+					shouldNotify = true
+					lastNotification = now
+				}
+				stateMu.Unlock()
+				if active {
+					writeDegraded(errText, since, shouldNotify)
+				}
+			}
+		}
+	}()
 }
 
 func sanitizeDatabaseProbeError(err error, databaseURL, token string) string {
@@ -4125,114 +4277,33 @@ func checkAndUpdate() error {
 
 	fmt.Printf("New version available: %s (current: %s)\n", latestVersion, Version)
 
-	// Find correct asset and SHA256SUMS for this platform
-	assetName := fmt.Sprintf("%s-%s-%s", ProjectName, runtime.GOOS, runtime.GOARCH)
-	if runtime.GOOS == "windows" {
-		assetName += ".exe"
-	}
-
-	var downloadURL, checksumURL string
-	for _, asset := range release.Assets {
-		switch asset.Name {
-		case assetName:
-			downloadURL = asset.BrowserDownloadURL
-		case "SHA256SUMS":
-			checksumURL = asset.BrowserDownloadURL
-		}
-	}
-
-	if downloadURL == "" {
-		return fmt.Errorf("no binary available for %s/%s", runtime.GOOS, runtime.GOARCH)
-	}
-
-	// Fetch SHA256SUMS first so we can verify after download.
-	var expectedHash string
-	if checksumURL != "" {
-		csResp, err := httpClient.Get(checksumURL)
-		if err != nil {
-			return fmt.Errorf("failed to fetch SHA256SUMS: %w", err)
-		}
-		defer func() { _ = csResp.Body.Close() }()
-		const maxSumsSize = 1 << 20 // 1 MiB cap
-		sumsData, err := io.ReadAll(io.LimitReader(csResp.Body, maxSumsSize))
-		if err != nil {
-			return fmt.Errorf("failed to read SHA256SUMS: %w", err)
-		}
-		for _, line := range strings.Split(string(sumsData), "\n") {
-			// Format: "<hex>  <filename>" or "<hex> <filename>"
-			parts := strings.Fields(line)
-			if len(parts) == 2 && parts[1] == assetName {
-				expectedHash = parts[0]
-				break
-			}
-		}
-		if expectedHash == "" {
-			return fmt.Errorf("no SHA-256 entry found for %s in SHA256SUMS", assetName)
-		}
-	} else {
-		return fmt.Errorf("SHA256SUMS not found in release assets — refusing to update without checksum verification")
-	}
-
-	fmt.Printf("Downloading %s...\n", assetName)
-
-	// Download into the project-scoped OS temp namespace so maintenance can
-	// reclaim interrupted update artifacts after they age beyond 24 hours.
-	tempDir, err := paths.CreateTempDir()
-	if err != nil {
-		return fmt.Errorf("failed to create update temp directory: %w", err)
-	}
-	defer func() { _ = os.Remove(tempDir) }()
-	tmpFile, err := os.CreateTemp(tempDir, "update-*")
-	if err != nil {
-		return fmt.Errorf("failed to create temp file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmpFile.Name()) }()
-
-	dlResp, err := httpClient.Get(downloadURL)
-	if err != nil {
-		return fmt.Errorf("failed to download update: %w", err)
-	}
-	defer func() { _ = dlResp.Body.Close() }()
-
-	// Hash while writing; cap at 256 MiB to guard against unbounded streams.
-	const maxBinarySize = 256 << 20
-	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmpFile, hasher), io.LimitReader(dlResp.Body, maxBinarySize)); err != nil {
-		return fmt.Errorf("failed to save update: %w", err)
-	}
-	_ = tmpFile.Close()
-
-	// Verify SHA-256 checksum before replacing anything.
-	actualHash := fmt.Sprintf("%x", hasher.Sum(nil))
-	if actualHash != expectedHash {
-		return fmt.Errorf("checksum mismatch for %s:\n  expected: %s\n  actual:   %s\nUpdate aborted", assetName, expectedHash, actualHash)
-	}
-	fmt.Println("Checksum verified.")
-
-	// Get current binary path
 	currentPath, err := os.Executable()
+	if err == nil {
+		currentPath, err = filepath.EvalSymlinks(currentPath)
+	}
 	if err != nil {
-		return fmt.Errorf("failed to get current binary path: %w", err)
+		return fmt.Errorf("resolve installed binary: %w", err)
 	}
-
-	// Replace binary atomically
-	if err := os.Chmod(tmpFile.Name(), 0o755); err != nil {
-		return fmt.Errorf("failed to set permissions: %w", err)
+	startedElevated := svcmgr.IsElevated()
+	if !startedElevated && !installOwnedByCurrentUser(currentPath) {
+		return errors.New("manual update requires the executable to be owned by this user in a user-writable install directory; it never escalates privileges")
 	}
-
-	if err := replaceBinary(currentPath, tmpFile.Name()); err != nil {
-		return fmt.Errorf("failed to replace binary: %w", err)
+	_, defaultDataDir, _ := paths.GetDefaultDirs(ProjectName)
+	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
+	if err := stageReleaseBinary(httpClient, release, dataDir); err != nil {
+		return err
 	}
-
+	if runtime.GOOS == "windows" {
+		if err := applyWindowsManualUpdate(dataDir, latestVersion); err != nil {
+			return err
+		}
+		fmt.Printf("Updated to version %s\n", latestVersion)
+		return nil
+	}
+	if failure := applyStagedUpdateMode(dataDir, startedElevated, true); failure != nil {
+		return fmt.Errorf("update %s failed: %w", failure.version, failure.cause)
+	}
 	fmt.Printf("Updated to version %s\n", latestVersion)
-
-	// Attempt to restart via service manager (PART 22).
-	if err := svcmgr.RestartSystemService(); err != nil {
-		// Not running as a managed service — inform the operator.
-		fmt.Println("Please restart the service manually to apply the update.")
-	} else {
-		fmt.Println("Service restarted successfully.")
-	}
 	return nil
 }
 
@@ -4759,25 +4830,69 @@ func loadDefaultSchedulerLocation(defaultTimezone string) *time.Location {
 	return time.UTC
 }
 
-// colorSetting holds the validated --color CLI flag value (auto/yes/no) for
-// the startup banner's color priority.
+// colorSetting holds the validated color mode or canonical truthy/falsey value
+// for the startup banner's color priority.
 var (
 	colorSetting       = "auto"
 	outputEmojiSetting *bool
 )
 
-// resolveColorSetting validates the --color flag value (auto/yes/no,
-// case-sensitive per AI.md PART 8), defaults an empty value to "auto",
-// and stores the result for startup banner color selection.
+// resolveColorSetting accepts auto or any configured truthy/falsey value,
+// canonicalizes it for the display helpers, and stores it for the startup banner.
 func resolveColorSetting(color string) (string, error) {
-	if color != "" && color != "auto" && color != "yes" && color != "no" {
-		return "", fmt.Errorf("invalid --color value: %s (must be auto, yes, or no)", color)
-	}
-	if color == "" {
+	color = strings.TrimSpace(color)
+	if color == "" || color == "auto" {
 		color = "auto"
+	} else if enabled, err := config.ParseBool(color, false); err == nil {
+		if enabled {
+			color = "yes"
+		} else {
+			color = "no"
+		}
+	} else {
+		return "", fmt.Errorf("invalid --color value: %s (must be auto or a truthy/falsey value)", color)
 	}
 	colorSetting = color
 	return colorSetting, nil
+}
+
+func resolveOutputColor(value string, flagSet bool, environment string) (string, error) {
+	if flagSet || strings.TrimSpace(environment) == "" {
+		return value, nil
+	}
+	environment = strings.TrimSpace(environment)
+	if environment == "auto" {
+		return environment, nil
+	}
+	enabled, err := config.ParseBool(environment, false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "WARN: ignoring invalid AIRPORTS_OUTPUT_COLOR value %q; using configuration or automatic output policy\n", environment)
+		return "auto", nil
+	}
+	if enabled {
+		return "yes", nil
+	}
+	return "no", nil
+}
+
+func validOutputColorEnvironment(environment string) bool {
+	environment = strings.TrimSpace(environment)
+	if environment == "" || environment == "auto" {
+		return environment != ""
+	}
+	_, err := config.ParseBool(environment, false)
+	return err == nil
+}
+
+func resolveOutputEmoji(configured *bool, environment string) (*bool, error) {
+	if strings.TrimSpace(environment) == "" {
+		return configured, nil
+	}
+	enabled, err := config.ParseBool(strings.TrimSpace(environment), false)
+	if err != nil {
+		return nil, fmt.Errorf("invalid AIRPORTS_OUTPUT_EMOJI value %q", environment)
+	}
+	return &enabled, nil
 }
 
 // emojiEnabled delegates to the shared AI.md PART 7 priority helper.

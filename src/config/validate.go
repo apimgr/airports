@@ -261,7 +261,7 @@ func validateConfig(cfg *ApplicationConfig) {
 		cfg.Server.Database.Pool.MaxIdle = def.Server.Database.Pool.MaxIdle
 	}
 	validateDatabaseDriver(&cfg.Server.Database, def.Server.Database.Driver)
-	validateDatabaseCache(&cfg.Server.Database.Cache, cfg.Server.Database.Driver, def.Server.Database.Cache)
+	validateDatabaseCache(&cfg.Server.Database.Cache, def.Server.Database.Cache)
 
 	if cfg.Server.Cache.PoolSize <= 0 {
 		log.Printf("warning: invalid server.cache.pool_size %d, using default %d",
@@ -344,11 +344,7 @@ func validateDatabaseDriver(cfg *DatabaseConfig, defaultDriver string) {
 	}
 }
 
-func validateDatabaseCache(cfg *DatabaseCacheConfig, driver string, defaults DatabaseCacheConfig) {
-	if cfg.Enabled && driver != "libsql" {
-		log.Printf("warning: server.database.cache.enabled requires the libsql driver, disabling the cache")
-		cfg.Enabled = false
-	}
+func validateDatabaseCache(cfg *DatabaseCacheConfig, defaults DatabaseCacheConfig) {
 	if strings.TrimSpace(cfg.Path) != "" {
 		cfg.Path = strings.TrimSpace(cfg.Path)
 	}
