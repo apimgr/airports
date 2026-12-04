@@ -229,19 +229,21 @@ The public airport UI uses the following project feature components. Their CSS b
 | Component | Block and elements | Variants | States |
 |-----------|-------------------|----------|--------|
 | Public site shell | `.site-header`, `.site-brand`, `.nav-links`, `.nav-link`, `.nav-checkbox`, `.nav-toggle`, `.nav-panel`, `.nav-close`, `.nav-overlay`, `.site-header-actions`, `.site-header-link`, `.theme-toggle-form`, `.theme-button`, `.site-footer`, `.footer-onion`, `.footer-i2p` | collapsed navigation | current page, focus-visible, expanded drawer |
-| Airport card | `.airport-card`, `.airport-header`, `.airport-header-title`, `.airport-name`, `.airport-location`, `.airport-details` | none | hover, focus-visible |
+| Airport card | `.airport-card`, `.airport-header`, `.airport-header-title`, `.airport-name`, `.airport-location`, `.airport-type`, `.airport-details` | none | hover, focus-visible |
 | Airport result | `.airport-result-card`, `.airport-result-header`, `.airport-result-details` | none | hover, focus-visible |
 | Airport detail | `.airport-detail-header`, `.airport-detail-title`, `.airport-detail-subtitle`, `.detail-card`, `.detail-card-title`, `.detail-grid`, `.detail-item`, `.detail-label`, `.detail-value`, `.action-buttons`, `.json-section`, `.json-content` | none | none |
 | Airport map | `.airport-map`, `.map-toolbar`, `.map-heading`, `.map-zoom-controls`, `.map-control`, `.map-canvas`, `.map-canvas-content`, `.map-marker-layer`, `.map-marker`, `.map-attribution`, `.map-error` | none | hidden, active, error |
 | Airport search | `.search-container`, `.search-box`, `.search-box-input`, `.search-box-submit`, `.search-filters`, `.search-filter-input`, `.results-info`, `.results-grid`, `.results-list`, `.search-help` | none | empty, results |
 | GeoIP lookup | `.search-input-group`, `.search-input`, `.result-container`, `.result-card`, `.result-card-title`, `.result-data`, `.airport-item`, `.airport-codes`, `.airport-dist`, `.error-container` | none | hidden, error, results |
 | Dataset statistics | `.stats-grid`, `.stat-card`, `.stat-number`, `.stat-label`, `.countries-section`, `.countries-section-title`, `.countries-grid`, `.country-item`, `.country-code`, `.country-count` | none | hover |
-| Home discovery | `.quick-results`, `.quick-result-item`, `.result-location`, `.node-list` | none | empty, results, hover, focus-visible |
+| Home discovery | `.quick-results`, `.quick-result-item`, `.result-location`, `.node-list`, `.node-list-item` | none | empty, results, hover, focus-visible |
+| Airport pagination | `.pagination` | previous, next | first, middle, last page |
 | Server page shell | `.page-header`, `.page-title`, `.page-lead`, `.section-card`, `.breadcrumb`, `.breadcrumb-link`, `.hub-list`, `.hub-item`, `.hub-link`, `.hub-title`, `.hub-desc` | `container-sm`, `container-md`, `container-lg` | current link, focus-visible, empty |
 | Server information and help | `.info-list`, `.info-label`, `.info-value`, `.feature-list`, `.feature-list-item`, `.feature-enabled`, `.feature-disabled`, `.code-block`, `.code-content`, `.copy-btn` | none | loading, success, error, empty |
 | Preferences and token pages | `.form-group`, `.form-group-label`, `.form-group-help`, `.input`, `.check`, `.check-box`, `.check-label`, `.btn`, `.alert`, `.copy-value`, `.owner-token-page`, `.owner-token-layout`, `.owner-token-card`, `.owner-token-linked`, `.owner-linked-token-list`, `.owner-linked-token`, `.owner-token-actions`, `.owner-token-custom-expiry`, `.owner-token-reveal` | button variants, primary and linked token panels | focus-visible, invalid, success, error, hidden, revealed, confirmation |
 | Privacy, contact, and security pages | `.form-group`, `.input`, `.check`, `.btn`, `.alert`, `.empty-state`, `.empty-state-title`, `.empty-state-message`, `.data-table`, `.table-wrapper` | button variants | invalid, success, error, empty |
 | Interactive API documentation | `.section-card`, `.page-header`, `.page-title`, `.page-lead`, `.alert`, `.code-block`, `.code-content`, `.form-group`, `.input`, `.btn` | Swagger UI and GraphiQL are isolated page tools | loading, ready, error, no-JavaScript fallback |
+| CAPTCHA provider slots | `.g-recaptcha`, `.h-captcha` | provider-specific | unloaded, loaded, error |
 | Health statistics | `.health-stats-grid`, `.health-footer`, `.auto-refresh` | none | none |
 | Shared data lists and tables | `.data-table`, `.data-table-heading`, `.data-table-cell`, `.table-wrapper` | none | empty, one row, many rows, sorted column |
 | Offline page | `.offline-page`, `.offline-card`, `.offline-icon`, `.offline-title`, `.offline-message` | none | offline |
