@@ -522,12 +522,18 @@ never creates or stores application secrets. A cache that has never completed
 a sync is not served. Set `offline_mode: false` to disable cache fallback and
 keep the service in maintenance until the remote database returns.
 
-`DATABASE_DRIVER`, `DATABASE_URL`, and `CACHE_URL` seed the saved connection
-settings on first run only. The URL scheme selects the database driver or
-cache type. Later changes must be made in the configuration files; a different
-environment value is ignored with a warning. `${NAME}` and `${NAME:-default}`
-references written inside configuration strings are expanded on each load and
-are not written back to disk.
+`DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`, and the separate `CACHE_*`
+settings seed saved connections on first run only. The URL scheme selects the
+database driver or cache type; `CACHE_URL` takes precedence over all separate
+cache values. Without a cache URL, `CACHE_HOST` selects Valkey by default, and
+`CACHE_TYPE` can select Valkey, Redis, memory, or none. `CACHE_PORT` defaults
+to `6379`, and `CACHE_DB` defaults to `0`. A Unix socket can be supplied as
+`CACHE_HOST=unix:///run/valkey/valkey.sock`. `CACHE_USER` and `CACHE_PASSWORD`
+set ACL credentials, with the password saved in `secrets.yml`. Later changes
+must be made in the configuration files; a different environment value is
+ignored with a warning. `${NAME}` and `${NAME:-default}` references written
+inside configuration strings are expanded on each load and are not written
+back to disk.
 
 ## Backup and Restore
 
@@ -639,6 +645,7 @@ not a generic "any config key maps to an env var" mapping).
 | `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` does not select one |
 | `DATABASE_URL` | First-run database connection; its URL scheme selects the driver |
 | `CACHE_URL` | First-run cache connection; its URL scheme selects the cache type (`unix://` selects Valkey over a Unix socket) |
+| `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | First-run separate cache settings when `CACHE_URL` is unset; `CACHE_PASSWORD` is saved in `secrets.yml` |
 | `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto`, `yes`/`true`, or `no`/`false`) |
 | `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji setting for each binary (`yes`/`true` or `no`/`false`) |
 | `PID_FILE` | `paths.pid_file` |
