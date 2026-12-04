@@ -744,6 +744,7 @@ func seoVerificationTagViews(verification config.SEOVerificationConfig) []map[st
 // execute failure after headers are sent is logged and returns nil, since the
 // response can no longer be changed.
 func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, page string, status int, data interface{}) error {
+	renderStarted := time.Now()
 	if status == http.StatusOK && r.Method == http.MethodGet && commonhttp.GetFrontendResponseFormat(r) == "json" {
 		apiPath := s.APIBasePath() + r.URL.Path
 		switch page {
@@ -961,6 +962,9 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 			RawQuery: r.URL.RawQuery,
 		}
 		w.Header().Set("Onion-Location", onionURL.String())
+	}
+	if timing := debugTimingFromContext(r.Context()); timing != nil {
+		timing.setRender(time.Since(renderStarted))
 	}
 	w.WriteHeader(status)
 	if _, err := w.Write(body); err != nil {

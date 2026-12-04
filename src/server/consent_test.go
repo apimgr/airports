@@ -103,7 +103,7 @@ func TestHandleServerConsentWritesAnonymizedAuditEvent(t *testing.T) {
 	}
 }
 
-func TestHandleServerConsentUsesTorCircuitIdentity(t *testing.T) {
+func TestHandleServerConsentCircuitIDAloneDoesNotEstablishTorRequest(t *testing.T) {
 	recorder := &ownerTokenAuditRecorder{}
 	s := &Server{config: config.DefaultApplicationConfig(), auditLogger: recorder}
 	r := httptest.NewRequest(http.MethodPost, "/server/consent", strings.NewReader("choice=decline"))
@@ -118,8 +118,8 @@ func TestHandleServerConsentUsesTorCircuitIdentity(t *testing.T) {
 		t.Fatalf("audit events = %d, want 1", len(recorder.events))
 	}
 	line := recorder.events[0]
-	if !strings.Contains(line, `ip="tor:fc00::1234"`) || strings.Contains(line, "127.0.0.1") {
-		t.Errorf("Tor consent event must use the circuit identity, got %q", line)
+	if strings.Contains(line, `ip="tor:fc00::1234"`) {
+		t.Errorf("circuit metadata alone must not classify a Tor request, got %q", line)
 	}
 }
 
@@ -263,7 +263,7 @@ func TestHandleServerCCPAOptOutWithdrawsNonessentialConsent(t *testing.T) {
 	}
 }
 
-func TestCanLoadAnalyticsSuppressesTorTracking(t *testing.T) {
+func TestCanLoadAnalyticsDoesNotSuppressTrackingForCircuitIDAlone(t *testing.T) {
 	cfg := config.DefaultApplicationConfig()
 	cfg.Server.Tracking.Type = "simple"
 	cfg.Server.Tor.OnionAddress = "exampleexampleexampleexampleexampleexampleexampleexample.onion"
@@ -274,8 +274,8 @@ func TestCanLoadAnalyticsSuppressesTorTracking(t *testing.T) {
 	r.AddCookie(consentCookie)
 	r = r.WithContext(context.WithValue(r.Context(), torCircuitContextKey{}, "fc00::1"))
 
-	if scripts, connects := s.trackingCSPSources(r); scripts != "" || connects != "" {
-		t.Errorf("Tor CSP tracking origins = (%q, %q), want both empty", scripts, connects)
+	if scripts, connects := s.trackingCSPSources(r); scripts == "" || connects == "" {
+		t.Errorf("circuit metadata alone must not suppress tracking origins, got (%q, %q)", scripts, connects)
 	}
 	clearnet := httptest.NewRequest(http.MethodGet, "http://airports.example/", nil)
 	clearnet.AddCookie(consentCookie)

@@ -5,6 +5,7 @@ package graphql
 // resolvers.go and with the OpenAPI spec in ../swagger/annotations.go.
 const BaseSchema = `# Airports API GraphQL schema
 type Airport {
+  id: String!
   icao: String
   iata: String
   name: String
@@ -19,6 +20,7 @@ type Airport {
 }
 
 type AirportWithDistance {
+  id: String!
   icao: String
   iata: String
   name: String

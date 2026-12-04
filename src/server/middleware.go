@@ -146,8 +146,9 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	// Country allow/deny-list enforcement per AI.md PART 19 "GeoIP" — a
 	// risk signal only, fails open on missing data/lookup errors, and never
 	// runs ahead of allowlist/blocklist/rate-limit.
-	r.Use(GeoIPMiddlewareWithPolicy(s.geoip, true, s.config.Server.GeoIP.AllowCountries, s.config.Server.GeoIP.DenyCountries,
-		s.config.Server.GeoIP.UnknownBehavior, s.config.Server.GeoIP.TorBehavior))
+	r.Use(geoIPMiddlewareWithPolicyAndTor(s.geoip, true, s.config.Server.GeoIP.AllowCountries, s.config.Server.GeoIP.DenyCountries,
+		s.config.Server.GeoIP.UnknownBehavior, s.config.Server.GeoIP.TorBehavior, s.isTorRequest))
+	r.Use(s.contentRestrictionMiddleware)
 
 	// CORS - configurable, defaults to "*"
 	corsOrigin := "*"

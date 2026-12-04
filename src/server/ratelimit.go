@@ -497,8 +497,12 @@ func (rl *RateLimiter) getLimiter(ip string) *rate.Limiter {
 // allowConfigured applies the route-class bucket and the absolute per-identity
 // ceiling, returning the active limit, remaining requests, and reset time.
 func (rl *RateLimiter) allowConfigured(ip, method, requestPath string, now time.Time) (bool, int, int, time.Time, string) {
+	return rl.allowConfiguredObserved(ip, method, requestPath, now, nil)
+}
+
+func (rl *RateLimiter) allowConfiguredObserved(ip, method, requestPath string, now time.Time, observeDB func(time.Duration)) (bool, int, int, time.Time, string) {
 	if isReportRoute(requestPath) && method == http.MethodPost {
-		return rl.allowConfiguredReports(ip, now)
+		return rl.allowConfiguredReportsObserved(ip, now, observeDB)
 	}
 	class, bucket := "read", rl.read
 	if isHealthRateLimitPath(requestPath) {
@@ -506,7 +510,7 @@ func (rl *RateLimiter) allowConfigured(ip, method, requestPath string, now time.
 	} else if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete {
 		class, bucket = "write", rl.write
 	}
-	return rl.allowConfiguredBucket(ip, class, bucket, now)
+	return rl.allowConfiguredBucketObserved(ip, class, bucket, now, observeDB)
 }
 
 func isReportRoute(requestPath string) bool {
@@ -532,7 +536,7 @@ func isReportRequest(r *http.Request) bool {
 	return r.Method == http.MethodPost && isReportRoute(r.URL.Path)
 }
 
-func (rl *RateLimiter) allowConfiguredReports(identity string, now time.Time) (bool, int, int, time.Time, string) {
+func (rl *RateLimiter) allowConfiguredReportsObserved(identity string, now time.Time, observeDB func(time.Duration)) (bool, int, int, time.Time, string) {
 	minuteWindow := time.Duration(rl.reports.Window) * time.Second
 	burstWindow := time.Duration(rl.reportsBurst.Window) * time.Second
 	minuteKey := rl.rateLimitKey(identity, "reports_minute")
@@ -594,7 +598,11 @@ func (rl *RateLimiter) allowConfiguredReports(identity string, now time.Time) (b
 		rl.mu.Unlock()
 	}
 	if database != nil {
+		started := time.Now()
 		allowed, limit, remaining, reset, limitType, err := rl.allowConfiguredReportsDatabase(database, identity, now)
+		if observeDB != nil {
+			observeDB(time.Since(started))
+		}
 		if err == nil {
 			rl.mirrorReportCounters(identity, now)
 			return allowed, limit, remaining, reset, limitType
@@ -745,6 +753,10 @@ func (rl *RateLimiter) allowConfiguredReportsDatabase(database dbmetrics.Handle,
 }
 
 func (rl *RateLimiter) allowConfiguredBucket(ip, class string, bucket config.RateLimitBucket, now time.Time) (bool, int, int, time.Time, string) {
+	return rl.allowConfiguredBucketObserved(ip, class, bucket, now, nil)
+}
+
+func (rl *RateLimiter) allowConfiguredBucketObserved(ip, class string, bucket config.RateLimitBucket, now time.Time, observeDB func(time.Duration)) (bool, int, int, time.Time, string) {
 	window := time.Duration(bucket.Window) * time.Second
 	rl.mu.Lock()
 	cacheStore, database := rl.cache, rl.db
@@ -783,7 +795,17 @@ func (rl *RateLimiter) allowConfiguredBucket(ip, class string, bucket config.Rat
 		useCounterMirror = true
 	}
 	if database != nil && !externalFallback {
-		allowed, limit, remaining, reset, limitType, err := rl.allowConfiguredDatabase(database, rl.global, ip, class, bucket, window, now, rl.debugLogDB)
+		debugLog := rl.debugLogDB
+		if observeDB != nil {
+			previous := debugLog
+			debugLog = func(query string, args []any, duration time.Duration, rows int64, err error) {
+				observeDB(duration)
+				if previous != nil {
+					previous(query, args, duration, rows, err)
+				}
+			}
+		}
+		allowed, limit, remaining, reset, limitType, err := rl.allowConfiguredDatabase(database, rl.global, ip, class, bucket, window, now, debugLog)
 		if err == nil {
 			rl.mirrorSecurityCounter(ip, class, now)
 			return allowed, limit, remaining, reset, limitType
@@ -1047,6 +1069,7 @@ func (rl *RateLimiter) allowConfiguredDatabase(database dbmetrics.Handle, global
 	remaining := 0
 	reset := now.Add(window)
 	limit := bucket.Requests
+	started := time.Now()
 	err := dbmetrics.Transaction(ctx, database, func(tx *dbmetrics.TransactionHandle) error {
 		classKey := "v1:" + rl.rateLimitKey(ip, class)
 		globalKey := "v1:" + rl.rateLimitKey(ip, "global")
@@ -1074,6 +1097,9 @@ func (rl *RateLimiter) allowConfiguredDatabase(database dbmetrics.Handle, global
 		}
 		return saveRateCounter(tx, ctx, globalKey, globalCounter, now)
 	})
+	if debugLog != nil {
+		debugLog("rate_limit", nil, time.Since(started), 0, err)
+	}
 	if err != nil {
 		return false, 0, 0, time.Time{}, "", err
 	}
@@ -1358,7 +1384,11 @@ func (rl *RateLimiter) MiddlewareWithIdentity(next http.Handler, identityResolve
 			// The failed-auth bucket is already at its threshold. Reject this
 			// request without consuming another route-class attempt.
 		} else if rl.windows != nil {
-			allowed, limit, remaining, reset, limitType = rl.allowConfigured(rateIdentity, r.Method, r.URL.Path, time.Now())
+			var observeDB func(time.Duration)
+			if timing := debugTimingFromContext(r.Context()); timing != nil {
+				observeDB = timing.addDB
+			}
+			allowed, limit, remaining, reset, limitType = rl.allowConfiguredObserved(rateIdentity, r.Method, r.URL.Path, time.Now(), observeDB)
 		} else {
 			limiter := rl.getLimiter(rateIdentity)
 			allowed = limiter.Allow()

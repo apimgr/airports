@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log"
 	"net"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"github.com/apimgr/airports/src/common/i18n"
 	"github.com/apimgr/airports/src/geoip"
 )
+
+type geoIPCountryKey struct{}
 
 // respondGeoBlocked sends the 403 response for a country-blocked IP,
 // following the same content-negotiation and no-detail-leak pattern as
@@ -83,14 +86,19 @@ func GeoIPMiddleware(svc *geoip.GeoIPService, enabled bool, allowCountries, deny
 }
 
 func GeoIPMiddlewareWithPolicy(svc *geoip.GeoIPService, enabled bool, allowCountries, denyCountries []string, unknownBehavior, torBehavior string) func(http.Handler) http.Handler {
+	return geoIPMiddlewareWithPolicyAndTor(svc, enabled, allowCountries, denyCountries, unknownBehavior, torBehavior, nil)
+}
+
+func geoIPMiddlewareWithPolicyAndTor(svc *geoip.GeoIPService, enabled bool, allowCountries, denyCountries []string, unknownBehavior, torBehavior string, isTor func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if TorCircuitID(r) != "" {
+			if isTor != nil && isTor(r) {
 				if enabled && geoIPPolicyDenies("", true, allowCountries, denyCountries, unknownBehavior, torBehavior) && !IsAllowlisted(r.Context()) {
 					log.Printf("security.geoip_blocked: rejected request ip=%s source=tor path=%s", getClientIP(r), r.URL.Path)
 					respondGeoBlocked(w, r)
 					return
 				}
+				r = r.WithContext(context.WithValue(r.Context(), geoIPCountryKey{}, "TOR"))
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -127,6 +135,7 @@ func GeoIPMiddlewareWithPolicy(svc *geoip.GeoIPService, enabled bool, allowCount
 					respondGeoBlocked(w, r)
 					return
 				}
+				r = r.WithContext(context.WithValue(r.Context(), geoIPCountryKey{}, "UNKNOWN"))
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -138,6 +147,7 @@ func GeoIPMiddlewareWithPolicy(svc *geoip.GeoIPService, enabled bool, allowCount
 				return
 			}
 
+			r = r.WithContext(context.WithValue(r.Context(), geoIPCountryKey{}, strings.ToUpper(location.Country)))
 			next.ServeHTTP(w, r)
 		})
 	}

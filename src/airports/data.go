@@ -11,6 +11,7 @@ import (
 
 // Airport represents a single airport's data
 type Airport struct {
+	ID        string  `json:"id"`
 	ICAO      string  `json:"icao"`
 	IATA      string  `json:"iata"`
 	Name      string  `json:"name"`
@@ -37,6 +38,7 @@ type AirportDatabase map[string]Airport
 // AirportIndexes provides fast lookup capabilities
 type AirportIndexes struct {
 	ByICAO    map[string]*Airport
+	ByID      map[string]*Airport
 	ByIATA    map[string][]*Airport
 	ByCity    map[string][]*Airport
 	ByCountry map[string][]*Airport
@@ -79,6 +81,7 @@ func LoadAirports(jsonData []byte) (AirportDatabase, error) {
 func BuildIndexes(airports AirportDatabase) *AirportIndexes {
 	indexes := &AirportIndexes{
 		ByICAO:    make(map[string]*Airport),
+		ByID:      make(map[string]*Airport),
 		ByIATA:    make(map[string][]*Airport),
 		ByCity:    make(map[string][]*Airport),
 		ByCountry: make(map[string][]*Airport),
@@ -91,6 +94,9 @@ func BuildIndexes(airports AirportDatabase) *AirportIndexes {
 
 		// Index by ICAO (primary key)
 		indexes.ByICAO[strings.ToUpper(icao)] = &apt
+		if apt.ID != "" {
+			indexes.ByID[apt.ID] = &apt
+		}
 
 		// Index by IATA (can be empty or duplicate)
 		if apt.IATA != "" {
@@ -118,6 +124,16 @@ func BuildIndexes(airports AirportDatabase) *AirportIndexes {
 	}
 
 	return indexes
+}
+
+// GetByID looks up an airport by its immutable public UUID.
+func (s *AirportDataService) GetByID(id string) (*Airport, error) {
+	s.indexes.mu.RLock()
+	defer s.indexes.mu.RUnlock()
+	if apt, ok := s.indexes.ByID[id]; ok {
+		return apt, nil
+	}
+	return nil, fmt.Errorf("airport not found")
 }
 
 // GetByCode looks up an airport by ICAO or IATA code

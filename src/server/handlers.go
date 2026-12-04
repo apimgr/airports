@@ -25,8 +25,8 @@ func (s *Server) handleGetAirports(w http.ResponseWriter, r *http.Request) {
 	if page < 1 {
 		page = 1
 	}
-	stats := s.airports.Stats()
-	total, _ := stats["total_airports"].(int)
+	all := s.filterAirports(r, s.airports.GetAll(100000, 0))
+	total := len(all)
 
 	// Guard against integer overflow and out-of-range pages: a very large
 	// page value makes (page-1)*limit overflow to a negative int, which would
@@ -36,7 +36,10 @@ func (s *Server) handleGetAirports(w http.ResponseWriter, r *http.Request) {
 	offset := int64(page-1) * int64(limit)
 	results := []*airports.Airport{}
 	if offset >= 0 && offset < int64(total) {
-		results = s.airports.GetAll(limit, int(offset))
+		results = all[int(offset):]
+		if len(results) > limit {
+			results = results[:limit]
+		}
 	}
 	s.respondList(w, http.StatusOK, results, page, limit, total)
 }
@@ -47,7 +50,10 @@ func (s *Server) handleGetAirportsJSON(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", "attachment; filename=airports.json")
 
-	data := s.airports.GetRawData()
+	data := make(airports.AirportDatabase)
+	for _, airport := range s.filterAirports(r, s.airports.GetAll(100000, 0)) {
+		data[airport.ICAO] = *airport
+	}
 	if err := encodeJSON(w, data); err != nil {
 		log.Printf("handleGetAirportsJSON: encode failed: %v", err)
 	}
@@ -62,13 +68,13 @@ func (s *Server) handleGetAirportsCSV(w http.ResponseWriter, r *http.Request) {
 	writer := csv.NewWriter(w)
 
 	// Write header
-	_ = writer.Write([]string{"icao", "iata", "name", "city", "state", "country", "elevation", "lat", "lon", "tz", "type"})
+	_ = writer.Write([]string{"id", "icao", "iata", "name", "city", "state", "country", "elevation", "lat", "lon", "tz", "type"})
 
 	// Write data
-	airports := s.airports.GetAll(100000, 0) // Get all
+	airports := s.filterAirports(r, s.airports.GetAll(100000, 0))
 	for _, a := range airports {
 		_ = writer.Write([]string{
-			a.ICAO, a.IATA, a.Name, a.City, a.State, a.Country,
+			a.ID, a.ICAO, a.IATA, a.Name, a.City, a.State, a.Country,
 			fmt.Sprintf("%d", a.Elevation),
 			fmt.Sprintf("%.6f", a.Lat),
 			fmt.Sprintf("%.6f", a.Lon),
@@ -89,12 +95,13 @@ func (s *Server) handleGetAirportsGeoJSON(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/geo+json")
 	w.Header().Set("Content-Disposition", "attachment; filename=airports.geojson")
 
-	airports := s.airports.GetAll(100000, 0) // Get all
+	airports := s.filterAirports(r, s.airports.GetAll(100000, 0))
 	features := make([]map[string]interface{}, 0, len(airports))
 
 	for _, a := range airports {
 		feature := map[string]interface{}{
 			"type": "Feature",
+			"id":   a.ID,
 			"geometry": map[string]interface{}{
 				"type":        "Point",
 				"coordinates": []float64{a.Lon, a.Lat},
@@ -135,6 +142,10 @@ func (s *Server) handleGetAirportByIdent(w http.ResponseWriter, r *http.Request)
 		s.respondError(w, r, http.StatusNotFound, "NOT_FOUND", "errors.airport_not_found", "ident", ident)
 		return
 	}
+	if s.airportDenied(r, airport) {
+		s.respondError(w, r, http.StatusNotFound, "NOT_FOUND", "errors.airport_not_found", "ident", ident)
+		return
+	}
 
 	s.respondItem(w, http.StatusOK, airport)
 }
@@ -151,7 +162,8 @@ func (s *Server) handleSearchAirports(w http.ResponseWriter, r *http.Request) {
 	if page < 1 {
 		page = 1
 	}
-	total := s.airports.SearchCount(query)
+	all := s.filterAirports(r, s.airports.Search(query, 100000, 0))
+	total := len(all)
 
 	// Guard against integer overflow and out-of-range pages: a very large
 	// page value makes (page-1)*limit overflow to a negative int, which would
@@ -161,7 +173,10 @@ func (s *Server) handleSearchAirports(w http.ResponseWriter, r *http.Request) {
 	offset := int64(page-1) * int64(limit)
 	results := []*airports.Airport{}
 	if offset >= 0 && offset < int64(total) {
-		results = s.airports.Search(query, limit, int(offset))
+		results = all[int(offset):]
+		if len(results) > limit {
+			results = results[:limit]
+		}
 	}
 	s.respondList(w, http.StatusOK, results, page, limit, total)
 }
@@ -227,7 +242,10 @@ func (s *Server) handleNearbyAirports(w http.ResponseWriter, r *http.Request) {
 	units := airports.ParseUnits(unitsParam)
 
 	// Get airports with distance information
-	airportsWithDist := s.airports.GetNearbyWithDistance(lat, lon, radius, limit, units)
+	airportsWithDist := s.filterNearbyAirports(r, s.airports.GetNearbyWithDistance(lat, lon, radius, 100000, units))
+	if len(airportsWithDist) > limit {
+		airportsWithDist = airportsWithDist[:limit]
+	}
 
 	// Convert radius for display
 	displayRadius, radiusUnit := airports.ConvertDistance(radius, units)
@@ -272,7 +290,10 @@ func (s *Server) handleNearbyAirportsText(w http.ResponseWriter, r *http.Request
 		radius = 500
 	}
 
-	airportsWithDist := s.airports.GetNearbyWithDistance(lat, lon, radius, 20, "metric")
+	airportsWithDist := s.filterNearbyAirports(r, s.airports.GetNearbyWithDistance(lat, lon, radius, 100000, "metric"))
+	if len(airportsWithDist) > 20 {
+		airportsWithDist = airportsWithDist[:20]
+	}
 
 	var sb strings.Builder
 	_, _ = fmt.Fprintf(&sb, "Nearby airports (%.1f km from %.4f, %.4f)\n\n", radius, lat, lon)
@@ -303,7 +324,7 @@ func (s *Server) handleBBoxAirports(w http.ResponseWriter, r *http.Request) {
 	minLon := bound("lon_min", "minLon")
 	maxLon := bound("lon_max", "maxLon")
 
-	results := s.airports.GetInBoundingBox(minLat, maxLat, minLon, maxLon)
+	results := s.filterAirports(r, s.airports.GetInBoundingBox(minLat, maxLat, minLon, maxLon))
 
 	s.respondItem(w, http.StatusOK, map[string]interface{}{
 		"data":  results,
@@ -325,7 +346,10 @@ func (s *Server) handleAutocomplete(w http.ResponseWriter, r *http.Request) {
 		limit = 10
 	}
 
-	results := s.airports.Search(query, limit, 0)
+	results := s.filterAirports(r, s.airports.Search(query, 100000, 0))
+	if len(results) > limit {
+		results = results[:limit]
+	}
 
 	s.respondItem(w, http.StatusOK, map[string]interface{}{
 		"suggestions": results,
@@ -447,7 +471,10 @@ func (s *Server) handleGeoIPNearbyAirports(w http.ResponseWriter, r *http.Reques
 	units := airports.ParseUnits(unitsParam)
 
 	// Find nearby airports with distance
-	airportsNearby := s.airports.GetNearbyWithDistance(location.Latitude, location.Longitude, radius, limit, units)
+	airportsNearby := s.filterNearbyAirports(r, s.airports.GetNearbyWithDistance(location.Latitude, location.Longitude, radius, 100000, units))
+	if len(airportsNearby) > limit {
+		airportsNearby = airportsNearby[:limit]
+	}
 
 	// Convert radius for display
 	displayRadius, radiusUnit := airports.ConvertDistance(radius, units)

@@ -372,7 +372,7 @@ func TestHandleGetAirportsExports(t *testing.T) {
 		if !strings.Contains(w.Header().Get("Content-Disposition"), "airports.csv") {
 			t.Errorf("Content-Disposition = %q, want it to mention airports.csv", w.Header().Get("Content-Disposition"))
 		}
-		if !strings.HasPrefix(w.Body.String(), "icao,iata,name,city,state,country,elevation,lat,lon,tz,type\n") {
+		if !strings.HasPrefix(w.Body.String(), "id,icao,iata,name,city,state,country,elevation,lat,lon,tz,type\n") {
 			t.Errorf("CSV export header does not include type: %q", w.Body.String()[:min(len(w.Body.String()), 120)])
 		}
 	})
@@ -605,7 +605,7 @@ func TestHandleSecurityTxt(t *testing.T) {
 	}
 }
 
-func TestHandleSecurityTxtTorUsesOnlyTorContact(t *testing.T) {
+func TestHandleSecurityTxtCircuitIDAloneDoesNotUseTorContact(t *testing.T) {
 	s := newTestServer(t)
 	s.config.Server.Tor.OnionAddress = "exampleexampleexampleexampleexampleexampleexampleexample.onion"
 	s.config.Server.Tor.ContactEmail = "onion@example.onion"
@@ -616,11 +616,11 @@ func TestHandleSecurityTxtTorUsesOnlyTorContact(t *testing.T) {
 	s.handleSecurityTxt(w, r)
 
 	body := w.Body.String()
-	if !strings.Contains(body, "Contact: mailto:onion@example.onion") {
-		t.Errorf("Tor security.txt missing Tor contact: %q", body)
+	if strings.Contains(body, "Contact: mailto:onion@example.onion") {
+		t.Errorf("circuit metadata without an active onion address selected Tor contact: %q", body)
 	}
-	if strings.Contains(body, "clearnet@example.com") || strings.Contains(body, "Preferred-Languages:") {
-		t.Errorf("Tor security.txt leaked clearnet contact or language preference: %q", body)
+	if !strings.Contains(body, "clearnet@example.com") || !strings.Contains(body, "Preferred-Languages:") {
+		t.Errorf("clearnet security.txt omitted configured contact or language preference: %q", body)
 	}
 }
 

@@ -418,6 +418,14 @@ empty by default. Unknown-location and Tor requests are allowed unless their
 respective behavior is set to `deny`. Presets and per-country content
 restrictions are operator-authored and empty by default.
 
+Content restriction entries use immutable public record IDs, such as
+`airport:01a21a4d-4000-76ad-8874-ae2b0b8d0b9d`. Airport IDs are UUIDv7 values
+derived from the stable OurAirports source ID; the embedded source join key is
+never returned by the API. A matching country, `UNKNOWN`, or `TOR` selector
+omits the designated airport from pages, API reads, GraphQL reads, and data
+exports. Lookup failures and private addresses do not apply content
+restrictions.
+
 `web.headers.honor_dnt` defaults to `false`. When enabled, `DNT: 1` is honored
 as a privacy opt-out for the request. `Sec-GPC: 1` is always honored.
 

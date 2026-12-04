@@ -10,9 +10,9 @@ import (
 // fixtureJSON is a minimal inline airport dataset used to build a real
 // *airports.AirportDataService without touching the network or the filesystem.
 const fixtureJSON = `{
-	"KJFK": {"icao":"KJFK","iata":"JFK","name":"John F Kennedy Intl","city":"New York","state":"NY","country":"US","elevation":13,"lat":40.6398,"lon":-73.7789,"tz":"America/New_York"},
-	"KLAX": {"icao":"KLAX","iata":"LAX","name":"Los Angeles Intl","city":"Los Angeles","state":"CA","country":"US","elevation":125,"lat":33.9425,"lon":-118.4081,"tz":"America/Los_Angeles"},
-	"EGLL": {"icao":"EGLL","iata":"LHR","name":"London Heathrow","city":"London","state":"","country":"GB","elevation":83,"lat":51.4700,"lon":-0.4543,"tz":"Europe/London"}
+	"KJFK": {"id":"01a21a4d-4000-76ad-8874-ae2b0b8d0b9d","icao":"KJFK","iata":"JFK","name":"John F Kennedy Intl","city":"New York","state":"NY","country":"US","elevation":13,"lat":40.6398,"lon":-73.7789,"tz":"America/New_York"},
+	"KLAX": {"id":"01a21a4d-4000-7cba-9ffe-6800c3724ed8","icao":"KLAX","iata":"LAX","name":"Los Angeles Intl","city":"Los Angeles","state":"CA","country":"US","elevation":125,"lat":33.9425,"lon":-118.4081,"tz":"America/Los_Angeles"},
+	"EGLL": {"id":"01a21a4d-4000-7c9f-8bd8-a4f8f438da23","icao":"EGLL","iata":"LHR","name":"London Heathrow","city":"London","state":"","country":"GB","elevation":83,"lat":51.4700,"lon":-0.4543,"tz":"Europe/London"}
 }`
 
 // newTestServer builds a fully-wired *Server backed by the fixture dataset

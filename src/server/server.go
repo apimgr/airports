@@ -774,11 +774,28 @@ func (s *Server) isOverlayRequest(r *http.Request) bool {
 	return s.isTorRequest(r) || s.isI2PRequest(r)
 }
 
-// isTorRequest recognizes only a request accepted by the dedicated Tor
-// backend listener with validated PROXY-protocol circuit metadata. Host is
-// client-controlled and must never establish Tor identity.
+// isTorRequest identifies requests addressed to the active Tor hidden service
+// after trusted proxy resolution.
 func (s *Server) isTorRequest(r *http.Request) bool {
-	return TorCircuitID(r) != ""
+	if s == nil || r == nil || s.tor == nil {
+		return false
+	}
+	return torHostMatches(r.Host, s.tor.OnionAddress())
+}
+
+func torHostMatches(requestHost, onionAddress string) bool {
+	requestHost = strings.TrimSpace(requestHost)
+	onionAddress = strings.TrimSpace(onionAddress)
+	if requestHost == "" || onionAddress == "" {
+		return false
+	}
+	if host, _, err := net.SplitHostPort(requestHost); err == nil {
+		requestHost = host
+	}
+	if host, _, err := net.SplitHostPort(onionAddress); err == nil {
+		onionAddress = host
+	}
+	return strings.EqualFold(strings.TrimSuffix(requestHost, "."), strings.TrimSuffix(onionAddress, "."))
 }
 
 // stripDefaultPort removes the scheme's default port (:80 for http, :443 for

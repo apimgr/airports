@@ -14,6 +14,7 @@ import (
 	"github.com/apimgr/airports/src/common/i18n"
 	"github.com/apimgr/airports/src/scheduler"
 	"github.com/google/uuid"
+	"golang.org/x/text/language"
 )
 
 // validateConfig validates configuration and returns errors for invalid
@@ -215,6 +216,7 @@ func validateConfig(cfg *ApplicationConfig) {
 			*behavior = value
 		}
 	}
+	cfg.Server.GeoIP.ContentRestrictions = validateGeoIPContentRestrictions(cfg.Server.GeoIP.ContentRestrictions)
 	validateSchedulerSchedules(&cfg.Server.Scheduler.Tasks, def.Server.Scheduler.Tasks)
 	validateDiskLowConfig(&cfg.Server.Notifications.DiskLow, def.Server.Notifications.DiskLow)
 	validateDatabaseErrorConfig(&cfg.Server.Notifications.DatabaseError, def.Server.Notifications.DatabaseError)
@@ -304,6 +306,30 @@ func validateConfig(cfg *ApplicationConfig) {
 			msg.Type = "info"
 		}
 	}
+}
+
+func validateGeoIPContentRestrictions(restrictions map[string][]string) map[string][]string {
+	validated := make(map[string][]string, len(restrictions))
+	for selector, ids := range restrictions {
+		selector = strings.ToUpper(strings.TrimSpace(selector))
+		if selector != "UNKNOWN" && selector != "TOR" {
+			region, err := language.ParseRegion(selector)
+			if err != nil || !region.IsCountry() || region.String() != selector {
+				log.Printf("warning: invalid server.geoip.content_restrictions selector %q, ignoring", selector)
+				continue
+			}
+		}
+		for _, id := range ids {
+			resourceType, canonicalID, ok := strings.Cut(id, ":")
+			parsedID, err := uuid.Parse(canonicalID)
+			if !ok || resourceType != "airport" || err != nil || parsedID.Version() != uuid.Version(7) || parsedID.Variant() != uuid.RFC4122 || parsedID.String() != canonicalID {
+				log.Printf("warning: invalid server.geoip.content_restrictions record ID for selector %q, ignoring", selector)
+				continue
+			}
+			validated[selector] = append(validated[selector], id)
+		}
+	}
+	return validated
 }
 
 func validateDatabaseDriver(cfg *DatabaseConfig, defaultDriver string) {

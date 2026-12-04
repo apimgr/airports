@@ -119,6 +119,11 @@
           "icao": {
             "type": "string"
           },
+          "id": {
+            "description": "Immutable public airport identifier",
+            "format": "uuid",
+            "type": "string"
+          },
           "lat": {
             "format": "double",
             "type": "number"
@@ -142,6 +147,7 @@
           }
         },
         "required": [
+          "id",
           "icao",
           "iata",
           "name",

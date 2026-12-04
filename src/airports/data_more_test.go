@@ -51,6 +51,21 @@ func TestGetByCodeNotFound(t *testing.T) {
 	}
 }
 
+func TestGetByID(t *testing.T) {
+	const id = "01a21a4d-4000-76ad-8874-ae2b0b8d0b9d"
+	svc, err := NewAirportDataService([]byte(`{"KJFK":{"id":"` + id + `","icao":"KJFK","name":"John F Kennedy"}}`))
+	if err != nil {
+		t.Fatalf("NewAirportDataService: %v", err)
+	}
+	airport, err := svc.GetByID(id)
+	if err != nil || airport.ID != id {
+		t.Fatalf("GetByID(%q) = %#v, %v", id, airport, err)
+	}
+	if _, err := svc.GetByID("missing"); err == nil {
+		t.Fatal("GetByID with an unknown ID succeeded")
+	}
+}
+
 func TestSearchEmptyQuery(t *testing.T) {
 	svc, err := NewAirportDataService(testAirportsJSON)
 	if err != nil {

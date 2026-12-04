@@ -1,5 +1,6 @@
 # Airports API GraphQL schema
 "Public data described by the Airport GraphQL type." type Airport {
+  "Value selected from the id GraphQL field." id: String!
   "Value selected from the icao GraphQL field." icao: String
   "Value selected from the iata GraphQL field." iata: String
   "Value selected from the name GraphQL field." name: String
@@ -14,6 +15,7 @@
 }
 
 "Public data described by the AirportWithDistance GraphQL type." type AirportWithDistance {
+  "Value selected from the id GraphQL field." id: String!
   "Value selected from the icao GraphQL field." icao: String
   "Value selected from the iata GraphQL field." iata: String
   "Value selected from the name GraphQL field." name: String

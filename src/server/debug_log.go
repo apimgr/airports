@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/apimgr/airports/src/config"
@@ -28,6 +30,8 @@ func (s *Server) debugMiddleware(next http.Handler) http.Handler {
 		}
 
 		started := time.Now()
+		timing := &requestDebugTiming{}
+		r = r.WithContext(context.WithValue(r.Context(), debugTimingContextKey{}, timing))
 		var body []byte
 		s.configMu.RLock()
 		var debugConfig config.DebugConfig
@@ -43,6 +47,7 @@ func (s *Server) debugMiddleware(next http.Handler) http.Handler {
 
 		wrapped := &debugResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		wrapped.started = started
+		wrapped.timing = timing
 		if debugConfig.LogBodies {
 			wrapped.bodyLimit = debugBodyLogLimit(debugConfig.MaxBodyLogSize)
 		}
@@ -66,6 +71,46 @@ func (s *Server) debugMiddleware(next http.Handler) http.Handler {
 			slog.Debug("http response body", attrs...)
 		}
 	})
+}
+
+type debugTimingContextKey struct{}
+
+type requestDebugTiming struct {
+	mu     sync.Mutex
+	db     time.Duration
+	render time.Duration
+}
+
+func debugTimingFromContext(ctx context.Context) *requestDebugTiming {
+	timing, _ := ctx.Value(debugTimingContextKey{}).(*requestDebugTiming)
+	return timing
+}
+
+func (timing *requestDebugTiming) addDB(duration time.Duration) {
+	if timing == nil || duration < 0 {
+		return
+	}
+	timing.mu.Lock()
+	timing.db += duration
+	timing.mu.Unlock()
+}
+
+func (timing *requestDebugTiming) setRender(duration time.Duration) {
+	if timing == nil || duration < 0 {
+		return
+	}
+	timing.mu.Lock()
+	timing.render += duration
+	timing.mu.Unlock()
+}
+
+func (timing *requestDebugTiming) durations() (time.Duration, time.Duration) {
+	if timing == nil {
+		return 0, 0
+	}
+	timing.mu.Lock()
+	defer timing.mu.Unlock()
+	return timing.db, timing.render
 }
 
 func (s *Server) debugLog(r *http.Request, status int, duration time.Duration, size int) {
@@ -118,6 +163,7 @@ func (s *Server) debugOptionEnabled(enabled func(config.DebugConfig) bool) bool 
 type debugResponseWriter struct {
 	http.ResponseWriter
 	started       time.Time
+	timing        *requestDebugTiming
 	status        int
 	size          int
 	bodyLimit     int64
@@ -135,7 +181,11 @@ func (w *debugResponseWriter) setServerTiming() {
 	if w.started.IsZero() || w.Header().Get("Server-Timing") != "" {
 		return
 	}
-	w.Header().Set("Server-Timing", "total;dur="+strconv.FormatFloat(float64(time.Since(w.started))/float64(time.Millisecond), 'f', 1, 64))
+	db, render := w.timing.durations()
+	format := func(duration time.Duration) string {
+		return strconv.FormatFloat(float64(duration)/float64(time.Millisecond), 'f', 1, 64)
+	}
+	w.Header().Set("Server-Timing", "db;dur="+format(db)+", render;dur="+format(render)+", total;dur="+format(time.Since(w.started)))
 }
 
 func (w *debugResponseWriter) Write(data []byte) (int, error) {

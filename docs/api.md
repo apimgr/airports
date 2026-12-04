@@ -115,7 +115,7 @@ All JSON API responses use the canonical envelope:
 
 ## Airport Endpoints
 
-Airport records include the OurAirports facility `type` (`small_airport`, `medium_airport`, or `large_airport`). The `tz` field is optional and omitted when the timezone mapping has no matching identifier. The embedded provenance `source` key is not part of API responses.
+Airport records include an immutable UUIDv7 `id`, derived stably from the pinned OurAirports source record. The embedded source join key and provenance `source` field are not part of API responses. Records include the OurAirports facility `type` (`small_airport`, `medium_airport`, or `large_airport`). The `tz` field is optional and omitted when the timezone mapping has no matching identifier.
 
 ### Get All Airports
 
@@ -133,6 +133,7 @@ GET /api/{api_version}/airports
   "ok": true,
   "data": [
     {
+      "id": "01a21a4d-4000-76ad-8874-ae2b0b8d0b9d",
       "icao": "KJFK",
       "iata": "JFK",
       "name": "John F Kennedy International Airport",
@@ -155,7 +156,7 @@ GET /api/{api_version}/airports
 }
 ```
 
-The CSV export columns are `icao,iata,name,city,state,country,elevation,lat,lon,tz,type`; `tz` is blank when unavailable. GeoJSON uses `properties.type` and includes `properties.timezone` only when a timezone is available.
+The CSV export columns are `id,icao,iata,name,city,state,country,elevation,lat,lon,tz,type`; `tz` is blank when unavailable. GeoJSON uses the airport UUID as each feature's `id`, uses `properties.type`, and includes `properties.timezone` only when a timezone is available.
 
 ### Get Airport by Code
 
@@ -172,6 +173,7 @@ GET /api/{api_version}/airports/{ident}.txt
 {
   "ok": true,
   "data": {
+    "id": "01a21a4d-4000-76ad-8874-ae2b0b8d0b9d",
     "icao": "KJFK",
     "iata": "JFK",
     "name": "John F Kennedy International Airport",
@@ -623,6 +625,7 @@ and the failed field is `null`.
 ```graphql
 query {
   airport(ident: "KJFK") {
+    id
     icao
     iata
     name

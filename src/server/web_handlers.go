@@ -40,8 +40,8 @@ func (s *Server) handleAirportList(w http.ResponseWriter, r *http.Request) {
 	if err != nil || page < 1 {
 		page = 1
 	}
-	stats := s.airports.Stats()
-	total, _ := stats["total_airports"].(int)
+	all := s.filterAirports(r, s.airports.GetAll(100000, 0))
+	total := len(all)
 	maxPage := (total + limit - 1) / limit
 	if maxPage == 0 {
 		maxPage = 1
@@ -49,7 +49,15 @@ func (s *Server) handleAirportList(w http.ResponseWriter, r *http.Request) {
 	if page > maxPage {
 		page = maxPage
 	}
-	items := s.airports.GetAll(limit, (page-1)*limit)
+	start := (page - 1) * limit
+	items := []*airports.Airport{}
+	if start < len(all) {
+		end := start + limit
+		if end > len(all) {
+			end = len(all)
+		}
+		items = all[start:end]
+	}
 	s.renderTemplate(w, r, "airport_list", map[string]interface{}{
 		"Title": i18n.TranslateText(i18n.FromContext(r.Context()), "airport_list.title"), "Airports": items, "Page": page, "Limit": limit,
 		"Total": total, "Pages": maxPage, "HasPrevious": page > 1, "HasNext": page < maxPage,
@@ -70,7 +78,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	var results []*airports.Airport
 
 	if query != "" {
-		results = s.airports.Search(query, limit, 0)
+		results = s.filterAirports(r, s.airports.Search(query, 100000, 0))
+		if len(results) > limit {
+			results = results[:limit]
+		}
 	}
 
 	data := map[string]interface{}{
@@ -118,7 +129,7 @@ func (s *Server) handleNearby(w http.ResponseWriter, r *http.Request) {
 		}
 		if valid && values[0] >= -90 && values[1] <= 90 && values[0] <= values[1] &&
 			values[2] >= -180 && values[3] <= 180 && values[2] <= values[3] {
-			results := s.airports.GetInBoundingBox(values[0], values[1], values[2], values[3])
+			results := s.filterAirports(r, s.airports.GetInBoundingBox(values[0], values[1], values[2], values[3]))
 			total := len(results)
 			limit := 100
 			if limitStr != "" {
@@ -157,7 +168,10 @@ func (s *Server) handleNearby(w http.ResponseWriter, r *http.Request) {
 				limit = 100
 			}
 			units := airports.ParseUnits(unitsParam)
-			airportsNearby := s.airports.GetNearbyWithDistance(lat, lon, radius, limit, units)
+			airportsNearby := s.filterNearbyAirports(r, s.airports.GetNearbyWithDistance(lat, lon, radius, 100000, units))
+			if len(airportsNearby) > limit {
+				airportsNearby = airportsNearby[:limit]
+			}
 			displayRadius, radiusUnit := airports.ConvertDistance(radius, units)
 			data["Lat"] = lat
 			data["Lon"] = lon
@@ -180,6 +194,10 @@ func (s *Server) handleAirportDetail(w http.ResponseWriter, r *http.Request) {
 
 	airport, err := s.airports.GetByCode(code)
 	if err != nil {
+		s.renderErrorPage(w, r, http.StatusNotFound)
+		return
+	}
+	if s.airportDenied(r, airport) {
 		s.renderErrorPage(w, r, http.StatusNotFound)
 		return
 	}

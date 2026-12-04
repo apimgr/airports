@@ -4,8 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestReadFile_Existing(t *testing.T) {
@@ -69,6 +73,10 @@ func TestAirportDatasetHasCurrentProvenance(t *testing.T) {
 		Records           int    `json:"records"`
 		TimezoneRecords   int    `json:"timezone_records"`
 		AirportJSONSHA256 string `json:"airport_json_sha256"`
+		PublicIDMapping   struct {
+			Version string `json:"mapping_version"`
+			Epoch   string `json:"mapping_epoch"`
+		} `json:"public_id_mapping"`
 	}
 	var provenance struct {
 		AirportSource struct {
@@ -96,9 +104,11 @@ func TestAirportDatasetHasCurrentProvenance(t *testing.T) {
 		t.Fatalf("embedded airport data SHA-256 = %s, provenance records %s", got, provenance.Transformation.AirportJSONSHA256)
 	}
 	type record struct {
-		Type   string `json:"type"`
-		TZ     string `json:"tz"`
-		Source string `json:"source"`
+		ID       string `json:"id"`
+		SourceID int64  `json:"source_id"`
+		Type     string `json:"type"`
+		TZ       string `json:"tz"`
+		Source   string `json:"source"`
 	}
 	var records map[string]record
 	if err := json.Unmarshal(AirportsJSON, &records); err != nil {
@@ -111,7 +121,42 @@ func TestAirportDatasetHasCurrentProvenance(t *testing.T) {
 		t.Fatalf("provenance record count = %d, want %d", provenance.Transformation.Records, len(records))
 	}
 	timezoneRecords := 0
+	publicIDs := make(map[string]struct{}, len(records))
+	sourceIDs := make(map[int64]struct{}, len(records))
 	for ident, airport := range records {
+		parsedID, err := uuid.Parse(airport.ID)
+		if err != nil || parsedID.Version() != uuid.Version(7) || parsedID.Variant() != uuid.RFC4122 {
+			t.Errorf("%s has invalid public UUIDv7 %q", ident, airport.ID)
+		}
+		if _, exists := publicIDs[airport.ID]; exists {
+			t.Errorf("%s has duplicate public ID %q", ident, airport.ID)
+		}
+		publicIDs[airport.ID] = struct{}{}
+		if airport.SourceID <= 0 {
+			t.Errorf("%s has invalid internal source ID %d", ident, airport.SourceID)
+		}
+		if _, exists := sourceIDs[airport.SourceID]; exists {
+			t.Errorf("%s has duplicate internal source ID %d", ident, airport.SourceID)
+		}
+		sourceIDs[airport.SourceID] = struct{}{}
+		mappingEpoch, err := time.Parse(time.RFC3339, provenance.Transformation.PublicIDMapping.Epoch)
+		if err != nil {
+			t.Fatalf("parse public ID mapping epoch: %v", err)
+		}
+		idDigest := sha256.Sum256([]byte(provenance.Transformation.PublicIDMapping.Version + ":" + strconv.FormatInt(airport.SourceID, 10)))
+		expectedID := make([]byte, 16)
+		timestamp := mappingEpoch.UnixMilli()
+		for index := 5; index >= 0; index-- {
+			expectedID[index] = byte(timestamp)
+			timestamp >>= 8
+		}
+		expectedID[6] = 0x70 | (idDigest[0] & 0x0f)
+		expectedID[7] = idDigest[1]
+		expectedID[8] = 0x80 | (idDigest[2] & 0x3f)
+		copy(expectedID[9:], idDigest[3:10])
+		if string(expectedID) != string(parsedID[:]) {
+			t.Errorf("%s public ID %q does not match the provenance mapping", ident, airport.ID)
+		}
 		if airport.Type != "small_airport" && airport.Type != "medium_airport" && airport.Type != "large_airport" {
 			t.Errorf("%s has excluded airport type %q", ident, airport.Type)
 		}
@@ -127,6 +172,9 @@ func TestAirportDatasetHasCurrentProvenance(t *testing.T) {
 		if airport.TZ != "" {
 			timezoneRecords++
 		}
+	}
+	if provenance.Transformation.PublicIDMapping.Version == "" || provenance.Transformation.PublicIDMapping.Epoch == "" {
+		t.Fatal("airport provenance is missing the stable public ID mapping version or epoch")
 	}
 	if provenance.Transformation.TimezoneRecords != timezoneRecords {
 		t.Fatalf("provenance timezone record count = %d, want %d", provenance.Transformation.TimezoneRecords, timezoneRecords)

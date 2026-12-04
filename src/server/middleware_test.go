@@ -155,7 +155,7 @@ func TestRedactSecurityReportTokenMiddleware(t *testing.T) {
 	}
 }
 
-func TestSecurityHeadersTorHTTPSemantics(t *testing.T) {
+func TestSecurityHeadersDoNotTreatCircuitIDAsTorWithoutActiveOnion(t *testing.T) {
 	s := newTestServer(t)
 	s.config.Server.Tor.OnionAddress = "exampleexampleexampleexampleexampleexampleexampleexample.onion"
 	r := httptest.NewRequest(http.MethodGet, "http://exampleexampleexampleexampleexampleexampleexampleexample.onion/", nil)
@@ -170,17 +170,17 @@ func TestSecurityHeadersTorHTTPSemantics(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))).ServeHTTP(w, r)
 
-	if got := w.Header().Get("Strict-Transport-Security"); got != "" {
-		t.Errorf("HSTS = %q, want omitted for Tor", got)
+	if got := w.Header().Get("Strict-Transport-Security"); got == "" {
+		t.Error("active TLS request without an active onion address must retain HSTS")
 	}
-	if got := w.Header().Get("Content-Security-Policy"); strings.Contains(got, "upgrade-insecure-requests") {
-		t.Errorf("CSP = %q, want no insecure-request upgrade for Tor", got)
+	if got := w.Header().Get("Content-Security-Policy"); !strings.Contains(got, "upgrade-insecure-requests") {
+		t.Errorf("CSP = %q, want clearnet insecure-request upgrade", got)
 	}
-	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, "http://exampleexample") {
-		t.Errorf("Reporting-Endpoints = %q, want the HTTP onion origin", got)
+	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, "https://localhost") {
+		t.Errorf("Reporting-Endpoints = %q, want the configured clearnet origin", got)
 	}
-	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, `nel="http://exampleexample`) {
-		t.Errorf("Reporting-Endpoints = %q, want a dedicated NEL endpoint", got)
+	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, `nel="https://localhost`) {
+		t.Errorf("Reporting-Endpoints = %q, want a dedicated clearnet NEL endpoint", got)
 	}
 	if got := w.Header().Get("NEL"); !strings.Contains(got, `"report_to":"nel"`) {
 		t.Errorf("NEL = %q, want report_to=nel", got)

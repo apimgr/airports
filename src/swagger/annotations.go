@@ -279,8 +279,9 @@ func BuildSpec(version, apiVersion string, lang string, baseURL ...string) map[s
 				},
 				"Airport": map[string]interface{}{
 					"type":     "object",
-					"required": []string{"icao", "iata", "name", "city", "state", "country", "elevation", "lat", "lon", "type"},
+					"required": []string{"id", "icao", "iata", "name", "city", "state", "country", "elevation", "lat", "lon", "type"},
 					"properties": map[string]interface{}{
+						"id":        map[string]string{"type": "string", "format": "uuid", "description": "Immutable public airport identifier"},
 						"icao":      map[string]string{"type": "string"},
 						"iata":      map[string]string{"type": "string"},
 						"name":      map[string]string{"type": "string"},

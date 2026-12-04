@@ -68,7 +68,7 @@ The server operator uses local configuration files and the CLI (`airports --serv
 
 | Field | Type | Sensitivity |
 |-------|------|-------------|
-| `id` | string | Public |
+| `id` | string — immutable UUIDv7 public identifier, stably mapped from the pinned OurAirports source record | Public |
 | `ident` | string — ICAO code | Public |
 | `iata_code` | string | Public |
 | `name` | string | Public |
@@ -87,7 +87,7 @@ The server operator uses local configuration files and the CLI (`airports --serv
 | `wikipedia_link` | string — URL | Public |
 | `tz` | optional string — IANA timezone identifier when a source match exists | Public |
 
-Airport records contain no PII. A caller's IP-derived GeoIP result is sensitive location data: it is returned only to that caller to find nearby airports and is never logged or stored.
+Airport records contain no PII. The source-record join key is embedded for dataset refreshes and is not exposed by the public model. A caller's IP-derived GeoIP result is sensitive location data: it is returned only to that caller to find nearby airports and is never logged or stored.
 
 ### Trust boundaries & external services
 

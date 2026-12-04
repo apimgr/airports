@@ -39,6 +39,15 @@
     "timezone_join": "OurAirports ident to mwgg/Airports object key; empty when unmatched",
     "records": 48069,
     "timezone_records": 24581,
-    "airport_json_sha256": "e53861563ca165cd38c57613310f133115ed61f638b81f20e3860c7e8966e551"
+    "airport_json_sha256": "2fa4833519cd09d35286070f61fe93bf32a072928fdb36fe4ec76605e0be6e9d",
+    "public_id_mapping": {
+      "field": "id",
+      "format": "UUIDv7",
+      "source_key": "OurAirports airports.csv id",
+      "source_id_field": "source_id in the embedded dataset; not exposed by the public model",
+      "mapping_version": "apimgr/airports/ourairports-id/v1",
+      "mapping_epoch": "2026-11-27T00:00:00Z",
+      "derivation": "The UUIDv7 timestamp is the fixed mapping epoch. The 74 random bits are the first 74 bits of SHA-256 over the UTF-8 string apimgr/airports/ourairports-id/v1:<source_id>, placed per RFC 9562. The source snapshot and retrieval date are not inputs, so an existing source ID retains its public UUID across dataset refreshes."
+    }
   }
 }

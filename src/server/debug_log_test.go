@@ -23,12 +23,18 @@ func TestDebugLogRedactsSensitiveQueryAndRefererValues(t *testing.T) {
 
 func TestDebugResponseWriterEmitsServerTiming(t *testing.T) {
 	response := httptest.NewRecorder()
-	writer := &debugResponseWriter{ResponseWriter: response, status: http.StatusOK, started: time.Now().Add(-time.Millisecond)}
+	timing := &requestDebugTiming{}
+	timing.addDB(1500 * time.Microsecond)
+	timing.setRender(2500 * time.Microsecond)
+	writer := &debugResponseWriter{ResponseWriter: response, status: http.StatusOK, started: time.Now().Add(-time.Millisecond), timing: timing}
 	if _, err := writer.Write([]byte("ok")); err != nil {
 		t.Fatalf("Write() error = %v", err)
 	}
-	if got := response.Header().Get("Server-Timing"); !strings.HasPrefix(got, "total;dur=") {
-		t.Fatalf("Server-Timing = %q, want total duration", got)
+	got := response.Header().Get("Server-Timing")
+	for _, component := range []string{"db;dur=1.5", "render;dur=2.5", "total;dur="} {
+		if !strings.Contains(got, component) {
+			t.Errorf("Server-Timing = %q, missing %q", got, component)
+		}
 	}
 }
 

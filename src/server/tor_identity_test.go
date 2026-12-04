@@ -42,6 +42,25 @@ func TestOnionHostAloneDoesNotEstablishTorIdentity(t *testing.T) {
 	s.config.Server.Tor.OnionAddress = "service.onion"
 	r := httptest.NewRequest("GET", "http://service.onion/", nil)
 	if s.isTorRequest(r) {
-		t.Fatal("isTorRequest() accepted a client-controlled Host without PROXY metadata")
+		t.Fatal("isTorRequest() classified a request without an active hidden service")
+	}
+}
+
+func TestTorHostMatchesRuntimeOnionAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name, requestHost, onionAddress string
+		want                            bool
+	}{
+		{name: "matching host", requestHost: "service.onion", onionAddress: "service.onion", want: true},
+		{name: "case insensitive", requestHost: "SERVICE.ONION.", onionAddress: "service.onion", want: true},
+		{name: "port stripped", requestHost: "service.onion:8080", onionAddress: "service.onion", want: true},
+		{name: "different host", requestHost: "other.onion", onionAddress: "service.onion"},
+		{name: "unset active address", requestHost: "service.onion", onionAddress: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := torHostMatches(tc.requestHost, tc.onionAddress); got != tc.want {
+				t.Fatalf("torHostMatches(%q, %q) = %t, want %t", tc.requestHost, tc.onionAddress, got, tc.want)
+			}
+		})
 	}
 }

@@ -16,7 +16,7 @@ Airports is a full-stack Go web application providing comprehensive global airpo
 
 ## Features
 
-- **48,069 airports** with ICAO/IATA codes, names, city, country, coordinates, elevation, and type
+- **48,069 airports** with immutable UUIDv7 identifiers, ICAO/IATA codes, names, city, country, coordinates, elevation, and type
 - **GeoIP integration** — nearby airports surfaced on the home page based on caller location
 - **Fast search** — by ICAO/IATA code, name, city, country, or coordinates
 - **Geographic queries** — airports within radius, bounding box, or nearest N

@@ -171,6 +171,18 @@ func TestDefaultApplicationConfig(t *testing.T) {
 	}
 }
 
+func TestValidateGeoIPContentRestrictions(t *testing.T) {
+	validID := "airport:01a21a4d-4000-76ad-8874-ae2b0b8d0b9d"
+	got := validateGeoIPContentRestrictions(map[string][]string{
+		"us":          {validID, "airport:not-a-uuid", "unknown-type:01a21a4d-4000-76ad-8874-ae2b0b8d0b9d"},
+		"TOR":         {validID},
+		"not-country": {validID},
+	})
+	if len(got) != 2 || len(got["US"]) != 1 || got["US"][0] != validID || len(got["TOR"]) != 1 {
+		t.Fatalf("validated content restrictions = %#v", got)
+	}
+}
+
 func TestLoadApplicationConfigDoesNotCreateAreaFiles(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)

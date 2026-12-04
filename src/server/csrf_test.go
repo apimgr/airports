@@ -304,7 +304,7 @@ func TestCSRFCookieSecureModes(t *testing.T) {
 	}
 }
 
-func TestCSRFCookieSecureOnTrustedTorRequest(t *testing.T) {
+func TestCSRFCookieSecureIgnoresTorCircuitIDWithoutActiveOnion(t *testing.T) {
 	s := newTestServer(t)
 	s.config.Server.CSRF.Secure = "false"
 	r := httptest.NewRequest(http.MethodGet, "http://service.onion/", nil)
@@ -314,8 +314,8 @@ func TestCSRFCookieSecureOnTrustedTorRequest(t *testing.T) {
 
 	for _, cookie := range w.Result().Cookies() {
 		if cookie.Name == "csrf_token" {
-			if !cookie.Secure {
-				t.Fatal("trusted Tor request CSRF cookie Secure = false, want true")
+			if cookie.Secure {
+				t.Fatal("circuit metadata without an active onion address must not set Secure")
 			}
 			return
 		}
