@@ -23,9 +23,16 @@ alias is disabled unless `server.healthz.root.enabled` is true.
 
 ## Homepage data
 
-`GET /api/{api_version}/homepage` returns the localized title, description,
-and sections rendered by `/`. The response uses the standard success envelope;
-when `IDEA.md` does not define homepage sections, `sections` is an empty array.
+`GET /api/{api_version}/homepage` returns the same localized data rendered by
+`/`, inside the standard success envelope. The `data` object always contains
+`title`, `description`, `actions`, and `sections`; `actions` is an array even
+when empty. At most two actions are allowed, and only the first may be primary.
+
+Each section is either an item section with an `items` array or a functional
+section with a `component` name declared in `IDEA.md` and no `items` field.
+Item and section IDs are stable lowercase slugs; links are same-origin absolute
+paths or HTTPS URLs. When `IDEA.md` does not define homepage content, the
+localized title and description are used with empty action and section arrays.
 
 ## Browser reporting
 

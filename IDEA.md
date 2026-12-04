@@ -162,6 +162,11 @@ enabled and without JavaScript; a successful lookup shows nearby airports.
 | `explore` | Explore airports | Browse airport data and location tools. | `geoip` | Airports near your location | `/geoip` | Use your approximate IP location to find nearby airports. |
 | `explore` | Explore airports | Browse airport data and location tools. | `stats` | Airport statistics | `/stats` | Explore dataset coverage and counts. |
 
+The homepage also contains the functional section `discovery`, titled
+`Airport discovery`, with the description `Search airports and use the public
+API.` It uses the `Home discovery` component declared under `### UI components`.
+Its search form and API endpoint list are rendered inside that section card.
+
 ### API routes
 
 All airport-data routes below are public and read-only. The server's baseline routes are defined by AI.md PARTS 13–14 and are not repeated here.
@@ -236,7 +241,7 @@ The public airport UI uses the following project feature components. Their CSS b
 | Airport search | `.search-container`, `.search-box`, `.search-box-input`, `.search-box-submit`, `.search-filters`, `.search-filter-input`, `.results-info`, `.results-grid`, `.results-list`, `.search-help` | none | empty, results |
 | GeoIP lookup | `.search-input-group`, `.search-input`, `.result-container`, `.result-card`, `.result-card-title`, `.result-data`, `.airport-item`, `.airport-codes`, `.airport-dist`, `.error-container` | none | hidden, error, results |
 | Dataset statistics | `.stats-grid`, `.stat-card`, `.stat-number`, `.stat-label`, `.countries-section`, `.countries-section-title`, `.countries-grid`, `.country-item`, `.country-code`, `.country-count` | none | hover |
-| Home discovery | `.quick-results`, `.quick-result-item`, `.result-location`, `.node-list`, `.node-item` | none | empty, results, hover, focus-visible |
+| Home discovery | `.form-group`, `.form-group-label`, `.input`, `.btn`, `.quick-results`, `.quick-result-item`, `.result-location`, `.node-list`, `.node-item`, `.badge`, `.code-block`, `.code-content`, `.copy-btn` | none | empty, results, hover, focus-visible |
 | Airport pagination | `.pagination` | previous, next | first, middle, last page |
 | Server page shell | `.page-header`, `.page-title`, `.page-lead`, `.section-card`, `.breadcrumb`, `.breadcrumb-link`, `.hub-list`, `.hub-item`, `.hub-link`, `.hub-title`, `.hub-desc` | `container-sm`, `container-md`, `container-lg` | current link, focus-visible, empty |
 | Server information and help | `.info-list`, `.info-label`, `.info-value`, `.feature-list`, `.feature-list-item`, `.feature-enabled`, `.feature-disabled`, `.code-block`, `.code-content`, `.copy-btn` | none | loading, success, error, empty |
