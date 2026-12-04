@@ -155,15 +155,20 @@ Starting `airports-cli` without a command selects the interface from the current
 | `--token TOKEN` | `AIRPORTS_TOKEN` | API token for authenticated operations |
 | `--config NAME` | — | Config profile name (default: `cli.yml`) |
 | `--api-version VERSION` | — | API version path segment (default: `v1`) |
-| `--format FORMAT` | — | Output format: `json`\|`yaml`\|`text` |
-| `--limit N` | `AIRPORTS_LIMIT` | Maximum search results, from 1 to 1000 (default: 20; configurable with `defaults.limit` in `cli.yml`) |
+| `--format FORMAT` | `AIRPORTS_OUTPUT_FORMAT` | Output format: `json`\|`yaml`\|`text` |
+| `--limit N` | — | Maximum search results, from 1 to 1000 (default: 20; configurable with `defaults.limit` in `cli.yml`) |
 | `--json` | — | Output as JSON (default) |
 | `--yaml` | — | Output as YAML |
-| `--color {auto\|yes\|no}` | — | Color output (default: `auto`, respects `NO_COLOR`) |
+| `--color {auto\|yes\|no}` | `AIRPORTS_OUTPUT_COLOR` | Color output (default: `auto`, respects `NO_COLOR`) |
 | `--lang CODE` | `LANG`/`LC_ALL` | Language for output (priority: flag, saved config, `LC_ALL`/`LANG`, English) |
-| `--debug` | — | Enable debug output |
+| `--debug` | `AIRPORTS_DEBUG` | Enable debug output |
 | `--help`, `-h` | — | Show this help |
 | `--version`, `-v` | — | Show client version |
+
+The complete client environment list is `AIRPORTS_SERVER_PRIMARY`,
+`AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`,
+`AIRPORTS_OUTPUT_COLOR`, and `AIRPORTS_DEBUG`. The client does not map other
+`AIRPORTS_*` names to configuration.
 
 ### Shell Integration
 
@@ -175,7 +180,7 @@ airports-cli --shell help                 # show shell help
 
 ### Configuration
 
-Server URL, token, color, language, and the default search limit are saved to `~/.config/apimgr/airports/cli.yml` (or the profile named by `--config`), with the server URL stored under `server.primary` and the limit under `defaults.limit`. Command-line flags take precedence over environment and saved values; `AIRPORTS_SERVER_PRIMARY`, `AIRPORTS_TOKEN`, and `AIRPORTS_LIMIT` provide environment overrides when flags are omitted. There is no built-in localhost fallback: interactive setup tests the server health endpoint before saving the URL, and non-interactive use requires `--server`, `AIRPORTS_SERVER_PRIMARY`, or a saved server URL.
+Server URL, token, color, language, and the default search limit are saved to `~/.config/apimgr/airports/cli.yml` (or the profile named by `--config`), with the server URL stored under `server.primary` and the limit under `defaults.limit`. Command-line flags take precedence over environment and saved values. Supported client environment variables are `AIRPORTS_SERVER_PRIMARY`, `AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`, `AIRPORTS_OUTPUT_COLOR`, and `AIRPORTS_DEBUG`; there is no environment override for the default search limit or API version. There is no built-in localhost fallback: interactive setup tests the server health endpoint before saving the URL, and non-interactive use requires `--server`, `AIRPORTS_SERVER_PRIMARY`, or a saved server URL.
 
 ### Examples
 

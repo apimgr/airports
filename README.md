@@ -107,7 +107,7 @@ airports-cli --server https://YOUR_SERVER health
 
 With no command, the client opens a TUI in a terminal or a native GUI in a supported local desktop session when built with `-tags gui`. The TUI includes a general API explorer. Command output defaults to JSON; use `--format text` for plain text. Color output respects `NO_COLOR`.
 
-The native GUI labels its controls and supports keyboard focus, modal error dialogs, and Escape dismissal. The current `gogpu/ui` version does not provide platform screen-reader adapters (UIA, AT-SPI2, or NSAccessibility); use the TUI with `AIRPORTS_SCREEN_READER=1` or the CLI for screen-reader access.
+The native GUI labels its controls and supports keyboard focus, modal error dialogs, and Escape dismissal. The current `gogpu/ui` version does not provide platform screen-reader adapters (UIA, AT-SPI2, or NSAccessibility); use the CLI for screen-reader access.
 
 ---
 
