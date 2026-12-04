@@ -638,7 +638,9 @@ not a generic "any config key maps to an env var" mapping).
 | `DATABASE_DIR` | SQLite database directory (overrides the OS-default `paths.db_dir`) |
 | `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` does not select one |
 | `DATABASE_URL` | First-run database connection; its URL scheme selects the driver |
-| `CACHE_URL` | First-run cache connection; its URL scheme selects the cache type |
+| `CACHE_URL` | First-run cache connection; its URL scheme selects the cache type (`unix://` selects Valkey over a Unix socket) |
+| `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto`, `yes`/`true`, or `no`/`false`) |
+| `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji setting for each binary (`yes`/`true` or `no`/`false`) |
 | `PID_FILE` | `paths.pid_file` |
 | `DEBUG` | (independent toggle for pprof/verbose logs) |
 | `NO_COLOR` | (disables ANSI color in CLI/log output) |

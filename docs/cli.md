@@ -167,8 +167,8 @@ Starting `airports-cli` without a command selects the interface from the current
 
 The complete client environment list is `AIRPORTS_SERVER_PRIMARY`,
 `AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`,
-`AIRPORTS_OUTPUT_COLOR`, and `AIRPORTS_DEBUG`. The client does not map other
-`AIRPORTS_*` names to configuration.
+`AIRPORTS_OUTPUT_COLOR`, `AIRPORTS_OUTPUT_EMOJI`, and `AIRPORTS_DEBUG`. The
+client does not map other `AIRPORTS_*` names to configuration.
 
 ### Shell Integration
 
@@ -180,7 +180,7 @@ airports-cli --shell help                 # show shell help
 
 ### Configuration
 
-Server URL, token, color, language, and the default search limit are saved to `~/.config/apimgr/airports/cli.yml` (or the profile named by `--config`), with the server URL stored under `server.primary` and the limit under `defaults.limit`. Command-line flags take precedence over environment and saved values. Supported client environment variables are `AIRPORTS_SERVER_PRIMARY`, `AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`, `AIRPORTS_OUTPUT_COLOR`, and `AIRPORTS_DEBUG`; there is no environment override for the default search limit or API version. There is no built-in localhost fallback: interactive setup tests the server health endpoint before saving the URL, and non-interactive use requires `--server`, `AIRPORTS_SERVER_PRIMARY`, or a saved server URL.
+Server URL, token, color, language, and the default search limit are saved to `~/.config/apimgr/airports/cli.yml` (or the profile named by `--config`), with the server URL stored under `server.primary` and the limit under `defaults.limit`. Command-line flags take precedence over environment and saved values. Supported client environment variables are `AIRPORTS_SERVER_PRIMARY`, `AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`, `AIRPORTS_OUTPUT_COLOR`, `AIRPORTS_OUTPUT_EMOJI`, and `AIRPORTS_DEBUG`; there is no environment override for the default search limit or API version. There is no built-in localhost fallback: interactive setup tests the server health endpoint before saving the URL, and non-interactive use requires `--server`, `AIRPORTS_SERVER_PRIMARY`, or a saved server URL.
 
 ### Examples
 
