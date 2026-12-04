@@ -470,10 +470,8 @@ server:
     driver: sqlite
     url: ""
     cache:
-      enabled: false
       path: ""
       sync_interval: 30s
-      offline_mode: true
       max_age: 1h
     pool:
       max_open: 25
@@ -505,22 +503,22 @@ Use Valkey or Redis when rate-limit and cache state needs to be shared across
 instances. For TLS, configure the CA and client certificate/key file names
 under `{config_dir}/ssl/` as required.
 
-`server.database.cache` is separate from `server.cache`: it is an optional
-SQLite read replica for a remote libSQL/Turso database and is not available for
-the local SQLite database mode. The cache defaults to
-`{data_dir}/db/cache.db`; its directory and file are restricted to `0700` and
-`0600`. It excludes generated secrets, audit records, and per-request
-rate-limit state. The remote database remains authoritative: successful remote
-writes determine the response and refresh the replica; failed writes do not
-change cached data. A background sync updates the replica, and stale or dirty
-tables are read from the remote while it is reachable.
+`server.database.cache` is separate from `server.cache`: it is the always-on
+SQLite mirror for a remote libSQL/Turso primary and is absent for a local
+SQLite primary. There is no `enabled` or `offline_mode` switch. The mirror
+defaults to `{data_dir}/db/cache.db`; its directory and file are restricted to
+`0700` and `0600`. It mirrors the standard schema except in-memory rate-limit
+counters; `app_secrets` stays encrypted in the mirror. A mirror with no
+successful initial sync is never served.
 
-With `offline_mode: true`, a clean, previously synchronized cache can serve
-read-only requests while the remote is unavailable. Requests that need database
-secrets and all writes remain unavailable until the remote recovers; the cache
-never creates or stores application secrets. A cache that has never completed
-a sync is not served. Set `offline_mode: false` to disable cache fallback and
-keep the service in maintenance until the remote database returns.
+While the remote is reachable, reads use a recent mirror and writes go to the
+remote before the mirror is refreshed; the remote remains authoritative. When
+the remote fails, a complete mirror serves reads and writes. Each local write
+and its replay journal entry commit in the same transaction. On reconnect, the
+journal is replayed in sequence only when the remote row has not changed since
+the local write; remote changes win conflicts. Once the journal is empty, the
+mirror receives a full sync before the server resumes remote writes. Without a
+usable mirror, the server remains in maintenance until the remote is available.
 
 `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`, and the separate `CACHE_*`
 settings seed saved connections on first run only. The URL scheme selects the
@@ -644,6 +642,8 @@ not a generic "any config key maps to an env var" mapping).
 | `DATABASE_DIR` | SQLite database directory (overrides the OS-default `paths.db_dir`) |
 | `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` does not select one |
 | `DATABASE_URL` | First-run database connection; its URL scheme selects the driver |
+| `DB_TYPE`, `DB_HOST`, `DB_TOKEN` | First-run separate database settings when `DATABASE_URL` is unset; `DB_TOKEN` is saved in `secrets.yml` and used only for libSQL |
+| `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Ignored with one warning because no supported database driver uses these fields |
 | `CACHE_URL` | First-run cache connection; its URL scheme selects the cache type (`unix://` selects Valkey over a Unix socket) |
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | First-run separate cache settings when `CACHE_URL` is unset; `CACHE_PASSWORD` is saved in `secrets.yml` |
 | `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto` or a truthy/falsey value such as `on`/`off`) |

@@ -54,7 +54,7 @@
 | Cache TTLs | tokens: checked against `expires_at`; rate counters: 1m; user profile: 5m; config: 1m; static hash: 24h; GeoIP: 7d; blocklist: 1h; page cache: 5m; API response: 30s |
 | HTTP cache headers | static: `public,max-age=31536000,immutable`; HTML/authenticated: `no-store`; public API: `public,max-age=60` |
 | DB engine | SQLite (default) or libsql/Turso remote; `CREATE TABLE IF NOT EXISTS` only, no migrations table |
-| Remote database cache | Remote libSQL/Turso uses a local SQLite replica as offline/read cache, tracks sync metadata, synchronizes when available, and serves cached reads in read-only maintenance mode when remote access fails |
+| Remote database mirror | Remote libSQL/Turso always uses a local SQLite mirror. While the remote is unavailable, a complete mirror serves reads and writes through an atomic replay journal; conflicts keep the remote value, and reconnect completes a full sync before remote writes resume. |
 | Pool sizing | Development 5/2, small 25/5, medium 50/10, large 100/20 (`max_open`/`max_idle`) |
 | Transactions | Optimistic locking via `version` column; `sql.LevelSerializable` + retry-on-`SQLITE_BUSY` for high-contention paths |
 | Auth identity rules | constant-time compares; identical auth error msg+timing; opaque external IDs; never echo credentials |
