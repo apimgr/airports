@@ -68,7 +68,8 @@ On first run the binary will:
 2. Auto-create `server.yml` with sane defaults at `~/.config/apimgr/airports/server.yml` (or OS equivalent).
 3. Create required directories.
 4. Download GeoIP databases (~80 MB) to `~/.local/share/apimgr/airports/security/geoip/`.
-5. Print a startup banner with listen URLs, version, commit, and build date.
+5. Print a startup banner with the version, mode, active overlay services, resolved listen URLs, and start time. On the
+   first start only, print the generated admin token immediately after the banner.
 6. Begin serving on a randomly selected `64xxx` port by default. Set `PORT` or `server.port` to choose a fixed port.
 
 ## systemd Service (Linux)
