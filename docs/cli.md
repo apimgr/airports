@@ -147,11 +147,21 @@ airports-cli [flags] <command> [args...]
 
 Starting `airports-cli` without a command selects the interface from the current environment. A terminal opens the TUI, which includes search, airport lookup, nearby airports, health, version, connection setup, and a general API explorer. A supported local desktop session opens the native GUI when the client was built with `-tags gui`; otherwise it falls back to the TUI when a terminal is available. Headless sessions show command help and require a command. When `src/client/gui` exists, `make build` and release workflows produce separate optional `airports-cli-gui-{os}-{arch}` artifacts for Linux, macOS, and Windows. These depend on the platform system loader and remain separate from static CLI updates.
 
+The CLI resolves and verifies a server in this order: `--server`,
+`AIRPORTS_SERVER_PRIMARY`, `DOMAIN` with optional `PORT`, `server.primary` in
+`cli.yml`, then the embedded `OfficialSite`. Each URL must answer
+`GET {url}/api/autodiscover` with the Airports discovery document. Invalid
+configured/default URLs are skipped; an invalid explicit flag or environment
+URL is an error. If no candidate works, an interactive CLI opens setup, while
+noninteractive commands report the URLs tried and require a working source.
+Only a checked URL is saved, and an explicit `--server` replaces
+`server.primary` only when the saved value is empty or invalid.
+
 ### Flags
 
 | Flag | Env | Description |
 |------|-----|-------------|
-| `--server URL` | `AIRPORTS_SERVER_PRIMARY` | Server base URL (required unless saved in `cli.yml`) |
+| `--server URL` | `AIRPORTS_SERVER_PRIMARY` | Explicit server URL; otherwise use verified server discovery sources |
 | `--token TOKEN` | `AIRPORTS_TOKEN` | API token for authenticated operations |
 | `--config NAME` | — | Config profile name (default: `cli.yml`) |
 | `--api-version VERSION` | — | API version path segment (default: `v1`) |
@@ -165,8 +175,8 @@ Starting `airports-cli` without a command selects the interface from the current
 | `--help`, `-h` | — | Show this help |
 | `--version`, `-v` | — | Show client version |
 
-The complete client environment list is `AIRPORTS_SERVER_PRIMARY`,
-`AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`,
+The complete client environment list is `AIRPORTS_SERVER_PRIMARY`, `DOMAIN`,
+`PORT`, `AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`,
 `AIRPORTS_OUTPUT_COLOR`, `AIRPORTS_OUTPUT_EMOJI`, and `AIRPORTS_DEBUG`. The
 client does not map other `AIRPORTS_*` names to configuration.
 
@@ -180,7 +190,7 @@ airports-cli --shell help                 # show shell help
 
 ### Configuration
 
-Server URL, token, color, language, and the default search limit are saved to `~/.config/apimgr/airports/cli.yml` (or the profile named by `--config`), with the server URL stored under `server.primary` and the limit under `defaults.limit`. Command-line flags take precedence over environment and saved values. Supported client environment variables are `AIRPORTS_SERVER_PRIMARY`, `AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`, `AIRPORTS_OUTPUT_COLOR`, `AIRPORTS_OUTPUT_EMOJI`, and `AIRPORTS_DEBUG`; there is no environment override for the default search limit or API version. There is no built-in localhost fallback: interactive setup tests the server health endpoint before saving the URL, and non-interactive use requires `--server`, `AIRPORTS_SERVER_PRIMARY`, or a saved server URL.
+Server URL, token, color, language, and the default search limit are saved to `~/.config/apimgr/airports/cli.yml` (or the profile named by `--config`), with the server URL stored under `server.primary` and the limit under `defaults.limit`. Command-line flags take precedence over environment and saved values. Supported client environment variables are `AIRPORTS_SERVER_PRIMARY`, `DOMAIN`, `PORT`, `AIRPORTS_SERVER_TIMEOUT`, `AIRPORTS_TOKEN`, `AIRPORTS_OUTPUT_FORMAT`, `AIRPORTS_OUTPUT_COLOR`, `AIRPORTS_OUTPUT_EMOJI`, and `AIRPORTS_DEBUG`; there is no environment override for the default search limit or API version. There is no localhost fallback: interactive setup verifies `/api/autodiscover` before saving a URL, and non-interactive use requires a candidate that passes server discovery.
 
 ### Examples
 

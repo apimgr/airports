@@ -109,11 +109,13 @@ security page; the emailed one-shot status link opens
 `/server/security/report/{tracking_id}`. Swagger and GraphQL explorers are
 available from the server help page.
 
-`GET /api/autodiscover` returns the project name and version, the current API
+`GET /api/autodiscover` returns the standard `{"ok":true,"data":{...}}`
+envelope. Its `data` includes the project name and version, the current API
 version, CLI binary versions and checksums, and public origins for
-`airports-cli` and other programmatic clients. Tor and I2P addresses appear
-only when that overlay is enabled and its `server.tor.expose` or
-`server.i2p.expose` setting is true.
+`airports-cli` and other programmatic clients. The CLI uses it to verify each
+candidate server URL and accepts only a document whose `data.name` is
+`airports`. Tor and I2P addresses appear only when that overlay is enabled and
+its `server.tor.expose` or `server.i2p.expose` setting is true.
 
 ## SMTP — Outbound Email (optional)
 
