@@ -535,6 +535,12 @@ func TestGetAppModeString(t *testing.T) {
 	if got := GetAppModeString(); got != "development [debugging]" {
 		t.Errorf("GetAppModeString() = %q, want development [debugging]", got)
 	}
+	if err := SetAppMode("debug"); err != nil {
+		t.Fatal(err)
+	}
+	if got := GetAppModeString(); got != "development [debugging]" {
+		t.Errorf("GetAppModeString() for debug mode = %q, want development [debugging]", got)
+	}
 }
 
 func TestModeValidate(t *testing.T) {

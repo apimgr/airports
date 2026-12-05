@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"crypto/rand"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -831,7 +833,7 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 			apiPath = s.APIBasePath() + "/server/graphql"
 		}
 		for _, route := range s.routeRegistry.Snapshot() {
-			if route.Method != http.MethodGet || route.Handler == nil || !route.Mounted || !routePathOrAliasMatches(route, apiPath) {
+			if route.Method != http.MethodGet || route.Handler == nil || !route.Mounted || route.Auth != "none" || !routePathOrAliasMatches(route, apiPath) {
 				continue
 			}
 			apiRequest := r.Clone(r.Context())
@@ -840,6 +842,10 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 			apiURL.RawPath = ""
 			apiRequest.URL = &apiURL
 			route.Handler(w, apiRequest)
+			return nil
+		}
+		if page == "server_owner_tokens" || page == "server_security_report" {
+			s.writeErrorJSON(w, r, http.StatusNotAcceptable, "NOT_ACCEPTABLE", "this page has no public JSON representation")
 			return nil
 		}
 		return fmt.Errorf("frontend page %q has no paired GET API route for JSON negotiation", page)
@@ -925,6 +931,7 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		},
 		"clientTranslations": func() string {
 			keys := []string{
+				"common.loading",
 				"ui.api_request_failed", "ui.toast_dismiss", "ui.copy_json_success",
 				"ui.coordinates_required", "ui.geolocation_unsupported", "ui.geolocation_loading",
 				"ui.geolocation_detected", "ui.geolocation_failed", "ui.your_location", "ui.location",
@@ -932,6 +939,7 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 				"ui.request_failed", "ui.airport_label", "ui.close", "ui.search_no_results",
 				"ui.view_nearby_airports", "common.copied", "geoip.your_location", "geoip.nearby_heading",
 				"graphql.editor_welcome", "graphql.editor_run_hint", "airport.map_unavailable",
+				"theme.dark", "theme.light", "theme.auto", "theme.switch_current",
 				"geoip.ip_label", "geoip.country_label", "geoip.city_label", "geoip.latitude_label",
 				"geoip.longitude_label", "geoip.asn_label", "geoip.isp_label",
 			}
@@ -1024,6 +1032,12 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		}
 		body = []byte(noJS)
 	}
+	if strings.HasPrefix(contentType, "text/html") {
+		body, err = injectSubmitIDs(body)
+		if err != nil {
+			return fmt.Errorf("issue form submission identifiers: %w", err)
+		}
+	}
 	w.Header().Set("Content-Type", contentType)
 	applyBuildStampResponse(w, r, status, contentType)
 	csrfCookieName := "csrf_token"
@@ -1062,6 +1076,31 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		log.Printf("executeTemplateStatus: writing %q failed after headers sent: %v", page, err)
 	}
 	return nil
+}
+
+var postFormOpenTagPattern = regexp.MustCompile(`(?i)<form\b[^>]*\bmethod\s*=\s*(?:"post"|'post'|post)[^>]*>`)
+
+func injectSubmitIDs(body []byte) ([]byte, error) {
+	matches := postFormOpenTagPattern.FindAllIndex(body, -1)
+	if len(matches) == 0 {
+		return body, nil
+	}
+	var output bytes.Buffer
+	output.Grow(len(body) + len(matches)*110)
+	last := 0
+	for _, match := range matches {
+		output.Write(body[last:match[1]])
+		var token [32]byte
+		if _, err := rand.Read(token[:]); err != nil {
+			return nil, err
+		}
+		output.WriteString(`<input type="hidden" name="submit_id" value="`)
+		output.WriteString(base64.RawURLEncoding.EncodeToString(token[:]))
+		output.WriteString(`">`)
+		last = match[1]
+	}
+	output.Write(body[last:])
+	return output.Bytes(), nil
 }
 
 func templateURLSuffix(parsed *url.URL) string {

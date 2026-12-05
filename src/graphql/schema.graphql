@@ -242,6 +242,7 @@
 "Public data described by the Health GraphQL type." type Health {
   "Value selected from the project GraphQL field." project: HealthProject!
   "Value selected from the status GraphQL field." status: String!
+  "Value selected from the degradedReasons GraphQL field." degradedReasons: [String!]
   "Value selected from the pendingRestart GraphQL field." pendingRestart: Boolean
   "Value selected from the restartReason GraphQL field." restartReason: [String!]
   "Value selected from the maintenance GraphQL field." maintenance: HealthMaintenance

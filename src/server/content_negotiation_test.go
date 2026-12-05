@@ -47,6 +47,17 @@ func TestRenderTemplateNegotiatesFrontendFormat(t *testing.T) {
 	}
 }
 
+func TestTokenPreferencesJSONNegotiationReturnsNotAcceptable(t *testing.T) {
+	s := newTestServer(t)
+	request := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	request.Header.Set("Accept", "application/json")
+	response := httptest.NewRecorder()
+	s.Router().ServeHTTP(response, request)
+	if response.Code != http.StatusNotAcceptable || !strings.Contains(response.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("token preferences JSON request status/content-type = %d/%q, want 406 JSON", response.Code, response.Header().Get("Content-Type"))
+	}
+}
+
 func TestRenderTemplatePrefixesURLsForBaseURL(t *testing.T) {
 	s := newTestServer(t)
 	r := httptest.NewRequest("GET", "/server/help", nil)

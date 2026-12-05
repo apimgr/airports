@@ -23,7 +23,7 @@ func (s *Server) validAPIBearer(r *http.Request) bool {
 	if provided == "" {
 		return false
 	}
-	if expected != "" && len(provided) == len(expected) && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1 {
+	if !s.config.Server.OperatorTokenInvalid && expected != "" && len(provided) == len(expected) && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1 {
 		return true
 	}
 	_, _, ok := s.validateOwnerToken(provided)
@@ -67,7 +67,7 @@ func (s *Server) handleAPITokenCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	operator := strings.TrimSpace(s.config.Server.Token)
-	if operator != "" && len(provided) == len(operator) && subtle.ConstantTimeCompare([]byte(provided), []byte(operator)) == 1 {
+	if !s.config.Server.OperatorTokenInvalid && operator != "" && len(provided) == len(operator) && subtle.ConstantTimeCompare([]byte(provided), []byte(operator)) == 1 {
 		s.respondItem(w, http.StatusOK, map[string]string{"kind": "operator"})
 		return
 	}

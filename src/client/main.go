@@ -29,6 +29,7 @@ import (
 	appbanner "github.com/apimgr/airports/src/common/banner"
 	"github.com/apimgr/airports/src/common/display"
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/common/terminal"
 	commonversion "github.com/apimgr/airports/src/common/version"
 	"github.com/apimgr/airports/src/config"
 	"github.com/apimgr/airports/src/mode"
@@ -54,7 +55,6 @@ func init() {
 }
 
 const (
-	defaultBaseURL    = ""
 	defaultAPIVersion = "v1"
 	requestTimeout    = 30 * time.Second
 )
@@ -389,14 +389,14 @@ func isTTY(fd *os.File) bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
-// runFirstRunWizard configures a server only after a successful health check.
+// runFirstRunWizard configures a server only after its discovery document is verified.
 func runFirstRunWizard(defaultURL, configName string) string {
 	cfg, err := loadCLIConfig(configName)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Cannot read CLI configuration: %v\n", err)
 		return defaultURL
 	}
-	if cfg.Server.Primary != "" {
+	if cfg.Server.Primary != "" && checkServerAutodiscover(cfg.Server.Primary) == nil {
 		return cfg.Server.Primary
 	}
 	if !isTTY(os.Stdin) || !isTTY(os.Stderr) {
@@ -423,9 +423,12 @@ func runFirstRunWizard(defaultURL, configName string) string {
 			fmt.Fprintf(os.Stderr, "Invalid server URL: %v\n", err)
 			continue
 		}
-		if err := testServerConnection(input); err != nil {
+		if err := checkServerAutodiscover(input); err != nil {
 			fmt.Fprintf(os.Stderr, "Connection test failed: %v\n", err)
 			continue
+		}
+		if cfg.Server.Primary != "" && checkServerAutodiscover(cfg.Server.Primary) == nil {
+			return cfg.Server.Primary
 		}
 		cfg.Server.Primary = strings.TrimRight(input, "/")
 		if saveErr := saveCLIConfig(cfg, configName); saveErr != nil {
@@ -448,35 +451,6 @@ func validateServerURL(raw string) error {
 	}
 	if parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return errors.New("URL must include a host and cannot contain credentials, query, or fragment")
-	}
-	return nil
-}
-
-func testServerConnection(base string) error {
-	if err := validateServerURL(base); err != nil {
-		return err
-	}
-	parsed, err := url.Parse(strings.TrimRight(base, "/"))
-	if err != nil {
-		return err
-	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/server/healthz"
-	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-Request-ID", uuid.NewString())
-	client := &http.Client{Timeout: requestTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("server health endpoint returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
@@ -565,10 +539,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "cannot load configured API token: %v\n", tokenErr)
 		os.Exit(2)
 	}
-	resolvedBaseURL := firstNonEmptyStr(envOr("AIRPORTS_SERVER_PRIMARY", ""), savedCfg.Server.Primary, defaultBaseURL)
+	resolvedBaseURL := defaultServerAddress(
+		os.Getenv("AIRPORTS_SERVER_PRIMARY"), os.Getenv("DOMAIN"), os.Getenv("PORT"),
+		savedCfg.Server.Primary, OfficialSite,
+	)
 
 	var (
-		baseURL    = flag.String("server", envOr("AIRPORTS_SERVER_PRIMARY", resolvedBaseURL), "Server base URL (env: AIRPORTS_SERVER_PRIMARY)")
+		baseURL    = flag.String("server", resolvedBaseURL, "Server base URL (env: AIRPORTS_SERVER_PRIMARY)")
 		apiVersion = flag.String("api-version", firstNonEmptyStr(savedCfg.Server.APIVersion, defaultAPIVersion), "API version path segment")
 		format     = flag.String("format", envOr("AIRPORTS_OUTPUT_FORMAT", savedCfg.Output.Format), "Output format: table|json|yaml|plain|csv")
 		limitFlag  = flag.Int("limit", cliLimitDefault(savedCfg), "Maximum search results (1-1000)")
@@ -651,27 +628,48 @@ func main() {
 		}
 	}
 
-	if *baseURL == "" {
-		if updateAction == "yes" {
-			fmt.Fprintf(os.Stderr, "%s: --update yes requires a configured server URL\n", binaryName)
-			os.Exit(2)
-		}
-		if len(args) > 0 || (displayMode != display.DisplayModeTUI && displayMode != display.DisplayModeGUI) {
-			fmt.Fprintf(os.Stderr, "%s: configure --server URL or AIRPORTS_SERVER_PRIMARY\n", binaryName)
-			os.Exit(2)
-		}
-	}
-	if updateAction == "check" && *baseURL == "" {
-		fmt.Fprintf(os.Stderr, "%s: --update check requires a configured server URL\n", binaryName)
+	serverFlagProvided := flagProvided("server")
+	candidates := serverAddressCandidates(
+		*baseURL, serverFlagProvided, os.Getenv("AIRPORTS_SERVER_PRIMARY"),
+		os.Getenv("DOMAIN"), os.Getenv("PORT"), savedCfg.Server.Primary, OfficialSite,
+	)
+	resolvedURL, tried, resolveErr := resolveServerAddress(candidates, checkServerAutodiscover)
+	if resolveErr != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", binaryName, resolveErr)
 		os.Exit(2)
 	}
+	*baseURL = resolvedURL
+	if *baseURL == "" && (len(args) > 0 || updateAction == "check" || updateAction == "yes") && isInteractiveCLI() {
+		*baseURL = runFirstRunWizard("", configName)
+	}
+	if *baseURL == "" && (len(args) > 0 || updateAction == "check" || updateAction == "yes" ||
+		(displayMode != display.DisplayModeTUI && displayMode != display.DisplayModeGUI)) {
+		message := "configure --server URL, AIRPORTS_SERVER_PRIMARY, DOMAIN, server.primary, or an OfficialSite that passes autodiscover"
+		if len(tried) > 0 {
+			message = "no valid server URL; tried " + strings.Join(tried, "; ") + "; " + message
+		}
+		fmt.Fprintf(os.Stderr, "%s: %s\n", binaryName, message)
+		os.Exit(2)
+	}
+	if serverFlagProvided && *baseURL != "" && savedCfg.Server.Primary != *baseURL {
+		configuredServerValid := savedCfg.Server.Primary != "" && checkServerAutodiscover(savedCfg.Server.Primary) == nil
+		if !configuredServerValid {
+			savedCfg.Server.Primary = *baseURL
+			if saveErr := saveCLIConfig(savedCfg, configName); saveErr != nil {
+				fmt.Fprintln(os.Stderr, i18n.TranslateFormattedText(lang, "cli.config_save_warning", "error", saveErr))
+			}
+		}
+	}
 	if len(args) == 0 && updateAction == "" && (displayMode == display.DisplayModeGUI || displayMode == display.DisplayModeTUI) {
+		bannerContext, stopBannerWatch := context.WithCancel(context.Background())
+		defer stopBannerWatch()
+		terminal.WatchWindowSize(bannerContext)
 		var urls []string
 		if *baseURL != "" {
 			urls = append(urls, *baseURL)
 		}
 		appbanner.PrintStartupBanner(appbanner.BannerConfig{
-			AppName: binaryName, Version: Version, AppMode: mode.GetAppModeString(),
+			AppName: binaryName, Version: Version,
 			URLs: urls, ForceColor: colorSettingOverride(*colorFlag),
 			ConfigColor: cliConfigColor(savedCfg), ConfigEmoji: cliConfigEmoji(savedCfg),
 		})
@@ -700,12 +698,15 @@ func main() {
 				if err := gui.LaunchGUI(gui.NativeGUIConfig{
 					ServerURL: *baseURL, Token: *token, Language: lang,
 					OnConnect: func(ctx context.Context, serverURL, accessToken string) (string, error) {
-						return testClientConnectionWithConfig(ctx, serverURL, accessToken, savedCfg)
+						return verifyClientConnection(ctx, serverURL, accessToken, savedCfg)
 					},
 					OnRequest: func(ctx context.Context, serverURL, accessToken, method, path string, query url.Values, body string) (string, error) {
 						return executeRawRequest(ctx, newConfiguredClient(serverURL, accessToken, lang, savedCfg), method, path, query, body)
 					},
 					Save: func(serverURL, accessToken string) error {
+						if err := checkServerAutodiscover(serverURL); err != nil {
+							return fmt.Errorf("verify server discovery before saving: %w", err)
+						}
 						cfg := *savedCfg
 						cfg.Server.Primary, cfg.Token = serverURL, accessToken
 						return saveCLIConfig(&cfg, configName)
@@ -730,7 +731,7 @@ func main() {
 				fmt.Fprintf(os.Stderr, "%s: interactive mode requires a terminal; provide a command\n", binaryName)
 				os.Exit(2)
 			}
-			if err := runTUI(*baseURL, *token, lang, savedCfg, configName, display.ColorEnabled(colorSettingOverride(*colorFlag), cliConfigColor(savedCfg))); err != nil {
+			if err := runTUI(*baseURL, *token, lang, savedCfg, configName, display.ColorEnabled(colorSettingOverride(*colorFlag), cliConfigColor(savedCfg)), display.EmojiEnabled(cliConfigEmoji(savedCfg))); err != nil {
 				fmt.Fprintf(os.Stderr, "%s: TUI: %v\n", binaryName, err)
 				os.Exit(1)
 			}
@@ -740,7 +741,6 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	serverFlagProvided := flagProvided("server")
 	tokenFlagProvided := flagProvided("token")
 
 	// SaveIfEmptyOrInvalid: only persist --token/--server back to the config
@@ -749,10 +749,6 @@ func main() {
 	dirty := false
 	if tokenFlagProvided && savedCfg.Token == "" && *token != "" {
 		savedCfg.Token = *token
-		dirty = true
-	}
-	if serverFlagProvided && savedCfg.Server.Primary == "" && *baseURL != "" {
-		savedCfg.Server.Primary = *baseURL
 		dirty = true
 	}
 	if savedCfg.Server.APIVersion == "" && *apiVersion != "" {
@@ -895,14 +891,14 @@ func envBool(name string, fallback bool) bool {
 	return parsed
 }
 
-func runTUI(baseURL, token, lang string, savedCfg *cliConfig, configName string, useColor bool) error {
+func runTUI(baseURL, token, lang string, savedCfg *cliConfig, configName string, useColor, useEmoji bool) error {
 	initialURL := baseURL
-	if initialURL == "" {
-		initialURL = savedCfg.Server.Primary
-	}
-	updated, err := tui.RunInteractiveTerminalClient(tui.TUIConfig{ServerURL: initialURL, Token: token, Language: lang, UseColor: useColor}, tui.Actions{
+	updated, err := tui.RunInteractiveTerminalClient(tui.TUIConfig{
+		BinaryName: filepath.Base(os.Args[0]), Version: Version,
+		ServerURL: initialURL, Token: token, Language: lang, UseColor: useColor, UseEmoji: useEmoji,
+	}, tui.Actions{
 		TestConnection: func(ctx context.Context, serverURL, accessToken string) (string, error) {
-			return testClientConnectionWithConfig(ctx, serverURL, accessToken, savedCfg)
+			return verifyClientConnection(ctx, serverURL, accessToken, savedCfg)
 		},
 		Execute: func(ctx context.Context, serverURL, accessToken string, request tui.TUIAPIRequest) (string, error) {
 			return executeTUIRequestWithConfig(ctx, serverURL, accessToken, lang, savedCfg, request)
@@ -912,6 +908,9 @@ func runTUI(baseURL, token, lang string, savedCfg *cliConfig, configName string,
 		return err
 	}
 	if updated.ServerURL != "" && (updated.ServerURL != savedCfg.Server.Primary || updated.Token != savedCfg.Token) {
+		if err := checkServerAutodiscover(updated.ServerURL); err != nil {
+			return fmt.Errorf("verify server discovery before saving: %w", err)
+		}
 		cfg := *savedCfg
 		cfg.Server.Primary, cfg.Token = updated.ServerURL, updated.Token
 		if err := saveCLIConfig(&cfg, configName); err != nil {
@@ -923,6 +922,13 @@ func runTUI(baseURL, token, lang string, savedCfg *cliConfig, configName string,
 
 func testClientConnection(ctx context.Context, serverURL, token string) (string, error) {
 	return testClientConnectionWithConfig(ctx, serverURL, token, nil)
+}
+
+func verifyClientConnection(ctx context.Context, serverURL, token string, cfg *cliConfig) (string, error) {
+	if err := checkServerAutodiscover(serverURL); err != nil {
+		return "", err
+	}
+	return testClientConnectionWithConfig(ctx, serverURL, token, cfg)
 }
 
 func testClientConnectionWithConfig(ctx context.Context, serverURL, token string, cfg *cliConfig) (string, error) {
@@ -1112,7 +1118,11 @@ func printUsage(w io.Writer, binaryName string, lang string) {
 		i18n.TranslateText(lang, "cli.cmd_health"),
 		i18n.TranslateText(lang, "cli.flags"))
 	_, _ = fmt.Fprintln(w)
-	_, _ = fmt.Fprintf(w, "  --server URL              %s\n", i18n.TranslateText(lang, "cli.flag_server"))
+	serverHelp := i18n.TranslateText(lang, "cli.flag_server")
+	if OfficialSite != "" {
+		serverHelp += " (default: " + OfficialSite + ")"
+	}
+	_, _ = fmt.Fprintf(w, "  --server URL              %s\n", serverHelp)
 	_, _ = fmt.Fprintf(w, "  --token TOKEN              %s\n", i18n.TranslateText(lang, "cli.flag_token"))
 	_, _ = fmt.Fprintf(w, "  --config NAME              %s\n", i18n.TranslateText(lang, "cli.flag_config"))
 	_, _ = fmt.Fprintf(w, "  --api-version VERSION     %s\n", i18n.TranslateFormattedText(lang, "cli.flag_api_version", "default", defaultAPIVersion))

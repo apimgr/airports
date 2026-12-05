@@ -378,6 +378,7 @@ When the configured sold-data option is enabled, the operator may share or sell 
 			Security: SecurityConfig{
 				Allowlist:  []AllowlistEntry{},
 				BlockedIPs: []BlockedIPEntry{},
+				Blocklists: BlocklistsConfig{Enabled: true, AutoUpdate: true, Action: "reject", LogBlocked: true, ExtraSources: []BlocklistSourceConfig{}},
 				Reports:    SecurityReportsConfig{RetentionDays: 365},
 				AbuseDetection: AbuseDetectionConfig{
 					RequestFlood: RequestFloodConfig{
@@ -452,7 +453,7 @@ When the configured sold-data option is enabled, the operator may share or sell 
 				DatabaseError: DatabaseErrorConfig{Enabled: true, Failures: 3, Repeat: "24h"},
 			},
 		},
-		Data: DataConfig{CVE: CVEConfig{}},
+		Data: DataConfig{CVE: CVEConfig{}, Trivy: TrivyConfig{Enabled: false, Source: "ghcr.io/aquasecurity/trivy-db:2"}},
 		Web: WebConfig{
 			Reports: WebReportsConfig{RateLimitPerMinute: 60, RateLimitPerIPBurst: 10},
 			UI: WebUIConfig{

@@ -1,6 +1,7 @@
 package cve
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -85,25 +86,18 @@ func TestRequestDelayWithoutKey(t *testing.T) {
 	}
 }
 
-func TestDateRangeParamsFirstRun(t *testing.T) {
+func TestDateRangeParamsFirstRunRequestsFullFeed(t *testing.T) {
 	s := newTestService(t, "http://unused")
 	now := s.now()
 	params, end := s.dateRangeParams(watermark{}, now)
 
-	if params.Get("pubStartDate") == "" || params.Get("pubEndDate") == "" {
-		t.Fatalf("expected pub date params on first run, got %v", params)
-	}
-	if params.Get("lastModStartDate") != "" || params.Get("lastModEndDate") != "" {
-		t.Fatalf("did not expect lastMod params on first run, got %v", params)
+	if len(params) != 0 {
+		t.Fatalf("expected no date bounds for full-feed request, got %v", params)
 	}
 	if !end.Equal(now) {
 		t.Errorf("expected watermark end to equal now, got %v want %v", end, now)
 	}
 
-	wantStart := now.AddDate(0, 0, -firstRunLookbackDays)
-	if params.Get("pubStartDate") != formatNVDDate(wantStart) {
-		t.Errorf("pubStartDate = %q, want %q", params.Get("pubStartDate"), formatNVDDate(wantStart))
-	}
 }
 
 func TestDateRangeParamsIncremental(t *testing.T) {
@@ -142,10 +136,41 @@ func TestDateRangeParamsIncrementalClockSkew(t *testing.T) {
 	}
 }
 
+func TestDateRangesSplitLargeIncrementalGapIntoAtMost120DayWindows(t *testing.T) {
+	s := newTestService(t, "http://unused")
+	now := s.now()
+	ranges, end := s.dateRanges(watermark{Initialized: true, LastModEnd: now.AddDate(0, 0, -400)}, now)
+	if len(ranges) < 4 {
+		t.Fatalf("expected the long gap to be split into at least four windows, got %d", len(ranges))
+	}
+	for _, params := range ranges {
+		start, err := time.Parse("2006-01-02T15:04:05.000", params.Get("lastModStartDate"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop, err := time.Parse("2006-01-02T15:04:05.000", params.Get("lastModEndDate"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stop.Sub(start) > 120*24*time.Hour {
+			t.Fatalf("incremental window exceeds 120 days: %v", stop.Sub(start))
+		}
+	}
+	if !end.Equal(now) {
+		t.Fatalf("watermark end = %v, want %v", end, now)
+	}
+}
+
 func TestUpdateFirstRunSinglePage(t *testing.T) {
 	var requests int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&requests, 1)
+		if got := r.URL.Query().Get("resultsPerPage"); got != "2000" {
+			t.Errorf("resultsPerPage = %q, want 2000", got)
+		}
+		if r.URL.Query().Get("pubStartDate") != "" || r.URL.Query().Get("lastModStartDate") != "" {
+			t.Errorf("first fetch must request the complete feed, got %v", r.URL.Query())
+		}
 		if got := r.Header.Get("User-Agent"); got != "airports-server/cve-updater" {
 			t.Errorf("unexpected User-Agent: %q", got)
 		}
@@ -188,6 +213,17 @@ func TestUpdateFirstRunSinglePage(t *testing.T) {
 	if rec.CVSSScore != 9.8 || rec.CVSSSeverity != "CRITICAL" {
 		t.Errorf("unexpected CVSS fields: %+v", rec)
 	}
+	var stored []map[string]interface{}
+	data, err := os.ReadFile(filepath.Join(s.dir, indexFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &stored); err != nil || len(stored) != 2 || stored[0]["id"] == nil {
+		t.Fatalf("nvd.json must contain upstream CVE objects, got %s (err %v)", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, ".last_updated")); err != nil {
+		t.Fatalf("missing NVD freshness marker: %v", err)
+	}
 
 	wm, err := s.loadWatermark()
 	if err != nil {
@@ -198,6 +234,24 @@ func TestUpdateFirstRunSinglePage(t *testing.T) {
 	}
 	if !wm.LastModEnd.Equal(s.now()) {
 		t.Errorf("expected watermark LastModEnd = now, got %v", wm.LastModEnd)
+	}
+}
+
+func TestUpdateRejectsEmptyInitialFeed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(nvdAPIResponse{ResultsPerPage: resultsPerPage, TotalResults: 0})
+	}))
+	defer server.Close()
+
+	s := newTestService(t, server.URL)
+	if err := s.UpdateCVEFeed(); err == nil {
+		t.Fatal("expected an empty initial NVD feed to fail validation")
+	}
+	for _, name := range []string{indexFileName, watermarkFileName, ".last_updated"} {
+		if _, err := os.Stat(filepath.Join(s.dir, name)); !os.IsNotExist(err) {
+			t.Errorf("empty initial feed created %s (stat error: %v)", name, err)
+		}
 	}
 }
 
@@ -294,11 +348,11 @@ func TestUpdateUpsertsIntoExistingIndex(t *testing.T) {
 	}
 }
 
-func TestUpdateRetriesOnRateLimitThenSucceeds(t *testing.T) {
+func TestUpdateReturnsRateLimitToScheduler(t *testing.T) {
 	var attempts int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := atomic.AddInt32(&attempts, 1)
-		if n <= 2 {
+		if n == 1 {
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"message":"rate limited"}`))
 			return
@@ -315,23 +369,15 @@ func TestUpdateRetriesOnRateLimitThenSucceeds(t *testing.T) {
 	defer server.Close()
 
 	s := newTestService(t, server.URL)
-	if err := s.UpdateCVEFeed(); err != nil {
-		t.Fatalf("Update: %v", err)
+	if err := s.UpdateCVEFeed(); err == nil {
+		t.Fatal("expected rate limit failure")
 	}
-	if atomic.LoadInt32(&attempts) != 3 {
-		t.Fatalf("expected 3 attempts (2 failures + 1 success), got %d", attempts)
-	}
-
-	index, err := s.loadIndex()
-	if err != nil {
-		t.Fatalf("loadIndex: %v", err)
-	}
-	if _, ok := index["CVE-2026-0099"]; !ok {
-		t.Fatal("expected record fetched after retry to be indexed")
+	if atomic.LoadInt32(&attempts) != 1 {
+		t.Fatalf("expected one page request before scheduler retry, got %d", attempts)
 	}
 }
 
-func TestUpdateGivesUpAfterMaxRetries(t *testing.T) {
+func TestUpdateFailureDoesNotPersistPartialFeed(t *testing.T) {
 	var attempts int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&attempts, 1)
@@ -343,10 +389,53 @@ func TestUpdateGivesUpAfterMaxRetries(t *testing.T) {
 	s := newTestService(t, server.URL)
 	err := s.UpdateCVEFeed()
 	if err == nil {
-		t.Fatal("expected error after exhausting retries")
+		t.Fatal("expected scheduler-retryable page failure")
 	}
-	if got := atomic.LoadInt32(&attempts); got != maxRetries+1 {
-		t.Errorf("expected %d attempts, got %d", maxRetries+1, got)
+	if got := atomic.LoadInt32(&attempts); got != 1 {
+		t.Errorf("expected one attempt, got %d", got)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, indexFileName)); !os.IsNotExist(err) {
+		t.Errorf("failed first feed must not create partial nvd.json; stat error: %v", err)
+	}
+}
+
+func TestUpdateLaterPageFailureKeepsPreviousFeedUntouched(t *testing.T) {
+	var requests int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&requests, 1) == 1 {
+			_ = json.NewEncoder(w).Encode(nvdAPIResponse{
+				ResultsPerPage:  1,
+				StartIndex:      0,
+				TotalResults:    2,
+				Vulnerabilities: []nvdVulnerabilityWrapper{{CVE: sampleCVE("CVE-2026-0001", "2026-07-24T00:00:00.000")}},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	s := newTestService(t, server.URL)
+	s.sleep = func(time.Duration) {}
+	if err := s.saveIndex(map[string]CVERecord{"CVE-2020-0001": {ID: "CVE-2020-0001", Raw: sampleCVE("CVE-2020-0001", "2020-01-01T00:00:00.000")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveWatermark(watermark{Initialized: true, LastModEnd: s.now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.dir, indexFileName)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateCVEFeed(); err == nil {
+		t.Fatal("expected second page failure")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("failed paginated update changed nvd.json")
 	}
 }
 
@@ -382,7 +471,7 @@ func TestUpdateMalformedJSONResponse(t *testing.T) {
 	}
 }
 
-func TestUpdateSkipsMalformedRecordButKeepsOthers(t *testing.T) {
+func TestUpdateRejectsMalformedRecordWithoutWritingPartialFeed(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := nvdAPIResponse{
 			ResultsPerPage: 2,
@@ -399,19 +488,11 @@ func TestUpdateSkipsMalformedRecordButKeepsOthers(t *testing.T) {
 	defer server.Close()
 
 	s := newTestService(t, server.URL)
-	if err := s.UpdateCVEFeed(); err != nil {
-		t.Fatalf("Update: %v", err)
+	if err := s.UpdateCVEFeed(); err == nil {
+		t.Fatal("expected malformed record to fail complete-feed validation")
 	}
-
-	index, err := s.loadIndex()
-	if err != nil {
-		t.Fatalf("loadIndex: %v", err)
-	}
-	if len(index) != 1 {
-		t.Fatalf("expected malformed record to be skipped, got %d entries", len(index))
-	}
-	if _, ok := index["CVE-2026-0055"]; !ok {
-		t.Fatal("expected valid record to still be indexed")
+	if _, err := os.Stat(filepath.Join(s.dir, indexFileName)); !os.IsNotExist(err) {
+		t.Fatalf("malformed feed must not leave a partial file, stat error: %v", err)
 	}
 }
 

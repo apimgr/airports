@@ -247,6 +247,7 @@ type HealthFeatures {
 type Health {
   project: HealthProject!
   status: String!
+  degradedReasons: [String!]
   pendingRestart: Boolean
   restartReason: [String!]
   maintenance: HealthMaintenance

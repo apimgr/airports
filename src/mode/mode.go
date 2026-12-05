@@ -137,6 +137,9 @@ func IsAppModeProd() bool {
 // GetAppModeString returns the current mode with the diagnostics suffix.
 func GetAppModeString() string {
 	name := GetAppMode().String()
+	if name == "debug" {
+		name = "development"
+	}
 	if IsDebugEnabled() {
 		name += " [debugging]"
 	}

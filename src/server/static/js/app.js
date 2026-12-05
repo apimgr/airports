@@ -37,6 +37,89 @@ async function loadPageFeatures() {
 
 loadPageFeatures();
 
+function setBusy(form, busy) {
+    Array.from(form.elements).filter((button) => button.type === 'submit').forEach((button) => {
+        if (busy) {
+            button.dataset.idleText ??= button instanceof HTMLInputElement ? button.value : button.innerHTML;
+            button.dataset.loadingText ||= translate('common.loading');
+            button.style.minWidth = `${button.offsetWidth}px`;
+            button.setAttribute('aria-busy', 'true');
+            button.setAttribute('aria-disabled', 'true');
+            if (button instanceof HTMLInputElement) button.value = button.dataset.loadingText;
+            else button.innerHTML = button.dataset.loadingText;
+        } else {
+            button.removeAttribute('aria-busy');
+            button.removeAttribute('aria-disabled');
+            if (button.dataset.idleText) {
+                if (button instanceof HTMLInputElement) button.value = button.dataset.idleText;
+                else button.innerHTML = button.dataset.idleText;
+            }
+            delete button.dataset.idleText;
+            button.style.minWidth = '';
+        }
+    });
+    if (busy) form.dataset.submitting = 'true';
+    else delete form.dataset.submitting;
+}
+
+function newSubmitID() {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (form.method === 'dialog') return;
+    if (form.dataset.submitting) {
+        event.preventDefault();
+        return;
+    }
+    setBusy(form, true);
+}, true);
+
+document.addEventListener('close', (event) => {
+    event.target.querySelectorAll('form[data-submitting]').forEach((form) => setBusy(form, false));
+}, true);
+
+window.addEventListener('pageshow', (event) => {
+    if (event.persisted) document.querySelectorAll('form[data-submitting]').forEach((form) => setBusy(form, false));
+});
+
+document.querySelectorAll('.theme-toggle-form').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+        const theme = form.elements.theme?.value;
+        if (!['dark', 'light', 'auto'].includes(theme) || !API_BASE) return;
+
+        event.preventDefault();
+        const body = new URLSearchParams();
+        for (const [name, value] of new FormData(form)) body.append(name, value);
+        try {
+            const response = await window.fetch(`${API_BASE}/server/preferences`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded'},
+                body
+            });
+            if (!response.ok) throw new Error(`Theme preference save failed: ${response.status}`);
+            form.elements.submit_id.value = newSubmitID();
+            setBusy(form, false);
+            document.documentElement.classList.remove('theme-dark', 'theme-light', 'theme-auto');
+            document.documentElement.classList.add(`theme-${theme}`);
+            form.querySelectorAll('svg[data-theme-value]').forEach((icon) => {
+                icon.toggleAttribute('hidden', icon.dataset.themeValue !== theme);
+            });
+            const label = translate('theme.switch_current').replace('{theme}', translate(`theme.${theme}`));
+            form.querySelector('button[type="submit"]')?.setAttribute('aria-label', label);
+            form.elements.theme.value = ({dark: 'light', light: 'auto', auto: 'dark'})[theme];
+        } catch (error) {
+            console.error(error);
+            HTMLFormElement.prototype.submit.call(form);
+        } finally {
+            setBusy(form, false);
+        }
+    });
+});
+
 function translate(key) {
     return CLIENT_TRANSLATIONS[key] || key;
 }
@@ -727,6 +810,8 @@ function performSearch() {
     const query = input.value.trim();
     if (query) {
         window.location = appPath('/airports/search?q=' + encodeURIComponent(query));
+    } else if (input.form) {
+        setBusy(input.form, false);
     }
 }
 
@@ -786,6 +871,7 @@ function findNearbyAirports() {
 
     if (!lat || !lon) {
         showToast(translate('ui.coordinates_required'), 'error');
+        document.getElementById('latitude').form && setBusy(document.getElementById('latitude').form, false);
         return;
     }
 
@@ -823,7 +909,10 @@ function viewAirport(code) {
 function lookupIP(event) {
     event.preventDefault();
     const ip = document.getElementById('ip-input').value.trim();
-    if (!ip) return;
+    if (!ip) {
+        setBusy(event.target, false);
+        return;
+    }
 
     const result = document.getElementById('geoip-result');
     const errBox = document.getElementById('geoip-error');
@@ -853,7 +942,7 @@ function lookupIP(event) {
             result.hidden = false;
 
             if (data.latitude != null && data.longitude != null && Number.isFinite(Number(data.latitude)) && Number.isFinite(Number(data.longitude))) {
-                fetch(API_BASE + '/geoip/airports/nearby?ip=' + encodeURIComponent(ip))
+                return fetch(API_BASE + '/geoip/airports/nearby?ip=' + encodeURIComponent(ip))
                     .then(function(r) { return r.json(); })
                     .then(function(nearby) {
                         const result = nearby.data || nearby;
@@ -879,6 +968,9 @@ function lookupIP(event) {
         .catch(function(err) {
             document.getElementById('error-message').textContent = translate('ui.request_failed');
             errBox.hidden = false;
+        })
+        .finally(function() {
+            setBusy(event.target, false);
         });
 }
 

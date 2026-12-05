@@ -221,8 +221,8 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	// at root) are no longer served." The deprecated legacy aliases have therefore
 	// been deleted from both the root and the versioned tree.
 
-	// /api/autodiscover — unversioned, per AI.md PART 14. Returns server settings,
-	// config schema, and options for CLI/agent consumers.
+	// /api/autodiscover — unversioned public discovery metadata for compatible
+	// clients; it never exposes server settings, schemas, or operator options.
 	operationID, summary, requestModel, responseModel := swaggerpkg.CanonicalRouteModels(Version, apiVersion, "en", http.MethodGet, "/api/autodiscover")
 	if operationID == "" {
 		operationID = "getApiAutodiscover"

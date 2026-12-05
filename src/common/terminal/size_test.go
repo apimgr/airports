@@ -52,3 +52,11 @@ func TestGetTerminalSizeReturnsUsableDimensions(t *testing.T) {
 		t.Fatalf("terminal mode = %v for %dx%d", size.Mode, size.Cols, size.Rows)
 	}
 }
+
+func TestCurrentTerminalSizeUsesWatcherSnapshot(t *testing.T) {
+	previous := watchedSize.Swap(&TerminalSize{Cols: 93, Rows: 31, Mode: SizeModeStandard})
+	t.Cleanup(func() { watchedSize.Store(previous) })
+	if got := CurrentTerminalSize(); got != (TerminalSize{Cols: 93, Rows: 31, Mode: SizeModeStandard}) {
+		t.Fatalf("CurrentTerminalSize() = %+v, want the latest watcher snapshot", got)
+	}
+}

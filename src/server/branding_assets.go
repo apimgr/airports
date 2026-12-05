@@ -11,7 +11,6 @@ import (
 	"image"
 	_ "image/jpeg"
 	"image/png"
-	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -25,14 +24,15 @@ import (
 	"time"
 
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/common/urlutil"
 
 	_ "golang.org/x/image/webp"
 )
 
 const (
-	maxBrandingAssetBytes     = 10 << 20
+	maxBrandingAssetBytes     = 256 << 10
 	maxBrandingDataURIBytes   = 256 << 10
-	maxBrandingLocalFileBytes = 2 << 20
+	maxBrandingLocalFileBytes = 256 << 10
 	brandingAssetCacheAge     = 24 * time.Hour
 )
 
@@ -56,7 +56,6 @@ type brandingAsset struct {
 type BrandingAssetResolver struct {
 	configDir string
 	cacheDir  string
-	client    *http.Client
 	mu        sync.RWMutex
 	assets    map[string]brandingAsset
 }
@@ -86,22 +85,6 @@ func NewBrandingAssetResolver(configDir, dataDir string) (*BrandingAssetResolver
 		configDir: absolute,
 		cacheDir:  cacheDir,
 		assets:    make(map[string]brandingAsset),
-	}
-	resolver.client = &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			Proxy:       nil,
-			DialContext: safeBrandingDialContext,
-		},
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return errors.New("branding image redirect limit exceeded")
-			}
-			if err := validatePublicHTTPSURL(request.URL); err != nil {
-				return fmt.Errorf("unsafe branding image redirect: %w", err)
-			}
-			return nil
-		},
 	}
 	return resolver, nil
 }
@@ -291,7 +274,7 @@ func (resolver *BrandingAssetResolver) localAsset(name string) (brandingAsset, e
 		return brandingAsset{}, fmt.Errorf("read branding asset: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() > maxBrandingLocalFileBytes {
-		return brandingAsset{}, errors.New("branding asset must be a regular file no larger than 2 MiB")
+		return brandingAsset{}, errors.New("branding asset must be a regular file no larger than 256 KiB")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -316,36 +299,15 @@ func (resolver *BrandingAssetResolver) remoteAsset(raw string) (result brandingA
 	if asset, ok := readBrandingCache(cacheBase); ok && time.Since(asset.updated) < brandingAssetCacheAge {
 		return asset, nil
 	}
-	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, raw, nil)
-	if err != nil {
-		return brandingAsset{}, fmt.Errorf("create branding image request: %w", err)
-	}
-	request.Header.Set("Accept", "image/png, image/jpeg, image/webp, image/x-icon, image/svg+xml")
-	response, err := resolver.client.Do(request)
+	fetchConfig := urlutil.DefaultFetchRemoteImageConfig()
+	fetchConfig.MaxSize = 256 * 1024
+	fetchConfig.AllowedTypes = []string{"image/png", "image/jpeg", "image/webp", "image/x-icon", "image/svg+xml"}
+	data, mediaType, err := urlutil.FetchRemoteImage(context.Background(), raw, fetchConfig)
 	if err != nil {
 		if asset, ok := readBrandingCache(cacheBase); ok {
 			return asset, nil
 		}
 		return brandingAsset{}, fmt.Errorf("fetch branding image: %w", err)
-	}
-	defer func() {
-		if err := response.Body.Close(); err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("close branding image response: %w", err))
-		}
-	}()
-	if response.StatusCode != http.StatusOK {
-		return brandingAsset{}, fmt.Errorf("branding image fetch returned %s", response.Status)
-	}
-	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if err != nil || !isBrandingImageType(mediaType) {
-		return brandingAsset{}, errors.New("branding image response has an unsupported content type")
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, maxBrandingAssetBytes+1))
-	if err != nil {
-		return brandingAsset{}, fmt.Errorf("read branding image response: %w", err)
-	}
-	if len(data) == 0 || len(data) > maxBrandingAssetBytes {
-		return brandingAsset{}, errors.New("branding image response is empty or exceeds 10 MiB")
 	}
 	if err := validateImageData(data, mediaType); err != nil {
 		return brandingAsset{}, err

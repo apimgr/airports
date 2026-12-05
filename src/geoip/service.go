@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/airports/src/common/datasource"
 	"github.com/oschwald/maxminddb-golang"
 )
 
@@ -44,6 +45,16 @@ func currentDatabaseSpecs() []databaseSpec {
 		{id: "city_ipv4", filename: "dbip-city-ipv4.mmdb", url: cityIPv4URL, typeName: "city ipv4", address: net.ParseIP("8.8.8.8"), record: new(mmdbCity)},
 		{id: "city_ipv6", filename: "dbip-city-ipv6.mmdb", url: cityIPv6URL, typeName: "city ipv6", address: net.ParseIP("2001:4860:4860::8888"), record: new(mmdbCity)},
 	}
+}
+
+// SourceURLs lists the built-in GeoIP database download endpoints.
+func SourceURLs() []datasource.SourceURL {
+	specs := currentDatabaseSpecs()
+	urls := make([]datasource.SourceURL, 0, len(specs))
+	for _, spec := range specs {
+		urls = append(urls, datasource.SourceURL{ID: "geoip_" + spec.id, URL: spec.url})
+	}
+	return urls
 }
 
 type mmdbCity struct {
@@ -113,8 +124,12 @@ func (s *GeoIPService) DatabaseHealthStatus(databaseID string, maxAge time.Durat
 	failed := s.updateFailure[databaseID]
 	dataDir := s.dataDir
 	s.mu.RUnlock()
+	sourceID := "geoip_" + databaseID
+	if datasource.IsGone(dataDir, sourceID) {
+		return "error"
+	}
 	if !available || failed {
-		return "degraded"
+		return datasource.HealthStatus(dataDir, sourceID, "degraded")
 	}
 	updated, err := readDatabaseUpdateMarker(filepath.Join(dataDir, databaseID+".last_updated"))
 	if err != nil || now.Before(updated) || now.Sub(updated) > maxAge {
@@ -123,7 +138,7 @@ func (s *GeoIPService) DatabaseHealthStatus(databaseID string, maxAge time.Durat
 	if info, err := os.Stat(filepath.Join(dataDir, spec.filename)); err != nil || !info.Mode().IsRegular() {
 		return "degraded"
 	}
-	return "ok"
+	return datasource.HealthStatus(dataDir, sourceID, "ok")
 }
 
 func readDatabaseUpdateMarker(path string) (time.Time, error) {
@@ -309,6 +324,11 @@ func (s *GeoIPService) downloadAndInstall(specs []databaseSpec) error {
 		path, err := stageDatabase(s.dataDir, spec, time.Now())
 		if err != nil {
 			s.setUpdateFailure(spec.id, true)
+			datasource.RecordFailure(s.dataDir, "geoip_"+spec.id)
+			var statusErr datasource.HTTPStatusError
+			if errors.As(err, &statusErr) {
+				datasource.ReportHTTPStatus(s.dataDir, "geoip_"+spec.id, spec.url, statusErr.StatusCode, time.Now())
+			}
 			updateErrors = append(updateErrors, fmt.Errorf("failed to download %s: %w", spec.filename, err))
 			continue
 		}
@@ -324,6 +344,7 @@ func (s *GeoIPService) downloadAndInstall(specs []databaseSpec) error {
 			continue
 		}
 		s.setUpdateFailure(spec.id, false)
+		datasource.MarkHealthy(s.dataDir, "geoip_"+spec.id)
 	}
 	if err := s.LoadDatabases(); err != nil {
 		updateErrors = append(updateErrors, fmt.Errorf("reload GeoIP databases: %w", err))
@@ -697,7 +718,7 @@ func stageDatabase(dir string, spec databaseSpec, now time.Time) (string, error)
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
 		cleanup()
-		return "", fmt.Errorf("download returned %s", response.Status)
+		return "", datasource.HTTPStatusError{StatusCode: response.StatusCode}
 	}
 	written, copyErr := io.Copy(temp, io.LimitReader(response.Body, maxDatabaseDownload+1))
 	closeErr := response.Body.Close()

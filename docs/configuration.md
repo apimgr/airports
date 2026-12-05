@@ -238,8 +238,8 @@ when valid, the server generates contrast-adjusted colors in
 `/static/css/accent.css`. Logo, favicon, and Open Graph images can be HTTPS
 URLs, validated image data URIs, or file names under `assets/`. Local image
 files require `assets/` mode `0700` and file mode `0600`; remote images are
-fetched over HTTPS with public-address, redirect, MIME, and size checks and
-cached under the data directory.
+fetched over HTTPS with public-address, redirect, MIME, and size checks, are
+limited to 256 KiB per source image, and are cached under the data directory.
 
 Configured images are served through opaque same-origin URLs. Raster variants
 are generated on demand and cached in the private branding cache. Logo variants

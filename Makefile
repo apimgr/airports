@@ -105,18 +105,18 @@ build: clean
 		GOOS=linux GOARCH=amd64 go run ./src/swagger/cmd/openapi-gen -output "$$run_dir/generated-api/openapi.json" -graphql-output "$$run_dir/generated-api/schema.graphql"; \
 		cmp -- src/swagger/openapi.json "$$run_dir/generated-api/openapi.json"; \
 		cmp -- src/graphql/schema.graphql "$$run_dir/generated-api/schema.graphql"; \
-		GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(DOCKER_BINDIR)/$(PROJECT_NAME) ./src; \
-		if [ -d src/client ]; then GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$CLI_LDFLAGS" -o $(DOCKER_BINDIR)/$(CLIENT_NAME) ./src/client; fi; \
+		GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -trimpath -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(DOCKER_BINDIR)/$(PROJECT_NAME) ./src; \
+		if [ -d src/client ]; then GOOS=$$(go env GOOS) GOARCH=$$(go env GOARCH) go build -buildvcs=false -trimpath -gcflags "$$BUILD_GCFLAGS" -ldflags "$$CLI_LDFLAGS" -o $(DOCKER_BINDIR)/$(CLIENT_NAME) ./src/client; fi; \
 		for platform in $$(echo "$(PLATFORMS)" | tr "," " "); do \
 			os=$${platform%/*}; arch=$${platform#*/}; ext=""; \
 			[ "$$os" = windows ] && ext=.exe; \
-			GOOS=$$os GOARCH=$$arch go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(DOCKER_BINDIR)/$(PROJECT_NAME)-$$os-$$arch$$ext ./src; \
-			if [ -d src/client ]; then GOOS=$$os GOARCH=$$arch go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -ldflags "$$CLI_LDFLAGS" -o $(DOCKER_BINDIR)/$(CLIENT_NAME)-$$os-$$arch$$ext ./src/client; fi; \
+			GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath -gcflags "$$BUILD_GCFLAGS" -ldflags "$$BUILD_LDFLAGS" -o $(DOCKER_BINDIR)/$(PROJECT_NAME)-$$os-$$arch$$ext ./src; \
+			if [ -d src/client ]; then GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath -gcflags "$$BUILD_GCFLAGS" -ldflags "$$CLI_LDFLAGS" -o $(DOCKER_BINDIR)/$(CLIENT_NAME)-$$os-$$arch$$ext ./src/client; fi; \
 		done; \
 		if [ -d src/client/gui ]; then \
 			for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
 				os=$${platform%/*}; arch=$${platform#*/}; ext=""; [ "$$os" = windows ] && ext=.exe; \
-				GOOS=$$os GOARCH=$$arch go build -buildvcs=false -gcflags "$$BUILD_GCFLAGS" -tags gui -ldflags "$$CLI_LDFLAGS" -o $(DOCKER_BINDIR)/$(CLIENT_NAME)-gui-$$os-$$arch$$ext ./src/client; \
+				GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath -gcflags "$$BUILD_GCFLAGS" -tags gui -ldflags "$$CLI_LDFLAGS" -o $(DOCKER_BINDIR)/$(CLIENT_NAME)-gui-$$os-$$arch$$ext ./src/client; \
 			done; \
 		fi'
 	@echo "Build complete: $(BINDIR)/"

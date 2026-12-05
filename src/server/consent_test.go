@@ -288,6 +288,24 @@ func TestCanLoadAnalyticsDoesNotSuppressTrackingForCircuitIDAlone(t *testing.T) 
 	}
 }
 
+func TestContactCaptchaCSPIsLimitedToItsFormPage(t *testing.T) {
+	cfg := config.DefaultApplicationConfig()
+	cfg.Server.Pages.Contact.Captcha = "recaptcha"
+	s := &Server{config: cfg}
+	for _, path := range []string{"/", "/server/about", "/api/v1/server/contact"} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		scripts, frames, connects := s.contactCaptchaCSPSources(request)
+		if scripts != "" || frames != "" || connects != "" {
+			t.Errorf("CAPTCHA CSP for %s = (%q, %q, %q), want no provider origins", path, scripts, frames, connects)
+		}
+	}
+	request := httptest.NewRequest(http.MethodGet, "/server/contact", nil)
+	scripts, frames, connects := s.contactCaptchaCSPSources(request)
+	if scripts == "" || frames == "" || connects == "" {
+		t.Fatalf("contact form CAPTCHA CSP = (%q, %q, %q), want configured provider origins", scripts, frames, connects)
+	}
+}
+
 func TestInvalidConsentCookieFallsBackToConfiguredDefaults(t *testing.T) {
 	cfg := config.DefaultApplicationConfig()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)

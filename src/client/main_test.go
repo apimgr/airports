@@ -758,21 +758,26 @@ func TestIsTTY(t *testing.T) {
 	})
 }
 
-// Covers runFirstRunWizard's non-interactive short-circuits: an existing
-// saved server URL is returned as-is, and when stdin/stderr aren't TTYs the
-// empty fallback is returned without prompting (always true under `go test`).
+// Covers runFirstRunWizard's server discovery and non-interactive behavior.
 func TestRunFirstRunWizard(t *testing.T) {
 	dir := testTempDir(t)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 
 	t.Run("existing-server-url-returned", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/autodiscover" {
+				t.Errorf("autodiscover path = %q", r.URL.Path)
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"data":{"name":"airports"}}`))
+		}))
+		defer server.Close()
 		cfg := &cliConfig{}
-		cfg.Server.Primary = "https://saved.example.com"
+		cfg.Server.Primary = server.URL
 		if err := saveCLIConfig(cfg, "wizard1"); err != nil {
 			t.Fatalf("saveCLIConfig: %v", err)
 		}
 		got := runFirstRunWizard("http://localhost:80", "wizard1")
-		if got != "https://saved.example.com" {
+		if got != server.URL {
 			t.Errorf("runFirstRunWizard = %q, want saved URL", got)
 		}
 	})
@@ -783,6 +788,20 @@ func TestRunFirstRunWizard(t *testing.T) {
 			t.Errorf("runFirstRunWizard (non-tty) = %q, want no implicit server", got)
 		}
 	})
+}
+
+func TestVerifyClientConnectionRejectsOtherProject(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/autodiscover" {
+			t.Errorf("unexpected request path %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"name":"another-project"}}`))
+	}))
+	defer server.Close()
+
+	if _, err := verifyClientConnection(context.Background(), server.URL, "", nil); err == nil {
+		t.Fatal("verifyClientConnection() accepted a different project's discovery document")
+	}
 }
 
 // Covers client.apiURL: with and without query parameters.

@@ -35,8 +35,10 @@ import (
 
 	"github.com/apimgr/airports/src/airports"
 	"github.com/apimgr/airports/src/backup"
+	"github.com/apimgr/airports/src/common/datasource"
 	"github.com/apimgr/airports/src/common/display"
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/common/terminal"
 	urlvars "github.com/apimgr/airports/src/common/urlvars"
 	commonversion "github.com/apimgr/airports/src/common/version"
 	"github.com/apimgr/airports/src/config"
@@ -51,6 +53,7 @@ import (
 	"github.com/apimgr/airports/src/scheduler"
 	compliancerequirements "github.com/apimgr/airports/src/security/compliance"
 	"github.com/apimgr/airports/src/security/cve"
+	"github.com/apimgr/airports/src/security/trivy"
 	"github.com/apimgr/airports/src/server"
 	appbanner "github.com/apimgr/airports/src/server/banner"
 	"github.com/apimgr/airports/src/shellcompl"
@@ -124,13 +127,13 @@ func init() {
 }
 
 type runConfig struct {
-	Port, Address, ConfigDir, DataDir, CacheDir, LogDir, PIDFile, BaseURL, Mode string
-	Debug, Daemon, EnableI2P, I2PFlagSet, Maintenance                           bool
-	Color, Lang                                                                 string
-	ColorSet                                                                    bool
-	Version, CommitID, BuildEpoch, OfficialSite                                 string
-	Listener                                                                    net.Listener
-	Ready                                                                       chan<- struct{}
+	Port, Address, ConfigDir, DataDir, CacheDir, LogDir, PIDFile, BaseURL, Mode, BinaryName string
+	Debug, Daemon, EnableI2P, I2PFlagSet, Maintenance                                       bool
+	Color, Lang                                                                             string
+	ColorSet                                                                                bool
+	Version, CommitID, BuildEpoch, OfficialSite                                             string
+	Listener                                                                                net.Listener
+	Ready                                                                                   chan<- struct{}
 	// skipPrivilegeDropForTest isolates lifecycle tests from process-wide UID/GID changes.
 	skipPrivilegeDropForTest bool
 }
@@ -157,6 +160,10 @@ func waitForStartupAddress(readAddress func() string) string {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+func formatStartupDatetime(value time.Time) string {
+	return value.Format("January 2, 2006 at 15:04:05 MST")
 }
 
 // ExitError carries the process status for a command that completed without
@@ -274,7 +281,8 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 	err := run(ctx, runConfig{
 		Port: launch.Port, Address: launch.Address, ConfigDir: launch.ConfigDir, DataDir: launch.DataDir,
 		CacheDir: launch.CacheDir, LogDir: launch.LogDir, PIDFile: launch.PIDFile, BaseURL: launch.BaseURL,
-		Mode: launch.Mode, Debug: launch.Debug, Color: launch.Color, ColorSet: launch.ColorSet, Lang: launch.Lang,
+		Mode: launch.Mode, BinaryName: launch.BinaryName,
+		Debug: launch.Debug, Color: launch.Color, ColorSet: launch.ColorSet, Lang: launch.Lang,
 		Maintenance: launch.Maintenance, Daemon: launch.Daemon, EnableI2P: launch.EnableI2P, I2PFlagSet: launch.I2PFlagSet,
 		Version: Version, CommitID: CommitID, BuildEpoch: BuildEpoch, OfficialSite: OfficialSite,
 	})
@@ -838,6 +846,7 @@ func run(ctx context.Context, options runConfig) error {
 		return err
 	}
 
+	terminal.WatchWindowSize(ctx)
 	if maintenance {
 		log.Printf("Starting %s API server v%s in MAINTENANCE mode (read-only)", ProjectName, version)
 	} else {
@@ -1250,6 +1259,14 @@ func run(ctx context.Context, options runConfig) error {
 		log.Printf("Maintenance disk-pressure cleanup completed")
 	}
 	registerSchedulerTasks(sched, cfg, schedDeps)
+	if cfg.Server.Security.Blocklists.Enabled {
+		go func() {
+			if updateErr := server.UpdateConfiguredBlocklists(srv.BlockStore(), filepath.Join(dataDir, "security"), cfg.Server.Security.Blocklists, false); updateErr != nil {
+				log.Printf("Warning: startup blocklist refresh failed: %v", updateErr)
+			}
+			server.RefreshHealthChecks()
+		}()
+	}
 	maintenanceRecovery := startMaintenanceRecovery(cfg, dbHandle, dataDir, configDir, logsDir, resolvedBackupDir, schedDeps.logMgr, maintenance)
 	defer maintenanceRecovery.stop()
 
@@ -1370,12 +1387,8 @@ func run(ctx context.Context, options runConfig) error {
 	}
 	forceColor := colorSetting == "yes"
 	var forceColorSetting *bool
-	if colorSetting != "auto" {
+	if options.ColorSet && colorSetting != "auto" {
 		forceColorSetting = &forceColor
-	} else if !options.ColorSet && validOutputColorEnvironment(os.Getenv("AIRPORTS_OUTPUT_COLOR")) {
-		forceColorSetting = nil
-	} else {
-		forceColorSetting = cfg.Output.Color
 	}
 	var setupToken string
 	for _, generated := range cfg.GeneratedSecretPaths() {
@@ -1384,26 +1397,26 @@ func run(ctx context.Context, options runConfig) error {
 			break
 		}
 	}
-	var onionAddress, i2pAddress, smtpAddress string
+	var onionAddress, i2pAddress string
 	if schedDeps.torMgr != nil && schedDeps.torMgr.IsTorEnabled() {
 		onionAddress = waitForStartupAddress(schedDeps.torMgr.OnionAddress)
+		if onionAddress != "" && !strings.HasPrefix(onionAddress, "http://") {
+			onionAddress = "http://" + onionAddress
+		}
 	}
 	if cfg.Server.I2P.Enabled && cfg.Server.I2P.Expose && i2pMgr != nil && i2pMgr.IsI2PRunning() {
 		i2pAddress = waitForStartupAddress(i2pMgr.EepsiteAddress)
-	}
-	if cfg.Server.Notifications.Email.Enabled && cfg.Server.Notifications.Email.SMTP.Host != "" {
-		smtpAddress = net.JoinHostPort(cfg.Server.Notifications.Email.SMTP.Host, strconv.Itoa(cfg.Server.Notifications.Email.SMTP.Port))
+		if i2pAddress != "" && !strings.HasPrefix(i2pAddress, "http://") {
+			i2pAddress = "http://" + i2pAddress
+		}
 	}
 	appbanner.PrintServerStartupBanner(appbanner.ServerBannerInfo{
-		AppName: "airports", Version: Version, AppMode: mode.GetAppMode().String(),
-		StartupDatetime: time.Now().Format("January 02, 2006 at 15:04:05 MST"), URLs: urls,
-		OnionAddress: onionAddress, I2PAddress: i2pAddress, SMTPAddress: smtpAddress,
-		SetupToken: setupToken, ForceColor: forceColorSetting, Lang: lang,
+		AppName: options.BinaryName, Version: Version, AppMode: mode.GetAppModeString(),
+		StartupDatetime: formatStartupDatetime(time.Now()), URLs: urls,
+		OnionURL: onionAddress, I2PURL: i2pAddress, AdminToken: setupToken,
+		ForceColor: forceColorSetting, ConfigColor: cfg.Output.Color,
+		ConfigEmoji: outputEmojiSetting, Lang: lang,
 	})
-	for _, listenURL := range urls {
-		log.Printf("Server listening on %s", listenURL)
-	}
-	log.Printf("Server ready on %s", strings.Join(urls, ", "))
 	if err := markUpdateCandidateReady(dataDir); err != nil {
 		return err
 	}
@@ -2317,6 +2330,7 @@ type schedulerDeps struct {
 	db              db.Handle
 	geoipSvc        *geoip.GeoIPService
 	cveSvc          *cve.CVEService
+	trivySvc        *trivy.Service
 	blockStore      *server.BlockStore
 	logMgr          *logging.LogManager
 	torMgr          *tor.TorManager
@@ -2455,11 +2469,34 @@ func buildSchedulerDeps(cfg *config.ApplicationConfig, configDir, dataDir, logsD
 		startedElevated: startedElevated,
 	}
 
-	securityDir := paths.GetSecurityDir(ProjectName)
+	securityDir := filepath.Join(dataDir, "security")
 	if cveSvc, err := cve.NewCVEService(securityDir, cfg.Server.CVE.APIKey); err != nil {
 		log.Printf("Warning: CVE service unavailable: %v", err)
 	} else {
 		deps.cveSvc = cveSvc
+	}
+	if err := server.RegisterHealthCheck("cve_nvd", false, func() string {
+		if deps.cveSvc == nil {
+			return "error"
+		}
+		return deps.cveSvc.HealthStatus(72*time.Hour, time.Now())
+	}); err != nil {
+		log.Printf("Warning: failed to register NVD health check: %v", err)
+	}
+	if cfg.Data.Trivy.Enabled {
+		if trivySvc, err := trivy.NewService(securityDir, cfg.Data.Trivy.Source); err != nil {
+			log.Printf("Warning: Trivy database unavailable: %v", err)
+		} else {
+			deps.trivySvc = trivySvc
+		}
+		if err := server.RegisterHealthCheck("trivy_db", false, func() string {
+			if deps.trivySvc == nil {
+				return "error"
+			}
+			return deps.trivySvc.HealthStatus(72*time.Hour, time.Now())
+		}); err != nil {
+			log.Printf("Warning: failed to register Trivy health check: %v", err)
+		}
 	}
 
 	deps.logMgr = logManager
@@ -2552,7 +2589,10 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 			if deps.blockStore == nil {
 				return fmt.Errorf("blocklist store unavailable")
 			}
-			updateErr := server.UpdateBlocklistInDir(deps.blockStore, filepath.Join(deps.dataDir, "security"), ProjectName)
+			if !cfg.Server.Security.Blocklists.AutoUpdate {
+				return nil
+			}
+			updateErr := server.UpdateConfiguredBlocklists(deps.blockStore, filepath.Join(deps.dataDir, "security"), cfg.Server.Security.Blocklists, false)
 			server.RefreshHealthChecks()
 			return updateErr
 		})
@@ -2564,6 +2604,9 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 				return fmt.Errorf("cve service unavailable")
 			}
 			updateErr := deps.cveSvc.UpdateCVEFeed()
+			if deps.trivySvc != nil {
+				updateErr = errors.Join(updateErr, deps.trivySvc.Update())
+			}
 			server.RefreshHealthChecks()
 			return updateErr
 		})
@@ -3985,6 +4028,14 @@ func matchesBranch(r releaseInfo, branch string) bool {
 	}
 }
 
+// SourceURLs lists stable GitHub release endpoints used by the remote-source smoke test.
+func SourceURLs() []datasource.SourceURL {
+	base := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", ProjectOrg, ProjectName)
+	return []datasource.SourceURL{
+		{ID: "github_releases", URL: base + "?per_page=1"},
+	}
+}
+
 // fetchLatestRelease queries the GitHub Releases API for the latest stable
 // release of this project (`/releases/latest`).
 func fetchLatestRelease(httpClient *http.Client) (*releaseInfo, error) {
@@ -4873,15 +4924,6 @@ func resolveOutputColor(value string, flagSet bool, environment string) (string,
 		return "yes", nil
 	}
 	return "no", nil
-}
-
-func validOutputColorEnvironment(environment string) bool {
-	environment = strings.TrimSpace(environment)
-	if environment == "" || environment == "auto" {
-		return environment != ""
-	}
-	_, err := config.ParseBool(environment, false)
-	return err == nil
 }
 
 func resolveOutputEmoji(configured *bool, environment string) (*bool, error) {

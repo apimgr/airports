@@ -2,22 +2,32 @@ package server
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/apimgr/airports/src/common/datasource"
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/common/urlutil"
 	"github.com/apimgr/airports/src/config"
 	"github.com/apimgr/airports/src/paths"
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 )
 
 // BlockType distinguishes a temporary (rate-limit/abuse, auto-released) IP
@@ -164,16 +174,25 @@ type BlockStore struct {
 	mu         sync.RWMutex
 	permanent  []permanentBlock
 	temporary  map[string]*IPBlock
-	downloaded []netip.Prefix
+	downloaded map[string][]netip.Prefix
+	domains    map[string][]string
 	trusted    []netip.Prefix
-	loaded     bool
+	enabled    bool
+	action     string
+	rejectText string
+	logBlocked bool
 }
 
 // NewBlockStore builds a BlockStore from the config-file permanent block
 // list. Malformed entries are logged and skipped, never fatal.
 func NewBlockStore(entries []config.BlockedIPEntry, trustedRanges ...string) *BlockStore {
 	bs := &BlockStore{
-		temporary: make(map[string]*IPBlock),
+		temporary:  make(map[string]*IPBlock),
+		downloaded: make(map[string][]netip.Prefix),
+		domains:    make(map[string][]string),
+		enabled:    true,
+		action:     "reject",
+		logBlocked: true,
 	}
 	for _, e := range entries {
 		prefix, ok := parseCIDROrIP(e.CIDR, "server.security.blocked_ips")
@@ -233,19 +252,169 @@ func (bs *BlockStore) IsBlocked(ip string) (bool, *IPBlock) {
 		}
 	}
 
-	for _, prefix := range bs.downloaded {
-		if prefix.Contains(addr) {
-			return true, &IPBlock{
-				IP:          ip,
-				CIDR:        prefix.String(),
-				Type:        BlockTypePermanent,
-				Reason:      "firehol_level1_blocklist",
-				AutoBlocked: true,
+	if bs.enabled {
+		for source, prefixes := range bs.downloaded {
+			for _, prefix := range prefixes {
+				if prefix.Contains(addr) {
+					return true, &IPBlock{IP: ip, CIDR: prefix.String(), Type: BlockTypePermanent, Reason: source + "_blocklist", AutoBlocked: true}
+				}
 			}
 		}
 	}
 
 	return false, nil
+}
+
+func (bs *BlockStore) ConfigureBlocklists(cfg config.BlocklistsConfig) {
+	if bs == nil {
+		return
+	}
+	bs.mu.Lock()
+	bs.enabled = cfg.Enabled
+	bs.action = cfg.Action
+	bs.rejectText = cfg.RejectMessage
+	bs.logBlocked = cfg.LogBlocked
+	if bs.action == "" {
+		bs.action = "reject"
+	}
+	allowed := map[string]bool{"firehol_level1": true}
+	for _, source := range cfg.ExtraSources {
+		if source.Enabled {
+			allowed[source.ID] = true
+		}
+	}
+	for id := range bs.downloaded {
+		if !allowed[id] {
+			delete(bs.downloaded, id)
+			delete(bs.domains, id)
+		}
+	}
+	bs.mu.Unlock()
+}
+
+func (bs *BlockStore) IsDomainBlocked(value string) (bool, string) {
+	if bs == nil {
+		return false, ""
+	}
+	domain := normalizeBlocklistDomain(value)
+	if domain == "" {
+		return false, ""
+	}
+	bs.mu.RLock()
+	defer bs.mu.RUnlock()
+	if !bs.enabled {
+		return false, ""
+	}
+	for source, entries := range bs.domains {
+		for _, entry := range entries {
+			if entry == domain || (strings.HasPrefix(entry, "*.") && strings.HasSuffix(domain, strings.TrimPrefix(entry, "*")) && domain != strings.TrimPrefix(entry, "*.")) {
+				return true, source
+			}
+		}
+	}
+	return false, ""
+}
+
+func normalizeBlocklistDomain(raw string) string {
+	raw = strings.TrimSpace(strings.TrimSuffix(raw, "."))
+	if parsed, err := url.Parse(raw); err == nil && parsed.Host != "" {
+		raw = parsed.Hostname()
+	} else if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	}
+	raw = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	if raw == "" || net.ParseIP(strings.Trim(raw, "[]")) != nil {
+		return ""
+	}
+	ascii, err := idna.Lookup.ToASCII(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(ascii)
+}
+
+func (bs *BlockStore) LoadConfiguredBlocklist(path, id, sourceType, format string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	var prefixes []netip.Prefix
+	var domains []string
+	skipped := 0
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if sourceType == "ip" {
+			candidate := fields[0]
+			if format == "cidr" && !strings.Contains(candidate, "/") {
+				skipped++
+				continue
+			}
+			if format == "hosts" || (format == "auto" && len(fields) > 1 && net.ParseIP(candidate) != nil) {
+				if net.ParseIP(candidate) == nil {
+					skipped++
+					continue
+				}
+				if strings.Contains(fields[0], ".") {
+					candidate = fields[0] + "/32"
+				} else {
+					candidate = fields[0] + "/128"
+				}
+			} else {
+				candidate = strings.SplitN(strings.SplitN(candidate, "#", 2)[0], ";", 2)[0]
+			}
+			prefix, ok := parseCIDROrIP(candidate, "blocklist_"+id)
+			if !ok || blocklistPrefixProtected(prefix, bs.trusted) {
+				skipped++
+				continue
+			}
+			prefixes = append(prefixes, prefix)
+			continue
+		}
+		candidate := strings.SplitN(strings.SplitN(fields[0], "#", 2)[0], ";", 2)[0]
+		wildcard := strings.HasPrefix(candidate, "*.")
+		base := candidate
+		if wildcard {
+			base = strings.TrimPrefix(candidate, "*.")
+		}
+		domain := normalizeBlocklistDomain(base)
+		if domain == "" {
+			skipped++
+			continue
+		}
+		if wildcard {
+			publicSuffix, _ := publicsuffix.PublicSuffix(domain)
+			if publicSuffix == domain {
+				skipped++
+				continue
+			}
+			domain = "*." + domain
+		}
+		domains = append(domains, domain)
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if len(prefixes)+len(domains) == 0 {
+		return fmt.Errorf("blocklist_%s contains no valid entries", id)
+	}
+	bs.mu.Lock()
+	bs.downloaded[id] = prefixes
+	bs.domains[id] = domains
+	bs.mu.Unlock()
+	if skipped > 0 {
+		log.Printf("blocklist_%s: skipped %d invalid or protected entries", id, skipped)
+	}
+	return nil
 }
 
 // AddTemporary adds (or refreshes) a temporary block for ip. duration<=0
@@ -351,8 +520,11 @@ func (bs *BlockStore) LoadDownloadedNetset(path string) error {
 		bs.mu.Unlock()
 		return fmt.Errorf("blocklist_update: downloaded netset contains no usable IPv4 entries")
 	}
-	bs.downloaded = prefixes
-	bs.loaded = true
+	if bs.downloaded == nil {
+		bs.downloaded = make(map[string][]netip.Prefix)
+	}
+	bs.downloaded["firehol_level1"] = prefixes
+	bs.enabled = true
 	bs.mu.Unlock()
 	if skipped > 0 {
 		log.Printf("blocklist_update: skipped %d invalid, non-IPv4, or protected entries", skipped)
@@ -363,16 +535,28 @@ func (bs *BlockStore) LoadDownloadedNetset(path string) error {
 
 // BlocklistHealthStatus reports only a safe status for the built-in list.
 func (bs *BlockStore) BlocklistHealthStatus(securityDir string, maxAge time.Duration, now time.Time) string {
+	return bs.BlocklistSourceHealthStatus(securityDir, "firehol_level1", maxAge, now)
+}
+
+func (bs *BlockStore) BlocklistSourceHealthStatus(securityDir, id string, maxAge time.Duration, now time.Time) string {
 	if bs == nil {
-		return "error"
+		return "degraded"
+	}
+	sourceDir := filepath.Join(securityDir, "blocklists")
+	sourceID := "blocklist_" + id
+	if datasource.IsGone(sourceDir, sourceID) {
+		return "degraded"
+	}
+	if datasource.HealthStatus(sourceDir, sourceID, "") != "" {
+		return "degraded"
 	}
 	bs.mu.RLock()
-	loaded := bs.loaded
+	loaded := len(bs.downloaded[id]) > 0 || len(bs.domains[id]) > 0
 	bs.mu.RUnlock()
 	if !loaded {
-		return "error"
+		return "degraded"
 	}
-	updated, err := os.ReadFile(filepath.Join(securityDir, "blocklists", ".last_updated"))
+	updated, err := os.ReadFile(filepath.Join(sourceDir, id+".last_updated"))
 	if err != nil {
 		return "degraded"
 	}
@@ -380,7 +564,7 @@ func (bs *BlockStore) BlocklistHealthStatus(securityDir string, maxAge time.Dura
 	if err != nil || when.IsZero() || now.Sub(when) > maxAge || when.After(now.Add(time.Minute)) {
 		return "degraded"
 	}
-	return "ok"
+	return datasource.HealthStatus(sourceDir, sourceID, "ok")
 }
 
 // fireholLevel1URL is the FireHOL level1 netset feed (aggregates Spamhaus
@@ -389,10 +573,23 @@ func (bs *BlockStore) BlocklistHealthStatus(securityDir string, maxAge time.Dura
 // URL to exercise the fail-open download-failure path.
 var fireholLevel1URL = "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset"
 
+// SourceURLs lists built-in and optional remote service endpoints.
+func SourceURLs() []datasource.SourceURL {
+	return []datasource.SourceURL{
+		{ID: "blocklist_firehol_level1", URL: fireholLevel1URL},
+		{ID: "captcha_recaptcha", URL: "https://www.google.com/recaptcha/api/siteverify"},
+		{ID: "captcha_hcaptcha", URL: "https://api.hcaptcha.com/siteverify"},
+		{ID: "trivy_db", URL: "https://ghcr.io/v2/aquasecurity/trivy-db/manifests/2"},
+	}
+}
+
 var blocklistProtectedRanges = []string{
 	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
 	"169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+	"::/128", "::1/128", "fc00::/7", "fe80::/10",
 }
+
+var errBlocklistTooLarge = errors.New("blocklist transfer or expansion limit exceeded")
 
 func blocklistPrefixProtected(candidate netip.Prefix, configuredTrusted []netip.Prefix) bool {
 	protected := append(append([]string(nil), blocklistProtectedRanges...), defaultTrustedProxyCIDRs...)
@@ -406,7 +603,7 @@ func blocklistPrefixProtected(candidate netip.Prefix, configuredTrusted []netip.
 		}
 	}
 	for _, trusted := range configuredTrusted {
-		if trusted.Addr().Is4() && (candidate.Contains(trusted.Addr()) || trusted.Contains(candidate.Addr())) {
+		if trusted.Addr().Is4() == candidate.Addr().Is4() && (candidate.Contains(trusted.Addr()) || trusted.Contains(candidate.Addr())) {
 			return true
 		}
 	}
@@ -417,13 +614,17 @@ func blocklistPrefixProtected(candidate netip.Prefix, configuredTrusted []netip.
 // descriptive User-Agent, mirroring the fail-open, atomic-rename pattern
 // used by src/geoip's database downloader.
 func downloadNetsetFile(dest, url string) error {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := urlutil.NewSafeClient(5 * time.Minute)
+	transport := client.Transport.(*http.Transport)
+	transport.DisableCompression = true
+	defer transport.CloseIdleConnections()
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("User-Agent", "airports-server/blocklist-updater")
+	req.Header.Set("Accept-Encoding", "gzip")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -432,17 +633,33 @@ func downloadNetsetFile(dest, url string) error {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("bad status: %s", resp.Status)
+		return datasource.HTTPStatusError{StatusCode: resp.StatusCode}
 	}
-
-	out, err := os.Create(dest)
+	transferred, err := io.ReadAll(io.LimitReader(resp.Body, (64<<20)+1))
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }()
-
-	_, err = io.Copy(out, resp.Body)
-	return err
+	if len(transferred) > 64<<20 {
+		return errBlocklistTooLarge
+	}
+	if (len(transferred) >= 2 && transferred[0] == 0x1f && transferred[1] == 0x8b) || strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		reader, err := gzip.NewReader(bytes.NewReader(transferred))
+		if err != nil {
+			return fmt.Errorf("open compressed blocklist: %w", err)
+		}
+		transferred, err = io.ReadAll(io.LimitReader(reader, (256<<20)+1))
+		_ = reader.Close()
+		if err != nil {
+			return err
+		}
+		if len(transferred) > 256<<20 {
+			return errBlocklistTooLarge
+		}
+	}
+	if len(transferred) > 256<<20 {
+		return errBlocklistTooLarge
+	}
+	return os.WriteFile(dest, transferred, 0o600)
 }
 
 // UpdateBlocklist is the real implementation of the blocklist_update
@@ -460,53 +677,182 @@ func UpdateBlocklist(store *BlockStore, projectName string) error {
 // UpdateBlocklistInDir downloads, validates, then atomically installs the
 // built-in FireHOL list under the configured data directory.
 func UpdateBlocklistInDir(store *BlockStore, securityDir, projectName string) error {
+	return updateBlocklistSource(store, securityDir, "firehol_level1", "ip", "plain", fireholLevel1URL, true)
+}
+
+func UpdateConfiguredBlocklists(store *BlockStore, securityDir string, cfg config.BlocklistsConfig, force bool) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	var sources = []config.BlocklistSourceConfig{{ID: "firehol_level1", Type: "ip", Format: "plain", URL: fireholLevel1URL, Enabled: true}}
+	sources = append(sources, cfg.ExtraSources...)
+	var failures []error
+	for _, source := range sources {
+		if !source.Enabled {
+			continue
+		}
+		if err := updateBlocklistSource(store, securityDir, source.ID, source.Type, source.Format, source.URL, force); err != nil {
+			failures = append(failures, fmt.Errorf("blocklist_%s: %w", source.ID, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func updateBlocklistSource(store *BlockStore, securityDir, id, sourceType, format, sourceURL string, force bool) error {
 	dir := filepath.Join(securityDir, "blocklists")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("blocklist_update: failed to create %s: %w", dir, err)
+		return fmt.Errorf("failed to create blocklist directory: %w", err)
 	}
-
-	finalPath := filepath.Join(dir, "firehol_level1.txt")
-	tempPath := finalPath + ".tmp"
-	lastUpdatedPath := filepath.Join(dir, ".last_updated")
 	if store == nil {
-		return fmt.Errorf("blocklist_update: block store is unavailable")
+		return fmt.Errorf("block store is unavailable")
 	}
-
-	if err := downloadNetsetFile(tempPath, fireholLevel1URL); err != nil {
-		_ = os.Remove(tempPath)
-		if _, statErr := os.Stat(finalPath); statErr == nil {
-			log.Printf("blocklist_update: download failed, keeping last-known list: %v", err)
-			return store.LoadDownloadedNetset(finalPath)
+	finalPath := filepath.Join(dir, id+".txt")
+	markerPath := filepath.Join(dir, id+".last_updated")
+	if !force {
+		if marker, err := os.ReadFile(markerPath); err == nil {
+			if updated, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(string(marker))); parseErr == nil && time.Since(updated) < time.Hour {
+				return nil
+			}
 		}
-		return fmt.Errorf("blocklist_update: download failed and no previous list exists: %w", err)
 	}
-
-	store.mu.RLock()
-	trusted := append([]netip.Prefix(nil), store.trusted...)
-	store.mu.RUnlock()
-	validationStore := &BlockStore{trusted: trusted}
-	if err := validationStore.LoadDownloadedNetset(tempPath); err != nil {
+	tempFile, err := os.CreateTemp(dir, "."+id+"-update-*.tmp")
+	if err != nil {
+		return err
+	}
+	tempPath := tempFile.Name()
+	if err := tempFile.Close(); err != nil {
 		_ = os.Remove(tempPath)
+		return err
+	}
+	if err := downloadNetsetFile(tempPath, sourceURL); err != nil {
+		_ = os.Remove(tempPath)
+		sourceID := "blocklist_" + id
+		datasource.RecordFailure(dir, sourceID)
+		writeBlocklistLastError(dir, id, blocklistErrorKind(err))
+		var statusErr datasource.HTTPStatusError
+		if errors.As(err, &statusErr) {
+			datasource.ReportHTTPStatus(dir, sourceID, sourceURL, statusErr.StatusCode, time.Now())
+		}
 		if _, statErr := os.Stat(finalPath); statErr == nil {
-			log.Printf("blocklist_update: downloaded list was invalid, keeping last-known list: %v", err)
-			return store.LoadDownloadedNetset(finalPath)
+			loadErr := store.LoadConfiguredBlocklist(finalPath, id, sourceType, format)
+			return errors.Join(err, loadErr)
 		}
 		return err
 	}
-	if err := os.Rename(tempPath, finalPath); err != nil {
+	store.mu.RLock()
+	trusted := append([]netip.Prefix(nil), store.trusted...)
+	store.mu.RUnlock()
+	validation := &BlockStore{trusted: trusted, downloaded: make(map[string][]netip.Prefix), domains: make(map[string][]string)}
+	if id == "firehol_level1" {
+		err = validation.LoadDownloadedNetset(tempPath)
+	} else {
+		err = validation.LoadConfiguredBlocklist(tempPath, id, sourceType, format)
+	}
+	if err != nil {
 		_ = os.Remove(tempPath)
-		return fmt.Errorf("blocklist_update: failed to install downloaded netset: %w", err)
+		datasource.RecordFailure(dir, "blocklist_"+id)
+		writeBlocklistLastError(dir, id, "invalid")
+		return err
 	}
-
-	if err := store.LoadDownloadedNetset(finalPath); err != nil {
-		return fmt.Errorf("blocklist_update: failed to load downloaded netset: %w", err)
+	markerTemp, err := os.CreateTemp(dir, "."+id+"-marker-*.tmp")
+	if err != nil {
+		_ = os.Remove(tempPath)
+		datasource.RecordFailure(dir, "blocklist_"+id)
+		writeBlocklistLastError(dir, id, "marker_failed")
+		return err
 	}
-	if err := os.WriteFile(lastUpdatedPath, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
-		return fmt.Errorf("blocklist_update: failed to record successful update: %w", err)
+	markerTempPath := markerTemp.Name()
+	defer func() { _ = os.Remove(markerTempPath) }()
+	if _, err := markerTemp.Write([]byte(time.Now().UTC().Format(time.RFC3339) + "\n")); err != nil {
+		_ = markerTemp.Close()
+		_ = os.Remove(tempPath)
+		datasource.RecordFailure(dir, "blocklist_"+id)
+		writeBlocklistLastError(dir, id, "marker_failed")
+		return err
 	}
-
-	log.Println("blocklist_update: FireHOL level1 netset updated successfully")
+	if err := markerTemp.Close(); err != nil {
+		_ = os.Remove(tempPath)
+		datasource.RecordFailure(dir, "blocklist_"+id)
+		writeBlocklistLastError(dir, id, "marker_failed")
+		return err
+	}
+	backupPath := tempPath + ".previous"
+	hadPrevious := false
+	if _, err := os.Stat(finalPath); err == nil {
+		if err := os.Rename(finalPath, backupPath); err != nil {
+			_ = os.Remove(tempPath)
+			datasource.RecordFailure(dir, "blocklist_"+id)
+			writeBlocklistLastError(dir, id, "install_failed")
+			return fmt.Errorf("preserve previous blocklist: %w", err)
+		}
+		hadPrevious = true
+	} else if !os.IsNotExist(err) {
+		_ = os.Remove(tempPath)
+		datasource.RecordFailure(dir, "blocklist_"+id)
+		writeBlocklistLastError(dir, id, "install_failed")
+		return fmt.Errorf("inspect previous blocklist: %w", err)
+	}
+	rollback := func(cause error) error {
+		removeErr := os.Remove(finalPath)
+		if os.IsNotExist(removeErr) {
+			removeErr = nil
+		}
+		var restoreErr error
+		if hadPrevious {
+			restoreErr = os.Rename(backupPath, finalPath)
+		}
+		return errors.Join(cause, removeErr, restoreErr)
+	}
+	if err := os.Rename(tempPath, finalPath); err != nil {
+		var restoreErr error
+		if hadPrevious {
+			restoreErr = os.Rename(backupPath, finalPath)
+		}
+		datasource.RecordFailure(dir, "blocklist_"+id)
+		writeBlocklistLastError(dir, id, "install_failed")
+		return errors.Join(fmt.Errorf("install validated list: %w", err), restoreErr)
+	}
+	if err := os.Rename(markerTempPath, markerPath); err != nil {
+		err = rollback(fmt.Errorf("write freshness marker: %w", err))
+		datasource.RecordFailure(dir, "blocklist_"+id)
+		writeBlocklistLastError(dir, id, "marker_failed")
+		return err
+	}
+	store.mu.Lock()
+	store.downloaded[id] = validation.downloaded[id]
+	store.domains[id] = validation.domains[id]
+	if id == "firehol_level1" {
+		store.enabled = true
+	}
+	store.mu.Unlock()
+	if hadPrevious {
+		if err := os.Remove(backupPath); err != nil {
+			log.Printf("WARN Could not remove previous blocklist copy for %s: %v", id, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, id+".last_error")); err != nil && !os.IsNotExist(err) {
+		log.Printf("WARN Could not clear blocklist error marker for %s: %v", id, err)
+	}
+	datasource.MarkHealthy(dir, "blocklist_"+id)
 	return nil
+}
+
+func blocklistErrorKind(err error) string {
+	if errors.Is(err, errBlocklistTooLarge) {
+		return "too_large"
+	}
+	var status datasource.HTTPStatusError
+	if errors.As(err, &status) {
+		if status.StatusCode == http.StatusNotFound || status.StatusCode == http.StatusGone {
+			return "gone"
+		}
+		return "http_error"
+	}
+	return "download_failed"
+}
+
+func writeBlocklistLastError(dir, id, kind string) {
+	_ = os.WriteFile(filepath.Join(dir, id+".last_error"), []byte(kind+"\n"), 0o600)
 }
 
 // ctxKeyAllowlisted is the context key AllowlistMiddleware sets when the
@@ -579,6 +925,10 @@ const blockedPageHTML = `<!doctype html>
 // (e.g. handleServerHealthz): text/html for browsers, JSON otherwise. The
 // block reason/expiry are never included in the response body.
 func respondBlocked(w http.ResponseWriter, r *http.Request) {
+	respondBlockedMessage(w, r, "")
+}
+
+func respondBlockedMessage(w http.ResponseWriter, r *http.Request, message string) {
 	accept := r.Header.Get("Accept")
 	if strings.Contains(accept, "text/html") {
 		lang := i18n.FromContext(r.Context())
@@ -587,7 +937,7 @@ func respondBlocked(w http.ResponseWriter, r *http.Request) {
 			"{{LANG}}", html.EscapeString(lang),
 			"{{DIR}}", html.EscapeString(i18n.Direction(lang)),
 			"{{TITLE}}", html.EscapeString(title),
-			"{{MESSAGE}}", html.EscapeString(i18n.TranslateText(lang, "errors.forbidden")),
+			"{{MESSAGE}}", html.EscapeString(firstNonEmpty(message, i18n.TranslateText(lang, "errors.forbidden"))),
 		).Replace(blockedPageHTML)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
@@ -601,7 +951,7 @@ func respondBlocked(w http.ResponseWriter, r *http.Request) {
 	resp := ErrorResponse{
 		OK:      false,
 		Error:   "IP_BLOCKED",
-		Message: i18n.TranslateText(lang, "errors.forbidden"),
+		Message: firstNonEmpty(message, i18n.TranslateText(lang, "errors.forbidden")),
 		Details: map[string]interface{}{},
 	}
 	if err := encodeJSON(w, resp); err != nil {
@@ -623,13 +973,109 @@ func BlocklistMiddleware(store *BlockStore) func(http.Handler) http.Handler {
 
 			ip := getClientIP(r)
 			if blocked, block := store.IsBlocked(ip); blocked {
-				log.Printf("security.ip_blocked: rejected request ip=%s reason=%s type=%s path=%s",
-					ip, block.Reason, block.Type, r.URL.Path)
-				respondBlocked(w, r)
+				store.respondBlock(w, r, block.Reason, block.Type)
 				return
+			}
+			for _, target := range requestBlocklistTargets(r) {
+				if blocked, source := store.IsDomainBlocked(target); blocked {
+					store.respondBlock(w, r, source+"_domain_blocklist", BlockTypePermanent)
+					return
+				}
 			}
 
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func (bs *BlockStore) respondBlock(w http.ResponseWriter, r *http.Request, reason string, blockType BlockType) {
+	bs.mu.RLock()
+	action, message, shouldLog := bs.action, bs.rejectText, bs.logBlocked
+	bs.mu.RUnlock()
+	if shouldLog {
+		log.Printf("security.blocked: rejected request reason=%s type=%s path=%s", reason, blockType, r.URL.Path)
+	}
+	if action == "drop" {
+		if hijacker, ok := w.(http.Hijacker); ok {
+			if connection, _, err := hijacker.Hijack(); err == nil {
+				_ = connection.Close()
+				return
+			}
+		}
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	respondBlockedMessage(w, r, message)
+}
+
+func requestBlocklistTargets(r *http.Request) []string {
+	var targets []string
+	if raw := r.Header.Get("Origin"); raw != "" {
+		targets = append(targets, raw)
+	} else if raw := r.Header.Get("Referer"); raw != "" {
+		targets = append(targets, raw)
+	}
+	if err := r.ParseForm(); err == nil {
+		for key, values := range r.Form {
+			lower := strings.ToLower(key)
+			for _, value := range values {
+				if strings.Contains(lower, "email") {
+					if _, domain, ok := strings.Cut(value, "@"); ok {
+						targets = append(targets, domain)
+					}
+				}
+				if strings.Contains(lower, "url") || strings.Contains(lower, "target") || strings.Contains(lower, "link") || strings.Contains(lower, "webhook") {
+					targets = append(targets, value)
+				}
+			}
+		}
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") && r.Body != nil && r.Body != http.NoBody && (r.ContentLength > 0 || len(r.TransferEncoding) > 0) {
+		data := readJSONRequestBody(r)
+		if len(data) <= 10<<20 {
+			var body interface{}
+			if json.Unmarshal(data, &body) == nil {
+				targets = append(targets, jsonBlocklistTargets(body)...)
+			}
+		}
+	}
+	return targets
+}
+
+func readJSONRequestBody(r *http.Request) (data []byte) {
+	body := r.Body
+	defer func() {
+		if recover() != nil {
+			data = nil
+			r.Body = body
+		}
+	}()
+	data, _ = io.ReadAll(io.LimitReader(body, (10<<20)+1))
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(data), body))
+	return data
+}
+
+func jsonBlocklistTargets(value interface{}) []string {
+	var targets []string
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		for key, child := range typed {
+			lower := strings.ToLower(key)
+			if raw, ok := child.(string); ok && (strings.Contains(lower, "url") || strings.Contains(lower, "target") || strings.Contains(lower, "link") || strings.Contains(lower, "webhook")) {
+				targets = append(targets, raw)
+			}
+			if raw, ok := child.(string); ok && strings.Contains(lower, "email") {
+				if _, domain, ok := strings.Cut(raw, "@"); ok {
+					targets = append(targets, domain)
+				}
+			}
+			targets = append(targets, jsonBlocklistTargets(child)...)
+		}
+	case []interface{}:
+		for _, child := range typed {
+			targets = append(targets, jsonBlocklistTargets(child)...)
+		}
+	}
+	return targets
 }

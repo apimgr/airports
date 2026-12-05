@@ -23,11 +23,14 @@ import (
 const actionTimeout = 30 * time.Second
 
 type TUIConfig struct {
-	ServerURL string
-	Token     string
-	Language  string
-	Theme     string
-	UseColor  bool
+	BinaryName string
+	Version    string
+	ServerURL  string
+	Token      string
+	Language   string
+	Theme      string
+	UseColor   bool
+	UseEmoji   bool
 }
 
 type TUIAPIRequest struct {
@@ -568,10 +571,14 @@ func (m model) View() string {
 
 func (m model) viewMenu() string {
 	var lines []string
-	lines = append(lines, m.styles.heading.Render(m.tr("title", "Airports API")))
+	lines = append(lines, m.styles.heading.Render(m.bannerTitle()))
 	server := m.tr("no_server", "No server configured")
 	if m.config.ServerURL != "" {
-		server = m.tr("server", "Server") + ": " + truncateMiddle(m.config.ServerURL, max(12, m.width-24))
+		serverLabel := m.tr("server", "Server") + ": "
+		if m.config.UseEmoji {
+			serverLabel = "📡 " + serverLabel
+		}
+		server = serverLabel + truncateMiddle(m.config.ServerURL, max(12, m.width-24))
 	}
 	lines = append(lines, m.styles.muted.Render(server), "")
 	if m.filter != "" {
@@ -604,7 +611,14 @@ func (m model) viewMicro() string {
 	}
 	var lines []string
 	if m.height >= 2 {
-		lines = append(lines, truncate(m.tr("title", "Airports API"), m.width))
+		lines = append(lines, truncate(m.bannerTitle(), m.width))
+	}
+	if m.height >= 3 && m.config.ServerURL != "" {
+		serverLine := m.tr("server", "Server") + ": " + m.config.ServerURL
+		if m.config.UseEmoji {
+			serverLine = "📡 " + serverLine
+		}
+		lines = append(lines, truncate(serverLine, m.width))
 	}
 	indices := m.filteredMenu()
 	for index, itemIndex := range indices {
@@ -621,6 +635,21 @@ func (m model) viewMicro() string {
 		lines = append(lines, truncate(m.tr("title", "Airports API"), m.width))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (m model) bannerTitle() string {
+	name := m.config.BinaryName
+	if name == "" {
+		name = "airports-cli"
+	}
+	version := m.config.Version
+	if version == "" {
+		version = "unknown"
+	}
+	if m.config.UseEmoji {
+		return "🚀 " + name + " · 📦 " + version
+	}
+	return name + " · " + version
 }
 
 func terminalSymbols() tuiSymbols {

@@ -60,6 +60,7 @@ type Server struct {
 	allowlist      *AllowlistLookup
 	urlResolver    *urlvars.URLResolverManager
 	brandingAssets *BrandingAssetResolver
+	submitOnce     *submitOnceStore
 
 	// db, dataDir, and tor back /server/healthz component checks (AI.md
 	// PART 13). db and tor may be nil (e.g. in unit tests that don't wire
@@ -138,9 +139,18 @@ func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPSer
 	}
 
 	blockStore := NewBlockStore(cfg.Server.Security.BlockedIPs, resolveTrustedProxyCIDRs(cfg)...)
+	blockStore.ConfigureBlocklists(cfg.Server.Security.Blocklists)
 	blocklistPath := filepath.Join(dataDir, "security", "blocklists", "firehol_level1.txt")
 	if err := blockStore.LoadDownloadedNetset(blocklistPath); err != nil && !os.IsNotExist(err) {
 		log.Printf("Warning: could not load saved FireHOL blocklist: %v", err)
+	}
+	for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
+		if !source.Enabled {
+			continue
+		}
+		if err := blockStore.LoadConfiguredBlocklist(filepath.Join(dataDir, "security", "blocklists", source.ID+".txt"), source.ID, source.Type, source.Format); err != nil && !os.IsNotExist(err) {
+			log.Printf("Warning: could not load saved blocklist %s: %v", source.ID, err)
+		}
 	}
 	startTime := time.Now()
 
@@ -160,6 +170,7 @@ func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPSer
 		tor:         torMgr,
 		stats:       newStatsCollector(),
 		startTime:   startTime,
+		submitOnce:  newSubmitOnceStore(),
 	}
 	if err := RegisterHealthCheck("data_airports", true, func() string {
 		if s.airports == nil || len(s.airports.GetRawData()) == 0 {
@@ -169,10 +180,23 @@ func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPSer
 	}); err != nil {
 		log.Printf("Warning: failed to register airport data health check: %v", err)
 	}
-	if err := RegisterHealthCheck("blocklist_firehol_level1", false, func() string {
-		return blockStore.BlocklistHealthStatus(filepath.Join(dataDir, "security"), 72*time.Hour, time.Now())
-	}); err != nil {
-		log.Printf("Warning: failed to register FireHOL health check: %v", err)
+	if cfg.Server.Security.Blocklists.Enabled {
+		if err := RegisterHealthCheck("blocklist_firehol_level1", false, func() string {
+			return blockStore.BlocklistSourceHealthStatus(filepath.Join(dataDir, "security"), "firehol_level1", 72*time.Hour, time.Now())
+		}); err != nil {
+			log.Printf("Warning: failed to register FireHOL health check: %v", err)
+		}
+		for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
+			if !source.Enabled {
+				continue
+			}
+			sourceID := source.ID
+			if err := RegisterHealthCheck("blocklist_"+sourceID, false, func() string {
+				return blockStore.BlocklistSourceHealthStatus(filepath.Join(dataDir, "security"), sourceID, 72*time.Hour, time.Now())
+			}); err != nil {
+				log.Printf("Warning: failed to register blocklist health check %q: %v", sourceID, err)
+			}
+		}
 	}
 	geoIPChecks := []struct {
 		key        string
@@ -287,6 +311,16 @@ func (s *Server) ReloadConfig(cfg *config.ApplicationConfig) {
 	s.configMu.Lock()
 	s.config = cfg
 	s.configMu.Unlock()
+	s.blockStore.ConfigureBlocklists(cfg.Server.Security.Blocklists)
+	for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
+		if !source.Enabled {
+			continue
+		}
+		path := filepath.Join(s.dataDir, "security", "blocklists", source.ID+".txt")
+		if err := s.blockStore.LoadConfiguredBlocklist(path, source.ID, source.Type, source.Format); err != nil && !os.IsNotExist(err) {
+			log.Printf("Warning: could not reload blocklist %s: %v", source.ID, err)
+		}
+	}
 	cachepkg.SetDebugLogging(s.cache, cfg.Server.Debug.LogCache)
 	s.rateLimiter.setDebugLogCache(cfg.Server.Debug.LogCache)
 	if s.i2p != nil {
@@ -995,6 +1029,9 @@ func (s *Server) trackingCSPSources(r *http.Request) (string, string) {
 }
 
 func (s *Server) contactCaptchaCSPSources(r *http.Request) (scripts, frames, connects string) {
+	if strings.TrimSuffix(r.URL.Path, "/") != "/server/contact" {
+		return "", "", ""
+	}
 	switch s.contactCaptchaProvider(r) {
 	case "recaptcha":
 		return "https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/",
@@ -1375,9 +1412,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("NEL", `{"report_to":"nel","max_age":2592000,"include_subdomains":true}`)
 
 		// Content-Security-Policy (AI.md PART 11 §"Content Security Policy",
-		// default per-directive policy). script-src is 'self' only — all JS
-		// lives in static/js/app.js, no inline scripts or inline handlers
-		// remain anywhere in the frontend (AI.md PART 16). style-src keeps
+		// default per-directive policy). script-src is 'self' except for the
+		// configured analytics and contact CAPTCHA providers allowed by AI.md.
+		// No inline scripts or handlers remain. style-src keeps
 		// 'unsafe-inline' per the documented spec default (inline style=""
 		// attributes are unavoidable).
 		secureRequest := urlvars.ResolveProto(r, false) == "https"

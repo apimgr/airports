@@ -1,7 +1,9 @@
 package httputil
 
 import (
+	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -21,12 +23,12 @@ func IsTextBrowser(r *http.Request) bool {
 
 func IsHTTPTool(r *http.Request) bool {
 	ua := strings.ToLower(r.Header.Get("User-Agent"))
-	for _, marker := range []string{"curl/", "wget/", "httpie/", "libcurl/", "python-requests/", "go-http-client/", "axios/", "node-fetch/"} {
+	for _, marker := range []string{"curl/", "wget/", "httpie/"} {
 		if strings.Contains(ua, marker) {
 			return true
 		}
 	}
-	return ua == ""
+	return false
 }
 
 func IsNonInteractiveClient(r *http.Request) bool {
@@ -40,12 +42,12 @@ func GetAPIResponseFormat(r *http.Request) string {
 	if strings.HasSuffix(r.URL.Path, ".txt") {
 		return "text"
 	}
-	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "text/plain") {
-		return "text"
-	}
-	if strings.Contains(accept, "application/json") {
+	accept := strings.Join(r.Header.Values("Accept"), ",")
+	if acceptsExplicit(accept, "application/json") {
 		return "json"
+	}
+	if acceptsExplicit(accept, "text/plain") {
+		return "text"
 	}
 	if IsNonInteractiveClient(r) {
 		return "text"
@@ -54,27 +56,54 @@ func GetAPIResponseFormat(r *http.Request) string {
 }
 
 func GetFrontendResponseFormat(r *http.Request) string {
-	if strings.HasSuffix(r.URL.Path, ".txt") {
-		return "text"
+	format := detectClientType(r)
+	if format == "html" && IsTextBrowser(r) {
+		return "nojs"
 	}
-	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "application/json") {
+	return format
+}
+
+func detectClientType(r *http.Request) string {
+	accept := strings.Join(r.Header.Values("Accept"), ",")
+	if acceptsExplicit(accept, "application/json") {
 		return "json"
 	}
-	if strings.Contains(accept, "text/html") {
+	if acceptsExplicit(accept, "text/html") {
 		return "html"
 	}
-	if strings.Contains(accept, "text/plain") {
+	if acceptsExplicit(accept, "text/plain") {
 		return "text"
 	}
 	if IsOurCLIClient(r) {
 		return "json"
 	}
 	if IsTextBrowser(r) {
-		return "nojs"
+		return "html"
 	}
 	if IsHTTPTool(r) {
 		return "text"
 	}
 	return "html"
+}
+
+func acceptsExplicit(header, mediaType string) bool {
+	for _, value := range strings.Split(header, ",") {
+		parsedType, parameters, err := mime.ParseMediaType(strings.TrimSpace(value))
+		if err != nil || !strings.EqualFold(parsedType, mediaType) {
+			continue
+		}
+		quality := 1.0
+		if raw, ok := parameters["q"]; ok {
+			parsed, err := strconv.ParseFloat(raw, 64)
+			if err != nil || parsed < 0 || parsed > 1 {
+				quality = 0
+			} else {
+				quality = parsed
+			}
+		}
+		if quality > 0 {
+			return true
+		}
+	}
+	return false
 }

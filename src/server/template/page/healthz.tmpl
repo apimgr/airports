@@ -18,6 +18,13 @@
                 {{else}}{{t "health.unhealthy"}}{{end}}
             </strong>
             <span class="badge badge-{{$h.Mode}}">{{$h.Mode}}</span>
+            {{if $h.DegradedReasons}}
+            <ul class="info-list">
+                {{range $h.DegradedReasons}}
+                <li>{{if eq . "server_token_invalid"}}{{t "health.degraded_reason_server_token_invalid"}}{{else if eq . "secrets_unreadable"}}{{t "health.degraded_reason_secrets_unreadable"}}{{end}}</li>
+                {{end}}
+            </ul>
+            {{end}}
             {{if $h.PendingRestart}}
             <p>{{t "health.restart_reasons"}}: {{range $index, $reason := $h.RestartReason}}{{if $index}}, {{end}}{{$reason}}{{end}}</p>
             {{end}}

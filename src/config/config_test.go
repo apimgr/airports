@@ -333,6 +333,39 @@ func TestInitOnlyApplicationEnvironment(t *testing.T) {
 	}
 }
 
+func TestI2PEnabledEnvironmentSeedsOnlyFirstRun(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	t.Setenv("I2P_ENABLED", "true")
+
+	first, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("first Load: %v", err)
+	}
+	if !first.Server.I2P.Enabled {
+		t.Fatal("I2P_ENABLED did not seed the first-run configuration")
+	}
+	i2pConfigPath := filepath.Join(dir, "yaml.d", "i2p.yml")
+	i2pConfig, err := os.ReadFile(i2pConfigPath)
+	if err != nil {
+		t.Fatalf("read first-run I2P config: %v", err)
+	}
+	if !strings.Contains(string(i2pConfig), "enabled: true") {
+		t.Fatalf("first-run I2P config did not persist I2P_ENABLED: %s", i2pConfig)
+	}
+
+	resetGlobalState(t)
+	t.Setenv("I2P_ENABLED", "false")
+	second, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("second Load: %v", err)
+	}
+	if !second.Server.I2P.Enabled {
+		t.Fatal("I2P_ENABLED overrode the persisted value on a later start")
+	}
+}
+
 func TestDatabaseAndCacheEnvironmentSeedOnlyFirstRun(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
@@ -575,17 +608,14 @@ func TestLoadSecretsIgnoresUnknownKeysWithoutLoggingValues(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 
 	loaded, err := loadSecrets(path, cfg)
-	if err != nil {
-		t.Fatalf("loadSecrets returned an error for invalid configuration: %v", err)
-	}
-	if loaded {
+	if err == nil || loaded {
 		t.Fatal("loadSecrets accepted the file containing an unknown key")
 	}
 	if cfg.Server.Token != "existing-test-value" {
 		t.Errorf("invalid secrets file changed the token to %q", cfg.Server.Token)
 	}
-	if !strings.Contains(output.String(), "unknown config key") {
-		t.Errorf("warning %q does not explain that the key is unknown", output.String())
+	if output.Len() != 0 {
+		t.Errorf("loadSecrets logged before its caller could handle the error: %q", output.String())
 	}
 	if strings.Contains(output.String(), "replacement-test-value") || strings.Contains(output.String(), "must-not-appear-in-log") {
 		t.Errorf("warning exposed a value: %q", output.String())
@@ -607,17 +637,14 @@ func TestLoadSecretsRejectsRecognizedNonSecretKeys(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 
 	loaded, err := loadSecrets(path, cfg)
-	if err != nil {
-		t.Fatalf("loadSecrets returned an error for invalid configuration: %v", err)
-	}
-	if loaded {
+	if err == nil || loaded {
 		t.Fatal("loadSecrets accepted a recognized non-secret key")
 	}
 	if cfg.Server.Token != "existing-test-value" {
 		t.Errorf("invalid secrets file changed the token to %q", cfg.Server.Token)
 	}
-	if !strings.Contains(output.String(), "non-secret key server.port") {
-		t.Errorf("warning %q does not identify the non-secret key", output.String())
+	if output.Len() != 0 {
+		t.Errorf("loadSecrets logged before its caller could handle the error: %q", output.String())
 	}
 	if strings.Contains(output.String(), "replacement-test-value") || strings.Contains(output.String(), "64580") {
 		t.Errorf("warning exposed a value: %q", output.String())
@@ -637,11 +664,11 @@ func TestLoadApplicationConfigContinuesWithMalformedSecretsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalid secrets file prevented startup configuration: %v", err)
 	}
-	if cfg.Server.Token == "" {
-		t.Fatal("server token was not generated after the invalid secrets file was ignored")
+	if cfg.Server.Token != "" || !cfg.Server.SecretsUnreadable {
+		t.Fatalf("invalid secrets state = token %q, unreadable %t; want no token and unreadable", cfg.Server.Token, cfg.Server.SecretsUnreadable)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "server.yml")); err != nil {
-		t.Errorf("default server configuration was not written: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "server.yml")); !os.IsNotExist(err) {
+		t.Errorf("default config write while secrets are unreadable returned: %v", err)
 	}
 	contents, err := os.ReadFile(secretsPath)
 	if err != nil {

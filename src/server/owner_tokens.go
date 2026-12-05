@@ -556,7 +556,7 @@ func (s *Server) validateOwnerToken(raw string) (ownerID string, kind string, ok
 func (s *Server) ownerTokenFromBearer(r *http.Request, primaryOnly bool) (*ownerTokenIdentity, bool) {
 	raw := bearerCredential(r)
 	operator := strings.TrimSpace(s.config.Server.Token)
-	if operator != "" && len(raw) == len(operator) && subtle.ConstantTimeCompare([]byte(raw), []byte(operator)) == 1 {
+	if !s.config.Server.OperatorTokenInvalid && operator != "" && len(raw) == len(operator) && subtle.ConstantTimeCompare([]byte(raw), []byte(operator)) == 1 {
 		return &ownerTokenIdentity{Kind: "operator"}, true
 	}
 	ownerID, kind, ok := s.validateOwnerToken(raw)

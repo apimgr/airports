@@ -16,22 +16,26 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
+
+	"github.com/apimgr/airports/src/common/datasource"
 )
 
 // nvdAPIBaseURL is the NVD CVE API 2.0 endpoint (replaces the retired
 // yearly nvdcve-1.1-*.json.gz feed files).
 const nvdAPIBaseURL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
+// SourceURLs lists the NVD endpoint used by the scheduled updater.
+func SourceURLs() []datasource.SourceURL {
+	return []datasource.SourceURL{{ID: "cve_nvd", URL: nvdAPIBaseURL + "?resultsPerPage=1"}}
+}
+
 // resultsPerPage is the page size requested from the NVD API. 2000 is the
 // documented maximum; using the maximum minimizes the number of requests
 // needed per run given the tight unauthenticated rate limit.
 const resultsPerPage = 2000
-
-// firstRunLookbackDays bounds the initial fetch window on a brand-new
-// cache (no prior watermark) so the first run stays a bounded, reasonable
-// download rather than the full 200k+ CVE historical dataset.
-const firstRunLookbackDays = 90
 
 // incrementalOverlapMargin is subtracted from the previous watermark
 // before the next incremental run, so a run that partially failed (or a
@@ -47,19 +51,8 @@ const noKeyRequestDelay = 7 * time.Second
 // when an NVD API key is configured (published limit: 50 requests / 30s).
 const withKeyRequestDelay = 700 * time.Millisecond
 
-// maxRetries caps the number of retry attempts for a single page request
-// before the run gives up and reports an error for this scheduled run.
-const maxRetries = 5
-
-// retryBaseDelay is the initial backoff delay; it doubles on each
-// subsequent retry attempt (capped by retryMaxDelay).
-const retryBaseDelay = 2 * time.Second
-
-// retryMaxDelay caps the exponential backoff delay between retries.
-const retryMaxDelay = 60 * time.Second
-
-// indexFileName is the local upsert-style CVE cache, keyed by CVE ID.
-const indexFileName = "cve_index.json"
+// indexFileName stores the upstream CVE objects as a JSON array.
+const indexFileName = "nvd.json"
 
 // watermarkFileName tracks the last successful lastModEndDate watermark
 // so the next scheduled run knows where to resume its incremental fetch.
@@ -157,7 +150,7 @@ func NewCVEService(securityDir, apiKey string) (*CVEService, error) {
 		dir:        dir,
 		apiKey:     apiKey,
 		apiBaseURL: nvdAPIBaseURL,
-		httpClient: &http.Client{Timeout: 45 * time.Second},
+		httpClient: &http.Client{Timeout: 5 * time.Minute},
 		now:        time.Now,
 		sleep:      time.Sleep,
 	}
@@ -180,16 +173,41 @@ func (s *CVEService) requestDelay() time.Duration {
 	return noKeyRequestDelay
 }
 
-// UpdateCVEFeed performs one incremental NVD CVE fetch-and-cache run. On a
-// fresh cache it bounds the fetch to the last firstRunLookbackDays days
-// of published CVEs; on subsequent runs it fetches only CVEs modified
-// since the last successful watermark (with an overlap margin).
-//
-// Network/rate-limit failures are retried with capped exponential
-// backoff; if retries are exhausted the run gives up and returns an
-// error rather than blocking or crashing the caller. Any records
-// successfully fetched before a failure are still persisted.
-func (s *CVEService) UpdateCVEFeed() error {
+func (s *CVEService) HealthStatus(maxAge time.Duration, now time.Time) string {
+	if s == nil || s.dir == "" || maxAge <= 0 {
+		return "error"
+	}
+	index, err := s.loadIndex()
+	if err != nil || len(index) == 0 {
+		return "error"
+	}
+	if status := datasource.HealthStatus(s.dir, "cve_nvd", ""); status != "" {
+		return "degraded"
+	}
+	marker, err := os.ReadFile(filepath.Join(s.dir, ".last_updated"))
+	if err != nil {
+		return "error"
+	}
+	updatedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(string(marker)))
+	if err != nil || now.Before(updatedAt) || now.Sub(updatedAt) > maxAge {
+		return "degraded"
+	}
+	return "ok"
+}
+
+// UpdateCVEFeed downloads complete NVD pages into memory and atomically
+// replaces the cached array only after every range has been validated.
+func (s *CVEService) UpdateCVEFeed() (result error) {
+	defer func() {
+		if s == nil || s.dir == "" {
+			return
+		}
+		if result == nil {
+			datasource.MarkHealthy(s.dir, "cve_nvd")
+		} else if !datasource.IsGone(s.dir, "cve_nvd") {
+			datasource.RecordFailure(s.dir, "cve_nvd")
+		}
+	}()
 	if s.dir == "" {
 		return fmt.Errorf("cve service not initialized")
 	}
@@ -201,7 +219,6 @@ func (s *CVEService) UpdateCVEFeed() error {
 	}
 
 	now := s.now().UTC()
-	params, rangeEnd := s.dateRangeParams(wm, now)
 
 	index, err := s.loadIndex()
 	if err != nil {
@@ -209,33 +226,42 @@ func (s *CVEService) UpdateCVEFeed() error {
 		index = map[string]CVERecord{}
 	}
 
-	startIndex := 0
 	fetched := 0
-	for {
-		page, err := s.fetchPageWithRetry(params, startIndex)
-		if err != nil {
-			if saveErr := s.saveIndex(index); saveErr != nil {
-				log.Printf("Warning: failed to persist partial CVE index: %v", saveErr)
+	windows, rangeEnd := s.dateRanges(wm, now)
+	for _, params := range windows {
+		startIndex := 0
+		totalResults := -1
+		for {
+			page, err := s.fetchPageWithRetry(params, startIndex)
+			if err != nil {
+				return fmt.Errorf("cve update failed after %d records: %w", fetched, err)
 			}
-			return fmt.Errorf("cve update failed after %d records: %w", fetched, err)
-		}
-
-		for _, vuln := range page.Vulnerabilities {
-			record, decodeErr := decodeRecord(vuln.CVE)
-			if decodeErr != nil {
-				log.Printf("Warning: skipping malformed CVE record: %v", decodeErr)
-				continue
+			if page.StartIndex != startIndex || page.TotalResults < 0 || (totalResults >= 0 && page.TotalResults != totalResults) {
+				return fmt.Errorf("incomplete CVE pagination at startIndex %d", startIndex)
 			}
-			index[record.ID] = record
-			fetched++
+			if totalResults < 0 {
+				totalResults = page.TotalResults
+			}
+			if len(page.Vulnerabilities) == 0 && startIndex < totalResults {
+				return fmt.Errorf("incomplete CVE pagination at startIndex %d of %d", startIndex, totalResults)
+			}
+			for _, vuln := range page.Vulnerabilities {
+				record, decodeErr := decodeRecord(vuln.CVE)
+				if decodeErr != nil {
+					return fmt.Errorf("invalid CVE record at startIndex %d: %w", startIndex, decodeErr)
+				}
+				index[record.ID] = record
+				fetched++
+			}
+			startIndex += len(page.Vulnerabilities)
+			if startIndex >= totalResults {
+				break
+			}
+			s.sleep(s.requestDelay())
 		}
-
-		startIndex += len(page.Vulnerabilities)
-		if len(page.Vulnerabilities) == 0 || startIndex >= page.TotalResults {
-			break
-		}
-
-		s.sleep(s.requestDelay())
+	}
+	if len(index) == 0 {
+		return fmt.Errorf("NVD update contains no valid CVE records")
 	}
 
 	if err := s.saveIndex(index); err != nil {
@@ -250,6 +276,9 @@ func (s *CVEService) UpdateCVEFeed() error {
 	if err := s.saveWatermark(newWatermark); err != nil {
 		return fmt.Errorf("failed to save CVE watermark: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(s.dir, ".last_updated"), []byte(now.Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		return fmt.Errorf("failed to save CVE freshness marker: %w", err)
+	}
 
 	log.Printf("CVE database update complete: %d records updated, %d total cached", fetched, len(index))
 	return nil
@@ -258,23 +287,38 @@ func (s *CVEService) UpdateCVEFeed() error {
 // dateRangeParams builds the NVD query parameters for this run and
 // returns the "end" boundary that should become the new watermark on
 // success.
-func (s *CVEService) dateRangeParams(wm watermark, now time.Time) (url.Values, time.Time) {
-	params := url.Values{}
-
+func (s *CVEService) dateRanges(wm watermark, now time.Time) ([]url.Values, time.Time) {
 	if !wm.Initialized {
-		start := now.AddDate(0, 0, -firstRunLookbackDays)
-		params.Set("pubStartDate", formatNVDDate(start))
-		params.Set("pubEndDate", formatNVDDate(now))
-		return params, now
+		return []url.Values{{}}, now
 	}
-
 	start := wm.LastModEnd.Add(-incrementalOverlapMargin)
 	if start.After(now) {
 		start = now.Add(-incrementalOverlapMargin)
 	}
-	params.Set("lastModStartDate", formatNVDDate(start))
-	params.Set("lastModEndDate", formatNVDDate(now))
-	return params, now
+	var ranges []url.Values
+	for start.Before(now) {
+		end := start.AddDate(0, 0, 120)
+		if end.After(now) {
+			end = now
+		}
+		ranges = append(ranges, url.Values{
+			"lastModStartDate": {formatNVDDate(start)},
+			"lastModEndDate":   {formatNVDDate(end)},
+		})
+		start = end
+	}
+	if len(ranges) == 0 {
+		ranges = append(ranges, url.Values{
+			"lastModStartDate": {formatNVDDate(start)},
+			"lastModEndDate":   {formatNVDDate(now)},
+		})
+	}
+	return ranges, now
+}
+
+func (s *CVEService) dateRangeParams(wm watermark, now time.Time) (url.Values, time.Time) {
+	ranges, end := s.dateRanges(wm, now)
+	return ranges[0], end
 }
 
 // formatNVDDate renders a time.Time in the ISO-8601 format the NVD API
@@ -286,31 +330,7 @@ func formatNVDDate(t time.Time) string {
 // fetchPageWithRetry fetches a single page of results, retrying on
 // transient/rate-limit failures with capped exponential backoff.
 func (s *CVEService) fetchPageWithRetry(params url.Values, startIndex int) (*nvdAPIResponse, error) {
-	delay := retryBaseDelay
-	var lastErr error
-
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if attempt > 0 {
-			s.sleep(delay)
-			delay *= 2
-			if delay > retryMaxDelay {
-				delay = retryMaxDelay
-			}
-		}
-
-		page, err := s.fetchPage(params, startIndex)
-		if err == nil {
-			return page, nil
-		}
-		lastErr = err
-
-		if !isRetryable(err) {
-			return nil, err
-		}
-		log.Printf("Warning: CVE update request failed (attempt %d/%d): %v", attempt+1, maxRetries+1, err)
-	}
-
-	return nil, fmt.Errorf("exceeded %d retries: %w", maxRetries, lastErr)
+	return s.fetchPage(params, startIndex)
 }
 
 // retryableError wraps an error alongside the HTTP status that caused
@@ -323,6 +343,9 @@ type retryableError struct {
 
 func (e *retryableError) Error() string { return e.err.Error() }
 func (e *retryableError) Unwrap() error { return e.err }
+func (e *retryableError) NonRetryable() bool {
+	return e.statusCode == http.StatusNotFound || e.statusCode == http.StatusGone
+}
 
 // isRetryable reports whether err represents a transient failure (rate
 // limiting or a server-side error) worth retrying.
@@ -376,6 +399,9 @@ func (s *CVEService) fetchPage(params url.Values, startIndex int) (*nvdAPIRespon
 	}
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+			datasource.ReportHTTPStatus(s.dir, "cve_nvd", s.apiBaseURL, resp.StatusCode, s.now())
+		}
 		return nil, &retryableError{
 			statusCode: resp.StatusCode,
 			err:        fmt.Errorf("CVE API returned status %d: %s", resp.StatusCode, truncateForLog(body)),
@@ -460,11 +486,39 @@ func (s *CVEService) loadIndex() (map[string]CVERecord, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return map[string]CVERecord{}, nil
+			legacy, legacyErr := os.ReadFile(filepath.Join(s.dir, "cve_index.json"))
+			if os.IsNotExist(legacyErr) {
+				return map[string]CVERecord{}, nil
+			}
+			if legacyErr != nil {
+				return nil, legacyErr
+			}
+			var old map[string]CVERecord
+			if unmarshalErr := json.Unmarshal(legacy, &old); unmarshalErr != nil {
+				return nil, fmt.Errorf("parsing legacy CVE index: %w", unmarshalErr)
+			}
+			return old, nil
 		}
 		return nil, err
 	}
 
+	var rawRecords []json.RawMessage
+	if err := json.Unmarshal(data, &rawRecords); err == nil {
+		index := make(map[string]CVERecord, len(rawRecords))
+		for _, raw := range rawRecords {
+			var legacyRecord CVERecord
+			if json.Unmarshal(raw, &legacyRecord) == nil && legacyRecord.ID != "" && legacyRecord.Raw == nil && (legacyRecord.Description != "" || legacyRecord.SourceIdentifier != "") {
+				index[legacyRecord.ID] = legacyRecord
+				continue
+			}
+			record, decodeErr := decodeRecord(raw)
+			if decodeErr != nil {
+				return nil, fmt.Errorf("parsing CVE array: %w", decodeErr)
+			}
+			index[record.ID] = record
+		}
+		return index, nil
+	}
 	var index map[string]CVERecord
 	if err := json.Unmarshal(data, &index); err != nil {
 		return nil, fmt.Errorf("parsing existing CVE index: %w", err)
@@ -477,7 +531,28 @@ func (s *CVEService) loadIndex() (map[string]CVERecord, error) {
 
 // saveIndex atomically writes the CVE index (write-temp-then-rename).
 func (s *CVEService) saveIndex(index map[string]CVERecord) error {
-	return atomicWriteJSON(filepath.Join(s.dir, indexFileName), index)
+	ids := make([]string, 0, len(index))
+	for id := range index {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	records := make([]json.RawMessage, 0, len(ids))
+	for _, id := range ids {
+		record := index[id]
+		raw := record.Raw
+		if len(raw) == 0 {
+			var err error
+			raw, err = json.Marshal(record)
+			if err != nil {
+				return err
+			}
+		}
+		if !json.Valid(raw) {
+			return fmt.Errorf("CVE %s contains invalid upstream JSON", id)
+		}
+		records = append(records, raw)
+	}
+	return atomicWriteJSON(filepath.Join(s.dir, indexFileName), records)
 }
 
 // loadWatermark reads the last-successful-update watermark. A missing

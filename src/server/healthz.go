@@ -56,6 +56,8 @@ type HealthResponse struct {
 
 	// 2. Overall status includes health, restart, maintenance, and shutdown state.
 	Status string `json:"status"`
+	// DegradedReasons lists safe configuration reasons not represented by a component check.
+	DegradedReasons []string `json:"degraded_reasons,omitempty"`
 	// PendingRestart is true when a loaded config change affects a setting
 	// that cannot take effect until the process restarts.
 	PendingRestart bool `json:"pending_restart,omitempty"`
@@ -730,6 +732,18 @@ func buildHealthResponse(s *Server) HealthResponse {
 			ActiveConns:   activeConns,
 		},
 	}
+	if s.config.Server.OperatorTokenInvalid {
+		response.DegradedReasons = append(response.DegradedReasons, "server_token_invalid")
+	}
+	if s.config.Server.SecretsUnreadable {
+		response.DegradedReasons = append(response.DegradedReasons, "secrets_unreadable")
+	}
+	if len(response.DegradedReasons) > 0 && (response.Status == "healthy" || response.Status == "restart_required") {
+		response.Status = "degraded"
+	}
+	if response.Status != "degraded" {
+		response.DegradedReasons = nil
+	}
 	if response.Status == "restart_required" {
 		response.PendingRestart = true
 		response.RestartReason = runtimeState.RestartReason
@@ -786,6 +800,9 @@ func healthResponseText(resp HealthResponse) string {
 
 	b.WriteString("# 2. Status\n")
 	fmt.Fprintf(&b, "status: %s\n", resp.Status)
+	if len(resp.DegradedReasons) > 0 {
+		fmt.Fprintf(&b, "degraded_reasons: %s\n", strings.Join(resp.DegradedReasons, ", "))
+	}
 	if resp.PendingRestart {
 		b.WriteString("pending_restart: true\n")
 		if len(resp.RestartReason) > 0 {
@@ -870,6 +887,9 @@ func healthFrontendText(lang string, resp HealthResponse) string {
 
 	label := func(key string) string { return i18n.TranslateText(lang, "health."+key) }
 	fmt.Fprintf(&b, "%-10s %s\n", label("status")+":", humanHealthStatus(lang, resp.Status))
+	for _, reason := range resp.DegradedReasons {
+		fmt.Fprintf(&b, "%-10s %s\n", label("degraded_reason")+":", humanDegradedReason(lang, reason))
+	}
 	fmt.Fprintf(&b, "%-10s %s\n", label("version")+":", resp.Version)
 	build := resp.Build.Commit
 	if buildDate := humanHealthTimestamp(parseBuildTimestamp(resp.Build.Date)); buildDate != "" {
@@ -933,6 +953,15 @@ func humanFeatureStatus(lang, status, hostname string) string {
 		text += " - " + hostname
 	}
 	return text
+}
+
+func humanDegradedReason(lang, reason string) string {
+	key := "health.degraded_reason_" + reason
+	label := i18n.TranslateText(lang, key)
+	if label == key {
+		return reason
+	}
+	return label
 }
 
 func humanCheckStatus(lang, status string) string {

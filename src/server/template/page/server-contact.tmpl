@@ -20,7 +20,7 @@
         <form method="post" action="{{path .FormAction}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             {{range $key, $value := .ReviewValues}}
-                {{if and (ne $key "csrf_token") (ne $key "captcha_id") (ne $key "captcha_answer") (ne $key "captcha") (ne $key "captcha_response") (ne $key "g-recaptcha-response") (ne $key "h-captcha-response") (ne $key "form_token") (ne $key "step") (ne $key "review_token") (ne $key "confirmed")}}
+                {{if and (ne $key "csrf_token") (ne $key "submit_id") (ne $key "captcha_id") (ne $key "captcha_answer") (ne $key "captcha") (ne $key "captcha_response") (ne $key "g-recaptcha-response") (ne $key "h-captcha-response") (ne $key "form_token") (ne $key "step") (ne $key "review_token") (ne $key "confirmed")}}
                 <input type="hidden" name="{{$key}}" value="{{$value}}">
                 {{end}}
             {{end}}
@@ -32,7 +32,7 @@
         <form method="post" action="{{path .FormAction}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             {{range $key, $value := .ReviewValues}}
-                {{if and (ne $key "csrf_token") (ne $key "captcha_id") (ne $key "captcha_answer") (ne $key "captcha") (ne $key "captcha_response") (ne $key "g-recaptcha-response") (ne $key "h-captcha-response") (ne $key "review_token") (ne $key "confirmed")}}
+                {{if and (ne $key "csrf_token") (ne $key "submit_id") (ne $key "captcha_id") (ne $key "captcha_answer") (ne $key "captcha") (ne $key "captcha_response") (ne $key "g-recaptcha-response") (ne $key "h-captcha-response") (ne $key "review_token") (ne $key "confirmed")}}
                 <input type="hidden" name="{{$key}}" value="{{$value}}">
                 {{end}}
             {{end}}

@@ -54,9 +54,10 @@ func (cfg *ServerConfig) GeneratedSecretPaths() []string {
 	return append([]string(nil), cfg.generatedSecretPaths...)
 }
 
-// DataConfig contains project data-service credentials, per AI.md PART 8.
+// DataConfig contains remote security data sources per AI.md PART 18.
 type DataConfig struct {
-	CVE CVEConfig `yaml:"cve"`
+	CVE   CVEConfig   `yaml:"cve"`
+	Trivy TrivyConfig `yaml:"trivy"`
 }
 
 // CLIConfig controls the server-side binary download endpoint per AI.md PART 32.
@@ -79,10 +80,12 @@ type OutputConfig struct {
 
 // ServerSettings contains the YAML-backed server settings.
 type ServerSettings struct {
-	Port    string `yaml:"port"`    // Single port (HTTP) or dual (8090,64453)
-	FQDN    string `yaml:"fqdn"`    // Fully qualified domain name
-	Address string `yaml:"address"` // Listen address
-	Mode    string `yaml:"mode"`    // Application mode: production or development
+	SecretsUnreadable    bool   `yaml:"-"`
+	OperatorTokenInvalid bool   `yaml:"-"`
+	Port                 string `yaml:"port"`    // Single port (HTTP) or dual (8090,64453)
+	FQDN                 string `yaml:"fqdn"`    // Fully qualified domain name
+	Address              string `yaml:"address"` // Listen address
+	Mode                 string `yaml:"mode"`    // Application mode: production or development
 	// Debug settings are only activated by the independent debug flag.
 	Debug      DebugConfig `yaml:"debug"`
 	APIVersion string      `yaml:"api_version"` // API version prefix used in /api/{api_version}/ routes
@@ -408,6 +411,34 @@ type SecurityConfig struct {
 	EncryptionKeyVersion int                   `yaml:"encryption_key_version,omitempty"`
 	Reports              SecurityReportsConfig `yaml:"reports"`
 	AbuseDetection       AbuseDetectionConfig  `yaml:"abuse_detection"` // Request-flood auto-block + auto-alert (PART 11 "Abuse Detection")
+	Blocklists           BlocklistsConfig      `yaml:"blocklists"`
+}
+
+type BlocklistsConfig struct {
+	Enabled       bool                    `yaml:"enabled"`
+	AutoUpdate    bool                    `yaml:"auto_update"`
+	Action        string                  `yaml:"action"`
+	RejectMessage string                  `yaml:"reject_message,omitempty"`
+	LogBlocked    bool                    `yaml:"log_blocked"`
+	ExtraSources  []BlocklistSourceConfig `yaml:"extra_sources"`
+}
+
+type BlocklistSourceConfig struct {
+	ID      string `yaml:"id"`
+	Type    string `yaml:"type"`
+	URL     string `yaml:"url"`
+	Format  string `yaml:"format"`
+	Enabled bool   `yaml:"enabled"`
+}
+
+func (source *BlocklistSourceConfig) UnmarshalYAML(node *yaml.Node) error {
+	type sourceFields BlocklistSourceConfig
+	parsed := sourceFields{Enabled: true, Format: "auto"}
+	if err := node.Decode(&parsed); err != nil {
+		return err
+	}
+	*source = BlocklistSourceConfig(parsed)
+	return nil
 }
 
 // SecurityReportsConfig controls security-report retention per AI.md PART 11.
@@ -437,6 +468,11 @@ type RequestFloodConfig struct {
 // cve_update task per AI.md PART 18/19.
 type CVEConfig struct {
 	APIKey string `yaml:"api_key"` // Optional NVD API key (raises rate limit from 5/30s to 50/30s)
+}
+
+type TrivyConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Source  string `yaml:"source"`
 }
 
 // BackupConfig contains backup encryption and retention settings per AI.md
@@ -1273,7 +1309,12 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		applyI2PEnvOverrides(cfg)
 		secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
 		if _, err := loadSecrets(secretsPath, cfg); err != nil {
-			log.Printf("Warning: ignoring secrets file %s: %v", secretsPath, err)
+			log.Printf("ERROR: unable to load secrets file %s: %v", secretsPath, err)
+			cfg.Server.SecretsUnreadable = true
+			applyEnvironmentReferences(cfg)
+			validateConfig(cfg)
+			current = cfg
+			return cfg, nil
 		}
 		applyEnvironmentReferences(cfg)
 		applyInitialConnectionEnvOverrides(cfg)
@@ -1300,6 +1341,7 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		}
 		generated = append(generated, webhookSecrets...)
 		cfg.generatedSecretPaths = generated
+		cfg.Server.OperatorTokenInvalid = cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token)
 		validateConfig(cfg)
 		if err := saveInitialApplicationConfig(cfg, path); err != nil {
 			return nil, fmt.Errorf("failed to create default config: %w", err)
@@ -1341,7 +1383,15 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	fileSecrets := secretConfigValues(cfg)
 	secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
 	if _, err := loadSecrets(secretPath, cfg); err != nil {
-		log.Printf("Warning: ignoring secrets file %s: %v", secretPath, err)
+		log.Printf("ERROR: unable to load secrets file %s: %v", secretPath, err)
+		cfg.Server.SecretsUnreadable = true
+		if previousConfig != nil {
+			if err := overlaySecretConfigValues(cfg, previousConfig); err != nil {
+				return nil, fmt.Errorf("preserve last good secrets: %w", err)
+			}
+		} else if err := clearSecretConfigValues(cfg); err != nil {
+			return nil, fmt.Errorf("clear unavailable secrets: %w", err)
+		}
 	}
 	applyEnvironmentReferences(cfg)
 	cfg.Server.CVE = cfg.Data.CVE
@@ -1349,8 +1399,12 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 
 	applySMTPEnvOverrides(cfg)
 	warnIgnoredConnectionEnvOverrides(cfg)
-	applyI2PEnvOverrides(cfg)
 	validateConfig(cfg)
+	if cfg.Server.SecretsUnreadable {
+		cfg.Server.OperatorTokenInvalid = cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token)
+		current = cfg
+		return cfg, nil
+	}
 
 	needsPersist := len(fileSecrets) > 0
 	generated := make([]string, 0, 8)
@@ -1394,6 +1448,7 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		generated = append(generated, webhookSecrets...)
 	}
 	cfg.generatedSecretPaths = generated
+	cfg.Server.OperatorTokenInvalid = cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token)
 	if needsPersist {
 		var persistErr error
 		if configFileValid {
@@ -2741,6 +2796,18 @@ func ensureOperatorToken(cfg *ApplicationConfig) (bool, error) {
 	return true, nil
 }
 
+func validOperatorToken(token string) bool {
+	if len(token) != len("adm_")+32 || !strings.HasPrefix(token, "adm_") {
+		return false
+	}
+	for _, char := range token[len("adm_"):] {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 func ensureMetricsTokens(cfg *ApplicationConfig) (bool, error) {
 	changed := false
 	if cfg.Server.Metrics.Auth.Tokens.Prometheus == "" {
@@ -3095,7 +3162,23 @@ func saveInitialApplicationConfig(cfg *ApplicationConfig, path string) error {
 			return fmt.Errorf("failed to save secrets: %w", err)
 		}
 	}
-	return writePrivateConfigFile(path, []byte(generateInitialConfigYAML(cfg)))
+	if err := writePrivateConfigFile(path, []byte(generateInitialConfigYAML(cfg))); err != nil {
+		return err
+	}
+	if !cfg.Server.I2P.Enabled {
+		return nil
+	}
+	i2pConfig, err := yaml.Marshal(map[string]interface{}{
+		"server": map[string]interface{}{"i2p": cfg.Server.I2P},
+	})
+	if err != nil {
+		return err
+	}
+	areaDir := filepath.Join(dir, "yaml.d")
+	if err := secureConfigDirectory(areaDir); err != nil {
+		return err
+	}
+	return writePrivateConfigFile(filepath.Join(areaDir, "i2p.yml"), i2pConfig)
 }
 
 func saveAreaConfigs(configDir string, cfg *ApplicationConfig) error {
@@ -3804,7 +3887,7 @@ server:
 
   # Optional I2P eepsite, disabled by default.
   i2p:
-    enabled: false
+    enabled: %t
     binary: ""
     sam_address: "127.0.0.1:7656"
     virtual_port: 80
@@ -3907,6 +3990,9 @@ web:
 data:
   cve:
     api_key: "%s"
+  trivy:
+    enabled: %t
+    source: %q
 `,
 		outputColor,
 		outputEmoji,
@@ -4122,6 +4208,7 @@ data:
 		cfg.Server.Notifications.DatabaseError.Enabled,
 		cfg.Server.Notifications.DatabaseError.Failures,
 		cfg.Server.Notifications.DatabaseError.Repeat,
+		cfg.Server.I2P.Enabled,
 		cfg.Server.Tor.Binary,
 		cfg.Server.Tor.UseNetwork,
 		cfg.Server.Tor.MaxCircuits,
@@ -4156,6 +4243,8 @@ data:
 		formatStringSlice(cfg.Web.Security.Keyservers),
 		cfg.Web.Security.Admin,
 		cfg.Data.CVE.APIKey,
+		cfg.Data.Trivy.Enabled,
+		cfg.Data.Trivy.Source,
 	)
 	defaults := DefaultApplicationConfig()
 	if includeBranding && (cfg.Server.Branding.Title != defaults.Server.Branding.Title || cfg.Server.Branding.Tagline != defaults.Server.Branding.Tagline) {
@@ -4230,23 +4319,19 @@ func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
 	}
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
-		log.Printf("Warning: ignoring invalid secrets file %s: failed to parse YAML", path)
-		return false, nil
+		return false, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 	if len(document.Content) > 0 {
 		if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool)); err != nil {
-			log.Printf("Warning: ignoring invalid secrets file %s: %v", path, err)
-			return false, nil
+			return false, err
 		}
 	}
 	var raw map[string]interface{}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		log.Printf("Warning: ignoring invalid secrets file %s: invalid or duplicate YAML keys", path)
-		return false, nil
+		return false, fmt.Errorf("invalid or duplicate YAML keys: %w", err)
 	}
 	if key := firstNonSecretConfigPath(raw, ""); key != "" {
-		log.Printf("Warning: ignoring invalid secrets file %s: non-secret key %s", path, key)
-		return false, nil
+		return false, fmt.Errorf("non-secret key %s", key)
 	}
 	filtered := filterSecretValues(raw, "")
 	if len(filtered) == 0 {
@@ -4374,6 +4459,47 @@ func secretConfigValues(cfg *ApplicationConfig) map[string]interface{} {
 		}
 	}
 	return secrets
+}
+
+func overlaySecretConfigValues(target, source *ApplicationConfig) error {
+	if target == nil || source == nil {
+		return nil
+	}
+	values := secretConfigValues(source)
+	if len(values) == 0 {
+		return nil
+	}
+	encoded, err := yaml.Marshal(values)
+	if err != nil {
+		return err
+	}
+	return yaml.Unmarshal(encoded, target)
+}
+
+func clearSecretConfigValues(cfg *ApplicationConfig) error {
+	if cfg == nil {
+		return nil
+	}
+	values := secretConfigValues(cfg)
+	clearConfigMapLeaves(values)
+	if len(values) == 0 {
+		return nil
+	}
+	encoded, err := yaml.Marshal(values)
+	if err != nil {
+		return err
+	}
+	return yaml.Unmarshal(encoded, cfg)
+}
+
+func clearConfigMapLeaves(values map[string]interface{}) {
+	for key, value := range values {
+		if nested, ok := value.(map[string]interface{}); ok {
+			clearConfigMapLeaves(nested)
+			continue
+		}
+		values[key] = nil
+	}
 }
 
 func setDottedConfigPath(root map[string]interface{}, dotted string, value interface{}) {

@@ -107,6 +107,24 @@ func TestNew(t *testing.T) {
 	}
 }
 
+type permanentTaskError struct{}
+
+func (permanentTaskError) Error() string      { return "source is permanently gone" }
+func (permanentTaskError) NonRetryable() bool { return true }
+
+func TestExecuteDoesNotRetryNonRetryableErrors(t *testing.T) {
+	scheduler := NewScheduler(nil, 0)
+	task := &task{
+		id: "source_update", name: "source update", retryOnFail: true,
+		retryDelay: time.Millisecond, retryAttempts: 2,
+		handler: func() error { return permanentTaskError{} },
+	}
+	scheduler.execute(task)
+	if task.retryAttempts != 0 || task.retryPending {
+		t.Fatalf("permanent task failure scheduled a retry: attempts=%d pending=%t", task.retryAttempts, task.retryPending)
+	}
+}
+
 func TestNewWithLocation(t *testing.T) {
 	t.Run("nil location falls back to time.Local", func(t *testing.T) {
 		s := NewSchedulerWithLocation(nil, 0, nil)

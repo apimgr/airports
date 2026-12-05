@@ -826,7 +826,7 @@ func addPublicResponseSchemas(spec map[string]interface{}) {
 			"reason": stringSchema, "message": stringSchema, "since": stringSchema, "self_healing": ref("HealthSelfHealing"),
 		}, "reason", "message", "since", "self_healing"),
 		"HealthResponse": object(map[string]interface{}{
-			"project": ref("HealthProject"), "status": stringSchema, "pending_restart": booleanSchema,
+			"project": ref("HealthProject"), "status": stringSchema, "degraded_reasons": stringList, "pending_restart": booleanSchema,
 			"restart_reason": stringList, "maintenance": ref("HealthMaintenance"), "version": stringSchema,
 			"go_version": stringSchema, "build": ref("HealthBuild"), "uptime": stringSchema, "mode": stringSchema,
 			"timestamp": stringSchema, "features": ref("HealthFeatures"), "checks": arrayOf(ref("HealthCheckEntry")),

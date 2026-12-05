@@ -742,6 +742,12 @@
             },
             "type": "array"
           },
+          "degraded_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "features": {
             "$ref": "#/components/schemas/HealthFeatures"
           },

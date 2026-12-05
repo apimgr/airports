@@ -141,7 +141,7 @@ func (s *Server) cliReleaseVersions(r *http.Request) map[string]map[string]strin
 func (s *Server) handleCLIBinaryDownload(w http.ResponseWriter, r *http.Request) {
 	if s.config.CLI.BinaryDownload.RequireAuth {
 		token := requestAuthToken(r)
-		if s.config.Server.Token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.config.Server.Token)) != 1 {
+		if s.config.Server.OperatorTokenInvalid || s.config.Server.Token == "" || len(token) != len(s.config.Server.Token) || subtle.ConstantTimeCompare([]byte(token), []byte(s.config.Server.Token)) != 1 {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}

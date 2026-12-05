@@ -178,6 +178,7 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	// i18n.LanguageMiddleware and before any route handler.
 	r.Use(s.secFetchValidationMiddleware)
 	r.Use(s.csrfMiddleware)
+	r.Use(s.submitOnceMiddleware)
 	r.Use(s.accessLogger)
 }
 

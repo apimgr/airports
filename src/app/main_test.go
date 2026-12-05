@@ -37,6 +37,13 @@ func newMainTestDir(t *testing.T) string {
 	return dir
 }
 
+func TestFormatStartupDatetimeDoesNotZeroPadDay(t *testing.T) {
+	value := time.Date(2026, time.December, 4, 18, 19, 15, 0, time.FixedZone("EST", -5*60*60))
+	if got, want := formatStartupDatetime(value), "December 4, 2026 at 18:19:15 EST"; got != want {
+		t.Fatalf("formatStartupDatetime() = %q, want %q", got, want)
+	}
+}
+
 func TestDatabaseConnectionCheckTracksFailureAndRecovery(t *testing.T) {
 	databaseErrorState.Lock()
 	databaseErrorState.failures = 0

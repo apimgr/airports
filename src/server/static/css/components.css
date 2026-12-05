@@ -304,6 +304,28 @@ button { min-inline-size: var(--tap-target); }
 .btn:active:not(:disabled) { transform: translateY(var(--space-px)); }
 .btn:disabled,
 .btn[aria-busy="true"] { opacity: var(--opacity-disabled); cursor: not-allowed; }
+.btn[aria-disabled="true"],
+button[aria-disabled="true"] { pointer-events: none; }
+.btn[aria-busy="true"]::before,
+.theme-button[aria-busy="true"]::before,
+button[aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  flex: 0 0 1em;
+  border: var(--border-width) solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: var(--radius-full);
+  margin-inline-end: var(--space-2);
+  animation: btn-spin 0.8s linear infinite;
+}
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .btn[aria-busy="true"]::before,
+  .theme-button[aria-busy="true"]::before,
+  button[aria-busy="true"]::before { animation-duration: 2.4s; }
+}
 .btn[aria-pressed="true"] { border-color: var(--color-primary); }
 
 .spinner {

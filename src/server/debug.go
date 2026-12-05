@@ -277,7 +277,7 @@ func (s *Server) requireOperatorToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		provided := bearerCredential(r)
 		expected := strings.TrimSpace(s.config.Server.Token)
-		if expected == "" || len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+		if s.config.Server.OperatorTokenInvalid || expected == "" || len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
 			if _, _, validOwner := s.validateOwnerToken(provided); validOwner {
 				s.writeErrorJSON(w, r, http.StatusForbidden, "FORBIDDEN", "An operator Bearer token is required for debug endpoints.")
 				return

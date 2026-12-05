@@ -17,10 +17,20 @@ import (
 	"golang.org/x/text/language"
 )
 
+var blocklistIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
 // validateConfig validates configuration and returns errors for invalid
 // combinations that cannot be safely repaired with defaults.
 func validateConfig(cfg *ApplicationConfig) {
 	def := DefaultApplicationConfig()
+	validateBlocklists(&cfg.Server.Security.Blocklists, def.Server.Security.Blocklists)
+	if cfg.Data.Trivy.Source == "" {
+		cfg.Data.Trivy.Source = def.Data.Trivy.Source
+	}
+	if strings.Contains(cfg.Data.Trivy.Source, "://") || strings.Contains(cfg.Data.Trivy.Source, "@") || !strings.Contains(cfg.Data.Trivy.Source, "/") || strings.ContainsAny(cfg.Data.Trivy.Source, " \t\r\n") {
+		log.Printf("warning: invalid data.trivy.source %q, using default %q", cfg.Data.Trivy.Source, def.Data.Trivy.Source)
+		cfg.Data.Trivy.Source = def.Data.Trivy.Source
+	}
 	validateCompliance(&cfg.Server.Compliance)
 	cfg.Server.I18n.Supported = i18n.NormalizeAvailableLanguages(cfg.Server.I18n.Supported)
 	defaultLanguage := strings.ToLower(strings.TrimSpace(cfg.Server.I18n.DefaultLanguage))
@@ -306,6 +316,37 @@ func validateConfig(cfg *ApplicationConfig) {
 			msg.Type = "info"
 		}
 	}
+}
+
+func validateBlocklists(cfg *BlocklistsConfig, def BlocklistsConfig) {
+	if cfg.Action != "reject" && cfg.Action != "drop" {
+		log.Printf("warning: invalid server.security.blocklists.action %q, using default %q", cfg.Action, def.Action)
+		cfg.Action = def.Action
+	}
+	if cfg.ExtraSources == nil {
+		cfg.ExtraSources = []BlocklistSourceConfig{}
+	}
+	seen := map[string]bool{"firehol_level1": true}
+	valid := make([]BlocklistSourceConfig, 0, len(cfg.ExtraSources))
+	for _, source := range cfg.ExtraSources {
+		id := strings.TrimSpace(source.ID)
+		parsed, err := url.Parse(strings.TrimSpace(source.URL))
+		if id == "" || !blocklistIDPattern.MatchString(id) || seen[id] ||
+			(source.Type != "ip" && source.Type != "domain") ||
+			(source.Format != "" && source.Format != "auto" && source.Format != "plain" && source.Format != "cidr" && source.Format != "hosts") ||
+			((source.Format == "cidr" || source.Format == "hosts") && source.Type != "ip") ||
+			err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			log.Printf("warning: invalid server.security.blocklists.extra_sources entry %q (skipped)", id)
+			continue
+		}
+		seen[id] = true
+		source.ID = id
+		if source.Format == "" {
+			source.Format = "auto"
+		}
+		valid = append(valid, source)
+	}
+	cfg.ExtraSources = valid
 }
 
 func validateGeoIPContentRestrictions(restrictions map[string][]string) map[string][]string {

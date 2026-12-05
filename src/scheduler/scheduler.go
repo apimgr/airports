@@ -9,6 +9,7 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -267,7 +268,11 @@ func (s *Scheduler) execute(t *task) {
 	if err != nil {
 		status = "failed"
 		errMsg = err.Error()
-		s.logf("WARN", "scheduler: task %q failed: %v", t.id, err)
+		level := "WARN"
+		if isNonRetryable(err) {
+			level = "INFO"
+		}
+		s.logf(level, "scheduler: task %q failed: %v", t.id, err)
 	} else {
 		s.logf("DEBUG", "scheduler: task %q done (%s)", t.id, duration.Round(time.Millisecond))
 	}
@@ -281,7 +286,7 @@ func (s *Scheduler) execute(t *task) {
 
 	stopping := s.isStopped()
 	t.mu.Lock()
-	if err != nil && t.retryOnFail {
+	if err != nil && t.retryOnFail && !isNonRetryable(err) {
 		t.retryAttempts++
 		if stopping {
 			t.retryPending = true
@@ -323,8 +328,16 @@ func (s *Scheduler) execute(t *task) {
 		}
 	} else if err == nil {
 		t.retryAttempts = 0
+	} else if isNonRetryable(err) {
+		t.retryAttempts = 0
 	}
 	t.mu.Unlock()
+}
+
+func isNonRetryable(err error) bool {
+	type nonRetryable interface{ NonRetryable() bool }
+	var classified nonRetryable
+	return errors.As(err, &classified) && classified.NonRetryable()
 }
 
 func (s *Scheduler) isStopped() bool {

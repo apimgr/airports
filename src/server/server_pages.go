@@ -1043,7 +1043,7 @@ func (s *Server) handleAutodiscover(w http.ResponseWriter, r *http.Request) {
 		"api": map[string]interface{}{
 			"current_version": s.config.Server.APIVersion,
 		},
-		// cli_versions maps os/arch → {version, url, sha256} from the matching GitHub release.
+		// cli_versions maps os/arch to only the published version and SHA-256.
 		"cli_versions": s.cliReleaseVersions(r),
 		// cli_min_version is the oldest CLI that this server still supports.
 		"cli_min_version": s.config.Server.Update.CLIMinVersion,

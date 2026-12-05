@@ -82,6 +82,14 @@ func TestHealthHTTPStatus(t *testing.T) {
 	}
 }
 
+func TestHealthDegradedReasonsTextOutput(t *testing.T) {
+	response := HealthResponse{Status: "degraded", DegradedReasons: []string{"server_token_invalid", "secrets_unreadable"}}
+	text := healthResponseText(response)
+	if !strings.Contains(text, "status: degraded\ndegraded_reasons: server_token_invalid, secrets_unreadable\n") {
+		t.Fatalf("health text omitted degraded reasons after status:\n%s", text)
+	}
+}
+
 func TestStatusWithRuntimeState(t *testing.T) {
 	checks := ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok"}
 	tests := []struct {
@@ -503,7 +511,7 @@ func TestWantsHealthzText(t *testing.T) {
 		{"curl user agent, no accept", "", "curl/8.0.0", true},
 		{"wget user agent, no accept", "", "Wget/1.21", true},
 		{"browser user agent, no accept", "", "Mozilla/5.0", false},
-		{"no accept, no user agent", "", "", true},
+		{"no accept, no user agent", "", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

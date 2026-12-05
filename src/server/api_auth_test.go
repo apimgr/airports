@@ -39,3 +39,16 @@ func TestAPITokenCheckRejectsInvalidToken(t *testing.T) {
 		t.Fatal("response echoed the invalid bearer token")
 	}
 }
+
+func TestAPITokenCheckRejectsMalformedConfiguredOperatorToken(t *testing.T) {
+	server := contactTestServer(t)
+	server.config.Server.Token = "malformed-operator-token"
+	server.config.Server.OperatorTokenInvalid = true
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/auth/check", nil)
+	request.Header.Set("Authorization", "Bearer malformed-operator-token")
+	recorder := httptest.NewRecorder()
+	server.handleAPITokenCheck(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusUnauthorized)
+	}
+}

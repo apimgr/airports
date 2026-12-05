@@ -39,6 +39,12 @@ func GetTerminalSize() TerminalSize {
 	return TerminalSize{Cols: cols, Rows: rows, Mode: calculateMode(cols, rows)}
 }
 
+// CurrentTerminalSize returns the latest size observed by the resize watcher,
+// falling back to a direct terminal query before the watcher has started.
+func CurrentTerminalSize() TerminalSize {
+	return currentTerminalSize()
+}
+
 func calculateMode(cols, rows int) SizeMode {
 	switch {
 	case cols < 40 || rows < 10:

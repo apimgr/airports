@@ -1429,6 +1429,40 @@ func TestJS_ThemeChangesComputedColors(t *testing.T) {
 	}
 }
 
+func TestJS_ThemeToggleSavesWithoutReload(t *testing.T) {
+	ctx := browserContext(t, false)
+	base := baseURL(t)
+	if err := chromedp.Run(ctx,
+		network.SetCookie("cookie_consent", acceptedPreferencesCookie().Value).WithURL(base).WithPath("/"),
+		network.SetCookie("theme", "dark").WithURL(base).WithPath("/"),
+		chromedp.Navigate(base+"/"),
+	); err != nil {
+		t.Fatalf("load page with dark theme: %v", err)
+	}
+	var before string
+	if err := chromedp.Run(ctx, chromedp.Evaluate("location.href", &before)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(".theme-toggle-form button[type=submit]", chromedp.ByQuery),
+		chromedp.Poll(`document.documentElement.classList.contains('theme-light')`, nil),
+	); err != nil {
+		t.Fatalf("save and apply light theme without reload: %v", err)
+	}
+	var after, cookie, label, visibleTheme string
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate("location.href", &after),
+		chromedp.Evaluate(`document.cookie.split('; ').find((value) => value.startsWith('theme=')) || ''`, &cookie),
+		chromedp.Evaluate(`document.querySelector('.theme-button')?.getAttribute('aria-label') || ''`, &label),
+		chromedp.Evaluate(`document.querySelector('.theme-button svg:not([hidden])')?.dataset.themeValue || ''`, &visibleTheme),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if before != after || cookie != "theme=light" || visibleTheme != "light" || !strings.Contains(label, "Light") {
+		t.Fatalf("theme toggle navigated or failed to persist its interface: before=%q after=%q cookie=%q visible=%q label=%q", before, after, cookie, visibleTheme, label)
+	}
+}
+
 func runOwnerTokenBrowserFlow(t *testing.T, noJS bool) {
 	t.Helper()
 	proxy := secureCookieProxy(t)
