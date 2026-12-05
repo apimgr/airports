@@ -32,6 +32,27 @@ GeoIP failure never blocks a request; private and internal addresses are not
 looked up. There is no `server.geoip.enabled` setting. The scheduler task only
 controls database refreshes, not lookup or policy behavior.
 
+## Blocklists and vulnerability data
+
+Blocklists fail open and never prevent startup. The built-in FireHOL level 1
+IP list is active when `server.security.blocklists.enabled` is true; operators
+can add HTTPS IP or domain lists through `extra_sources`. Sources download on
+startup when no usable copy exists, even when scheduled refresh is disabled;
+then they refresh daily by default. Each source has its own freshness marker
+and health check; after 72
+hours without a successful refresh it reports degraded health. A stale or
+failed source leaves its last good copy active; entries overlapping private,
+loopback, link-local, or trusted ranges are ignored. Downloads are capped at
+64 MiB transferred and 256 MiB expanded.
+
+The daily `cve_update` task fetches NVD CVE records into
+`{data_dir}/security/cve/nvd.json`, using a full initial download and
+incremental updates thereafter. Failures preserve the prior data and degrade
+the `cve_nvd` health check without stopping the server. The Trivy OCI database
+is optional (`data.trivy.enabled`, off by default); when enabled, it is pulled
+from `data.trivy.source` and stored under
+`{data_dir}/security/cve/trivy/`. It has its own `trivy_db` health check.
+
 ## Airport Dataset — embedded
 
 The 48,069 small, medium, and large airport records are baked into the binary at compile time from the [OurAirports](https://ourairports.com/data/) public dataset. The snapshot is commit `a9426f7711df70678dfb745ceaa3d8891bf98328`, retrieved 2026-11-27. Timezone identifiers are joined by airport ident from [mwgg/Airports](https://github.com/mwgg/Airports), commit `a89e4e0dda9d9878337e2da190ebe1ef1d6af705`, retrieved 2026-11-27; unmatched records omit timezone. There is **no runtime fetch** of airport data. Updating the dataset requires rebuilding the binary and shipping a new release. See the [project license](https://github.com/apimgr/airports/blob/main/LICENSE.md) for source terms and changes.
@@ -77,15 +98,17 @@ If Tor fails to start the server continues without it; the warning is logged.
 
 ## I2P — Eepsite (optional)
 
-I2P is opt-in on bare metal and in a VM, and enabled by default in a
-container. The server manages the eepsite lifecycle through its configured
-provider and exposes its status through `/server/healthz`. The I2P address is
+I2P is opt-in on bare metal and in a VM, and enabled by default in an
+application container. The server manages the eepsite lifecycle through its
+configured provider and exposes its status through `/server/healthz`. The I2P address is
 available on the help page while the eepsite is enabled and running. I2P
 requests use HTTP over the overlay and do not receive TLS redirects or HSTS.
 
-Configuration is available through `server.i2p` in `server.yml`, the
-`I2P_ENABLED` environment variable, and the `--i2p` CLI option. The server
-uses `{config_dir}/i2p/` for generated provider configuration and
+Configuration is available through `server.i2p` in
+`{config_dir}/yaml.d/i2p.yml`
+drop-in and the `--i2p` option. `I2P_ENABLED` seeds `server.i2p.enabled` only
+when the configuration is first created; `--i2p` applies at every start. The
+server uses `{config_dir}/i2p/` for generated provider configuration and
 `{data_dir}/i2p/` for runtime data and destination keys.
 
 ## Model Context Protocol (MCP)
@@ -215,4 +238,7 @@ Compatible with Docker, Podman, containerd, and any OCI-compliant runtime.
 - **No external database server required** — embedded SQLite for operational state.
 - **External cache is optional** — in-process memory is the default; Redis or Valkey can be configured for shared cache and rate-limit state.
 - **No external scheduler** — built-in cron (do not deploy cron jobs or systemd timers outside the application).
-- **No mandatory telemetry or phone-home** — optional consent-gated analytics may load in visitors' browsers. The server's outbound HTTPS calls are limited to GeoIP refresh, ACME (if enabled), and self-update (when explicitly invoked).
+- **No mandatory telemetry or phone-home** — optional consent-gated analytics
+  may load in visitors' browsers. Server outbound requests include GeoIP
+  refresh, configured blocklist downloads, NVD updates, optional Trivy database
+  pulls, ACME (if enabled), and self-update requests when invoked.

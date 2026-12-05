@@ -655,10 +655,12 @@ not a generic "any config key maps to an env var" mapping).
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | First-run separate cache settings when `CACHE_URL` is unset; `CACHE_PASSWORD` is saved in `secrets.yml` |
 | `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto` or a truthy/falsey value such as `on`/`off`) |
 | `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji setting for each binary (`yes`/`true` or `no`/`false`) |
+| `I2P_ENABLED` | First-run seed for `server.i2p.enabled`; later starts use the saved config (use `--i2p` for a per-start override) |
 | `PID_FILE` | `paths.pid_file` |
 | `DEBUG` | (independent toggle for pprof/verbose logs) |
 | `NO_COLOR` | (disables ANSI color in CLI/log output) |
 | `DOMAIN` | `server.fqdn` (comma-separated list, first entry wins; highest-priority override) |
+| `HOSTNAME` | Operating-system/container hostname fallback for URL generation, after `os.Hostname()`; not an operator override |
 | `TZ` | Process/server timezone (IANA name, e.g. `America/New_York`); also the fallback when `server.scheduler.timezone` is unset |
 | `SMTP_HOST` | `server.notifications.email.smtp.host` |
 | `SMTP_PORT` | `server.notifications.email.smtp.port` |
