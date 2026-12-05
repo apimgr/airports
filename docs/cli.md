@@ -156,6 +156,8 @@ URL is an error. If no candidate works, an interactive CLI opens setup, while
 noninteractive commands report the URLs tried and require a working source.
 Only a checked URL is saved, and an explicit `--server` replaces
 `server.primary` only when the saved value is empty or invalid.
+When `--help` is shown, the `--server` flag lists the embedded `OfficialSite`
+as its default when that metadata is set; the value is still checked before use.
 
 ### Flags
 
@@ -165,13 +167,15 @@ Only a checked URL is saved, and an explicit `--server` replaces
 | `--token TOKEN` | `AIRPORTS_TOKEN` | API token for authenticated operations |
 | `--config NAME` | — | Config profile name (default: `cli.yml`) |
 | `--api-version VERSION` | — | API version path segment (default: `v1`) |
-| `--format FORMAT` | `AIRPORTS_OUTPUT_FORMAT` | Output format: `json`\|`yaml`\|`text` |
+| `--format FORMAT` | `AIRPORTS_OUTPUT_FORMAT` | Output format: `table`\|`json`\|`yaml`\|`plain`\|`csv` |
+| `--output FORMAT` | — | Alias for `--format` |
 | `--limit N` | — | Maximum search results, from 1 to 1000 (default: 20; configurable with `defaults.limit` in `cli.yml`) |
 | `--json` | — | Output as JSON (default) |
 | `--yaml` | — | Output as YAML |
 | `--color {auto\|on\|off}` | `AIRPORTS_OUTPUT_COLOR` | Color output (default: `auto`; accepts truthy/falsey values and respects `NO_COLOR`) |
 | `--lang CODE` | `LANG`/`LC_ALL` | Language for output (priority: flag, saved config, `LC_ALL`/`LANG`, English) |
 | `--debug` | `AIRPORTS_DEBUG` | Enable debug output |
+| `--update {check\|yes\|no}` | — | Check for a client update, install it, or skip applying it |
 | `--help`, `-h` | — | Show this help |
 | `--version`, `-v` | — | Show client version |
 
