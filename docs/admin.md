@@ -24,7 +24,7 @@ If you are looking for "how do I log into the admin panel?", there is no answer 
 | Run backup | `airports --backup` |
 | Restore | `airports --maintenance restore <archive.tar.gz>` |
 | Upgrade | `airports --update` or `docker pull` |
-| Check config | Start the server with the intended configuration; invalid settings warn and use defaults, while malformed `server.token` prevents startup |
+| Check config | Start the server with the intended configuration; invalid settings warn and use defaults, while malformed `server.token` fails closed for authentication and reports degraded health |
 | Show config | `airports --config show` (secrets masked) |
 | Test email | `airports --maintenance email test` |
 | Manage Tor | `airports --maintenance tor status` |
