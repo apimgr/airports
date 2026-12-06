@@ -62,14 +62,15 @@ function setBusy(form, busy) {
     else delete form.dataset.submitting;
 }
 
-function newSubmitID() {
-    const bytes = crypto.getRandomValues(new Uint8Array(32));
-    return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 document.addEventListener('submit', (event) => {
     const form = event.target;
     if (form.method === 'dialog') return;
+    if (form.dataset.confirming) {
+        delete form.dataset.confirming;
+        setBusy(form, true);
+        return;
+    }
+    if (event.submitter?.hasAttribute('data-confirm-dialog')) return;
     if (form.dataset.submitting) {
         event.preventDefault();
         return;
@@ -87,6 +88,11 @@ window.addEventListener('pageshow', (event) => {
 
 document.querySelectorAll('.theme-toggle-form').forEach((form) => {
     form.addEventListener('submit', async (event) => {
+        if (event.submitter?.hasAttribute('data-confirm-dialog') && !form.dataset.confirmedSubmit) {
+            event.preventDefault();
+            return;
+        }
+        delete form.dataset.confirmedSubmit;
         const theme = form.elements.theme?.value;
         if (!['dark', 'light', 'auto'].includes(theme) || !API_BASE) return;
 
@@ -101,7 +107,6 @@ document.querySelectorAll('.theme-toggle-form').forEach((form) => {
                 body
             });
             if (!response.ok) throw new Error(`Theme preference save failed: ${response.status}`);
-            form.elements.submit_id.value = newSubmitID();
             setBusy(form, false);
             document.documentElement.classList.remove('theme-dark', 'theme-light', 'theme-auto');
             document.documentElement.classList.add(`theme-${theme}`);
@@ -553,7 +558,13 @@ document.addEventListener('DOMContentLoaded', function() {
         pendingSubmitter = undefined;
         dialog.close();
         allowSubmit = true;
-        form.requestSubmit(submitter);
+        form.dataset.confirming = 'true';
+        form.dataset.confirmedSubmit = 'true';
+        try {
+            form.requestSubmit(submitter);
+        } finally {
+            delete form.dataset.confirming;
+        }
     });
 });
 
@@ -776,17 +787,15 @@ function detectLocation(fallbackURL) {
             const nearbyAirports = Array.isArray(data.data.nearby_airports) ? data.data.nearby_airports : [];
             const nearbyHref = appPath('/airports/nearby?lat=' + loc.latitude + '&lon=' + loc.longitude);
             const nearbyList = nearbyAirports.length > 0
-                ? '<ul class="results-list">' + nearbyAirports.map(function(airport) {
+                ? '<ol class="result-list">' + nearbyAirports.map(function(airport) {
                     const airportHref = appPath('/airports/' + encodeURIComponent(airport.icao));
                     const codes = airport.icao + (airport.iata ? ' / ' + airport.iata : '');
                     const location = [airport.city, airport.country].filter(Boolean).join(', ');
-                    return '<li><a class="quick-result-item" href="' + escapeHtml(airportHref) + '">' +
-                        '<strong class="airport-header-title">' + escapeHtml(codes) + '</strong>' +
-                        '<span class="airport-name">' + escapeHtml(airport.name) + '</span>' +
-                        '<span class="result-location">' + escapeHtml(location) + '</span>' +
-                        '<span class="airport-dist">' + escapeHtml(airport.distance) + ' ' + escapeHtml(airport.distance_unit) + '</span>' +
-                        '</a></li>';
-                }).join('') + '</ul>'
+                    return '<li class="result-item"><a class="result-title" href="' + escapeHtml(airportHref) + '">' + escapeHtml(codes) + '</a>' +
+                        '<p class="result-desc">' + escapeHtml(airport.name) + '</p>' +
+                        '<p class="result-meta">' + escapeHtml(location) + '</p>' +
+                        '<p class="result-meta">' + escapeHtml(airport.distance) + ' ' + escapeHtml(airport.distance_unit) + '</p></li>';
+                }).join('') + '</ol>'
                 : '<p>' + escapeHtml(translate('geoip.no_nearby_airports')) + '</p>';
             showModal(translate('geoip.your_location'),
                 '<p><strong>' + escapeHtml(translate('geoip.ip_label')) + ':</strong> ' + escapeHtml(loc.ip) + '</p>' +
@@ -929,16 +938,24 @@ function lookupIP(event) {
             }
             data = data.data || data;
             const loc = document.getElementById('location-data');
-            loc.innerHTML =
-                '<dl>' +
-                '<dt>' + escapeHtml(translate('geoip.ip_label')) + '</dt><dd>' + escapeHtml(data.ip || ip) + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.country_label')) + '</dt><dd>' + escapeHtml(data.country_name || '-') + ' (' + escapeHtml(data.country || '-') + ')</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.city_label')) + '</dt><dd>' + escapeHtml(data.city || '-') + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.latitude_label')) + '</dt><dd>' + escapeHtml(data.latitude == null ? '-' : data.latitude) + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.longitude_label')) + '</dt><dd>' + escapeHtml(data.longitude == null ? '-' : data.longitude) + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.asn_label')) + '</dt><dd>' + escapeHtml(data.asn || '-') + '</dd>' +
-                '<dt>' + escapeHtml(translate('geoip.isp_label')) + '</dt><dd>' + escapeHtml(data.asn_org || '-') + '</dd>' +
-                '</dl>';
+            const details = document.createElement('dl');
+            details.className = 'info-list';
+            [
+                [translate('geoip.ip_label'), data.ip || ip],
+                [translate('geoip.country_label'), (data.country_name || '-') + ' (' + (data.country || '-') + ')'],
+                [translate('geoip.city_label'), data.city || '-'],
+                [translate('geoip.latitude_label'), data.latitude == null ? '-' : data.latitude],
+                [translate('geoip.longitude_label'), data.longitude == null ? '-' : data.longitude],
+                [translate('geoip.asn_label'), data.asn || '-'],
+                [translate('geoip.isp_label'), data.asn_org || '-']
+            ].forEach(function(entry) {
+                const term = document.createElement('dt');
+                term.textContent = String(entry[0]);
+                const value = document.createElement('dd');
+                value.textContent = String(entry[1]);
+                details.append(term, value);
+            });
+            loc.replaceChildren(details);
             result.hidden = false;
 
             if (data.latitude != null && data.longitude != null && Number.isFinite(Number(data.latitude)) && Number.isFinite(Number(data.longitude))) {
@@ -948,20 +965,48 @@ function lookupIP(event) {
                         const result = nearby.data || nearby;
                         const airports = Array.isArray(result.nearby_airports) ? result.nearby_airports : (Array.isArray(result) ? result : []);
                         const nearbyEl = document.getElementById('nearby-data');
+                        nearbyEl.replaceChildren();
                         if (!airports.length) {
-                            nearbyEl.textContent = translate('ui.no_airports_nearby');
+                            const empty = document.createElement('div');
+                            empty.className = 'empty-state';
+                            const message = document.createElement('p');
+                            message.className = 'empty-state-message';
+                            message.textContent = translate('ui.no_airports_nearby');
+                            empty.append(message);
+                            nearbyEl.append(empty);
                             return;
                         }
-                        nearbyEl.innerHTML = airports.slice(0, 10).map(function(a) {
-                            return '<div class="airport-item">' +
-                                '<strong>' + escapeHtml(a.name || '') + '</strong>' +
-                                '<span class="airport-codes">' + escapeHtml((a.icao || '') + (a.iata ? ' / ' + a.iata : '')) + '</span>' +
-                                '<span class="airport-dist">' + escapeHtml(a.distance ? a.distance + ' ' + (a.distance_unit || '') : '') + '</span>' +
-                                '</div>';
-                        }).join('');
+                        const list = document.createElement('ol');
+                        list.className = 'result-list';
+                        airports.slice(0, 10).forEach(function(airport) {
+                            const item = document.createElement('li');
+                            item.className = 'result-item';
+                            const code = (airport.icao || '') + (airport.iata ? ' / ' + airport.iata : '');
+                            const link = document.createElement('a');
+                            link.className = 'result-title';
+                            link.href = appPath('/airports/' + (airport.icao || airport.iata || ''));
+                            link.textContent = code;
+                            const name = document.createElement('p');
+                            name.className = 'result-desc';
+                            name.textContent = airport.name || '';
+                            const distance = document.createElement('p');
+                            distance.className = 'result-meta';
+                            distance.textContent = airport.distance ? airport.distance + ' ' + (airport.distance_unit || '') : '';
+                            item.append(link, name, distance);
+                            list.append(item);
+                        });
+                        nearbyEl.append(list);
                     })
                     .catch(function() {
-                        document.getElementById('nearby-data').textContent = translate('ui.nearby_load_failed');
+                        const nearbyEl = document.getElementById('nearby-data');
+                        nearbyEl.replaceChildren();
+                        const empty = document.createElement('div');
+                        empty.className = 'empty-state';
+                        const message = document.createElement('p');
+                        message.className = 'empty-state-message';
+                        message.textContent = translate('ui.nearby_load_failed');
+                        empty.append(message);
+                        nearbyEl.append(empty);
                     });
             }
         })

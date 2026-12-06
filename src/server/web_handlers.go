@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/apimgr/airports/src/airports"
@@ -17,10 +18,17 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		s.renderErrorPage(w, r, http.StatusInternalServerError)
 		return
 	}
+	leadComponent := ""
+	if homepage.LeadComponent != nil {
+		leadComponent = *homepage.LeadComponent
+	}
 	s.renderTemplate(w, r, "home", map[string]interface{}{
-		"Title":       homepage.Title,
-		"Homepage":    homepage,
-		"Description": homepage.Description,
+		"Title":         homepage.Title,
+		"Homepage":      homepage,
+		"LeadComponent": leadComponent,
+		"Description":   homepage.Description,
+		"APIBase":       "/api/" + s.config.Server.APIVersion,
+		"MainClass":     "site-main page-home",
 	})
 }
 
@@ -62,6 +70,7 @@ func (s *Server) handleAirportList(w http.ResponseWriter, r *http.Request) {
 		"Title": i18n.TranslateText(i18n.FromContext(r.Context()), "airport_list.title"), "Airports": items, "Page": page, "Limit": limit,
 		"Total": total, "Pages": maxPage, "HasPrevious": page > 1, "HasNext": page < maxPage,
 		"PreviousPage": page - 1, "NextPage": page + 1,
+		"PageLinks": paginationPages(page, maxPage, "/airports", r.URL.Query()),
 	})
 }
 
@@ -75,21 +84,51 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 100 {
 		limit = 25
 	}
+	page, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if err != nil || page < 1 {
+		page = 1
+	}
 	var results []*airports.Airport
+	total := 0
+	pages := 0
+	var all []*airports.Airport
 
 	if query != "" {
-		results = s.filterAirports(r, s.airports.Search(query, 100000, 0))
-		if len(results) > limit {
-			results = results[:limit]
+		all = s.filterAirports(r, s.airports.Search(query, 100000, 0))
+		total = len(all)
+		pages = (total + limit - 1) / limit
+		if pages > 0 && page > pages {
+			page = pages
+		}
+		start := (page - 1) * limit
+		if start < total {
+			end := min(start+limit, total)
+			results = all[start:end]
+		}
+	}
+	pageQuery := make(url.Values, len(r.URL.Query()))
+	for key, values := range r.URL.Query() {
+		if key != "page" {
+			pageQuery[key] = append([]string(nil), values...)
 		}
 	}
 
 	data := map[string]interface{}{
-		"Title":   "Search",
-		"Query":   query,
-		"Limit":   limit,
-		"Results": results,
-		"MapJSON": mapPointsJSON(results),
+		"Title":        "Search",
+		"Query":        query,
+		"Limit":        limit,
+		"Results":      results,
+		"Total":        total,
+		"Page":         page,
+		"Pages":        pages,
+		"PageLinks":    paginationPages(page, pages, "/airports/search", pageQuery),
+		"HasPrevious":  page > 1 && pages > 0,
+		"HasNext":      page < pages,
+		"PreviousPage": page - 1,
+		"NextPage":     page + 1,
+		"PreviousURL":  paginationURL("/airports/search", pageQuery, page-1),
+		"NextURL":      paginationURL("/airports/search", pageQuery, page+1),
+		"MapJSON":      mapPointsJSON(results),
 	}
 	s.renderTemplate(w, r, "search", data)
 }

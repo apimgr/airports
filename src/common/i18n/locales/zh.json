@@ -373,11 +373,11 @@
     "homepage_description": "主页数据"
   },
   "homepage": {
-    "title": "欢迎使用{project_name}",
+    "title": "探索机场",
     "description": "全球机场参考数据。",
     "sections.explore.title": "探索机场",
     "sections.explore.description": "浏览机场数据和位置查询工具。",
-    "sections.discovery.title": "探索机场",
+    "sections.discovery.title": "公共机场 API",
     "sections.discovery.description": "搜索机场并使用公共 API。",
     "sections.explore.items.search.label": "搜索机场",
     "sections.explore.items.search.description": "按代码、名称、城市或国家搜索。",
@@ -957,6 +957,7 @@
     "restore": "恢复身份",
     "shown_once": "此页面仅显示一次。",
     "notice_created": "令牌已创建。请妥善保存。",
+    "notice_restored": "系统所有者令牌已在此浏览器中启用。",
     "notice_rotated": "令牌已轮换。旧值已失效。",
     "notice_revealed": "令牌已显示。",
     "notice_updated": "令牌已更新。",

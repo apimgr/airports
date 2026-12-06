@@ -373,11 +373,11 @@
     "homepage_description": "بيانات الصفحة الرئيسية"
   },
   "homepage": {
-    "title": "مرحبًا بك في {project_name}",
+    "title": "اكتشف المطارات",
     "description": "بيانات مرجعية عالمية عن المطارات.",
     "sections.explore.title": "استكشف المطارات",
     "sections.explore.description": "تصفح بيانات المطارات وأدوات الموقع الجغرافي.",
-    "sections.discovery.title": "اكتشاف المطارات",
+    "sections.discovery.title": "واجهة API للمطارات العامة",
     "sections.discovery.description": "ابحث عن المطارات واستخدم واجهة API العامة.",
     "sections.explore.items.search.label": "البحث عن المطارات",
     "sections.explore.items.search.description": "ابحث بالرمز أو الاسم أو المدينة أو الدولة.",
@@ -957,6 +957,7 @@
     "restore": "استعادة الهوية",
     "shown_once": "يظهر مرة واحدة في تحميل هذه الصفحة.",
     "notice_created": "تم إنشاء الرمز. احفظه في مكان آمن.",
+    "notice_restored": "رمز مالك النظام نشط في هذا المتصفح.",
     "notice_rotated": "تم تدوير الرمز. لم تعد القيمة السابقة صالحة.",
     "notice_revealed": "تم إظهار الرمز.",
     "notice_updated": "تم تحديث الرمز.",

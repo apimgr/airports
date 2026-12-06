@@ -14,8 +14,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/airports/src/config"
 	"github.com/apimgr/airports/src/logging"
 )
+
+func TestOperatorTokenResolvesToSystemOwnerAndCanRestore(t *testing.T) {
+	token := "adm_0123456789abcdefghijklmnopqrstuv"
+	server := &Server{config: &config.ApplicationConfig{}}
+	server.config.Server.Token = token
+	owner, kind, ok := server.validateOwnerToken(token)
+	if !ok || owner != "system" || kind != "operator" {
+		t.Fatalf("operator token validation = (%q, %q, %t), want system/operator/true", owner, kind, ok)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	request.AddCookie(&http.Cookie{Name: ownerTokenCookieName, Value: token})
+	identity, value, ok := server.ownerTokenFromCookie(request)
+	if !ok || value != token || identity.Owner != "system" || identity.Kind != "operator" || identity.Scope != "global" {
+		t.Fatalf("operator owner cookie identity = (%#v, %q, %t)", identity, value, ok)
+	}
+	if canManageOwnerTokens(identity) != true {
+		t.Fatal("operator identity cannot manage the system owner's linked tokens")
+	}
+	bearerRequest := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/tokens", nil)
+	bearerRequest.Header.Set("Authorization", "Bearer "+token)
+	bearer, ok := server.ownerTokenFromBearer(bearerRequest, false)
+	if !ok || bearer.Owner != "system" || bearer.Kind != "operator" || bearer.Scope != "global" || bearer.Prefix == "" {
+		t.Fatalf("operator Bearer identity = (%#v, %t)", bearer, ok)
+	}
+}
 
 type ownerTokenAuditRecorder struct {
 	events []string

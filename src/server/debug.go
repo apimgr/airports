@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"encoding/json"
 	"expvar"
 	"fmt"
@@ -79,17 +78,28 @@ func (s *Server) handleDebugComponents(w http.ResponseWriter, r *http.Request) {
 	if direction != "rtl" {
 		direction = "ltr"
 	}
+	stats := map[string]interface{}{}
+	usAirportCount := 0
+	if s.airports != nil {
+		stats = s.airports.Stats()
+		usAirportCount = s.airports.GetCountries()["US"]
+	}
 	s.renderTemplate(w, r, "debug_components", map[string]interface{}{
-		"Title":      i18n.TranslateText(lang, "debug_gallery.title"),
-		"Theme":      theme,
-		"ThemeClass": "theme-" + theme,
-		"Lang":       lang,
-		"Dir":        direction,
-		"Buttons":    localizeDebugGalleryControls(lang, debugGalleryButtons()),
-		"Inputs":     localizeDebugGalleryControls(lang, debugGalleryInputs()),
-		"Toggles":    localizeDebugGalleryControls(lang, debugGalleryToggles()),
-		"Tiles":      localizeDebugGalleryControls(lang, debugGalleryTiles()),
-		"Badges":     localizeDebugGalleryControls(lang, debugGalleryBadges()),
+		"Title":          i18n.TranslateText(lang, "debug_gallery.title"),
+		"Theme":          theme,
+		"ThemeClass":     "theme-" + theme,
+		"Lang":           lang,
+		"Dir":            direction,
+		"Buttons":        localizeDebugGalleryControls(lang, debugGalleryButtons()),
+		"Inputs":         localizeDebugGalleryControls(lang, debugGalleryInputs()),
+		"Selects":        localizeDebugGalleryControls(lang, debugGallerySelects()),
+		"Textareas":      localizeDebugGalleryControls(lang, debugGalleryTextareas()),
+		"Toggles":        localizeDebugGalleryControls(lang, debugGalleryToggles()),
+		"Tiles":          localizeDebugGalleryControls(lang, debugGalleryTiles()),
+		"Badges":         localizeDebugGalleryControls(lang, debugGalleryBadges()),
+		"APIBase":        s.APIBasePath(),
+		"AirportCount":   stats["total_airports"],
+		"USAirportCount": usAirportCount,
 	})
 }
 
@@ -135,6 +145,14 @@ func debugGalleryInputs() []debugGalleryControl {
 	return debugGalleryControls("input", []string{"default", "hover", "focus", "invalid", "disabled", "read-only"})
 }
 
+func debugGallerySelects() []debugGalleryControl {
+	return debugGalleryControls("select", []string{"default", "hover", "focus", "invalid", "disabled"})
+}
+
+func debugGalleryTextareas() []debugGalleryControl {
+	return debugGalleryControls("textarea", []string{"default", "hover", "focus", "invalid", "disabled", "read-only"})
+}
+
 func debugGalleryToggles() []debugGalleryControl {
 	return debugGalleryControls("toggle", []string{"off", "on", "focus", "off-disabled", "on-disabled"})
 }
@@ -167,7 +185,6 @@ func debugGalleryControls(component string, states []string) []debugGalleryContr
 			case "disabled", "off-disabled":
 				control.Disabled = true
 			case "loading":
-				control.Disabled = true
 				control.Busy = true
 			case "invalid":
 				control.Invalid = true
@@ -276,8 +293,7 @@ func (s *Server) handleDebugError500(w http.ResponseWriter, r *http.Request) {
 func (s *Server) requireOperatorToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		provided := bearerCredential(r)
-		expected := strings.TrimSpace(s.config.Server.Token)
-		if s.config.Server.OperatorTokenInvalid || expected == "" || len(provided) != len(expected) || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+		if !s.operatorTokenMatches(provided) {
 			if _, _, validOwner := s.validateOwnerToken(provided); validOwner {
 				s.writeErrorJSON(w, r, http.StatusForbidden, "FORBIDDEN", "An operator Bearer token is required for debug endpoints.")
 				return

@@ -86,7 +86,7 @@ func TestCLIBinaryCatalogRejectsChecksumMismatchAndEmptyDirectoryIs404(t *testin
 func TestCLIBinaryDownloadRequiresOperatorTokenWhenConfigured(t *testing.T) {
 	s := newTestServer(t)
 	s.config.CLI.BinaryDownload.RequireAuth = true
-	s.config.Server.Token = "operator-secret"
+	setTestOperatorToken(s, "operator-secret")
 	r := httptest.NewRequest(http.MethodGet, "/cli/binaries/airports-cli-linux-amd64", nil)
 	routeContext := chi.NewRouteContext()
 	routeContext.URLParams.Add("binary", "airports-cli-linux-amd64")

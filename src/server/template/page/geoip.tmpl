@@ -1,60 +1,57 @@
 {{define "content"}}
-<div class="page-header">
-    <h1 class="page-title">🌍 {{t "geoip.title"}}</h1>
-    <p>{{t "geoip.subtitle"}}</p>
-</div>
+<div class="container container-md stack">
+    <header class="page-header">
+        <h1 class="page-title">{{t "geoip.title"}}</h1>
+        <p class="page-lead">{{t "geoip.subtitle"}}</p>
+    </header>
 
-<div class="search-box">
-    <form id="geoip-form" method="get" action="{{path "/geoip"}}" data-js-action="lookup-ip">
-        <div class="form-group search-input-group">
-            <label class="form-group-label" for="ip-input">{{t "geoip.ip_label"}}</label>
-            <input type="text" id="ip-input" name="ip" class="input search-input search-box-input"
-                   placeholder="{{t "geoip.ip_placeholder"}}"
-                   pattern="^(\d{1,3}\.){3}\d{1,3}$"
-                   autocomplete="off">
-            <button type="submit" class="btn btn-primary search-box-submit">{{t "geoip.lookup_button"}}</button>
+    <form id="geoip-form" class="search-form" role="search" method="get" action="{{path "/geoip"}}" data-js-action="lookup-ip">
+        <div class="search-form-row">
+            <label class="visually-hidden" for="ip-input">{{t "geoip.ip_label"}}</label>
+            <input type="text" id="ip-input" name="ip" class="input" placeholder="{{t "geoip.ip_placeholder"}}" value="{{.IP}}" autocomplete="off" required>
+            <button type="submit" class="btn btn-primary">{{t "geoip.lookup_button"}}</button>
         </div>
     </form>
-</div>
 
-<div id="geoip-result" class="result-container"{{if not .Location}} hidden{{end}}>
-    <div class="result-card" id="location-card">
-        <h2 class="result-card-title">📍 {{t "geoip.location_heading"}}</h2>
-        <div class="result-data" id="location-data">
-            {{if .Location}}
-            <dl class="info-list">
-                <dt>{{t "geoip.ip_label"}}</dt><dd>{{.Location.IP}}</dd>
-                <dt>{{t "geoip.country_label"}}</dt><dd>{{.Location.CountryName}} ({{.Location.Country}})</dd>
-                <dt>{{t "geoip.city_label"}}</dt><dd>{{if .Location.City}}{{.Location.City}}{{else}}-{{end}}</dd>
-                <dt>{{t "geoip.latitude_label"}}</dt><dd>{{.Location.Latitude}}</dd>
-                <dt>{{t "geoip.longitude_label"}}</dt><dd>{{.Location.Longitude}}</dd>
-                <dt>{{t "geoip.asn_label"}}</dt><dd>{{if .Location.ASN}}{{.Location.ASN}}{{else}}-{{end}}</dd>
-                <dt>{{t "geoip.isp_label"}}</dt><dd>{{if .Location.ASNOrg}}{{.Location.ASNOrg}}{{else}}-{{end}}</dd>
-            </dl>
-            {{end}}
-        </div>
-    </div>
-    <div class="result-card" id="nearby-card">
-        <h2 class="result-card-title">✈️ {{t "geoip.nearby_heading"}}</h2>
-        <div class="result-data" id="nearby-data">
-            {{if .Nearby}}
-            {{range .Nearby}}
-            <div class="airport-item">
-                <strong class="airport-name">{{.Name}}</strong>
-                <span class="airport-codes">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</span>
-                <span>{{t "airport.type_label"}}: {{.Type}}</span>
-                <span class="airport-dist">{{printf "%.1f" .Distance}} {{.DistanceUnit}}</span>
+    <div id="geoip-result"{{if not .Location}} hidden{{end}}>
+        <section class="stack" id="location-card" aria-labelledby="location-heading">
+            <h2 class="text-center" id="location-heading">{{t "geoip.location_heading"}}</h2>
+            <div id="location-data">
+                {{if .Location}}
+                <dl class="info-list">
+                    <dt>{{t "geoip.ip_label"}}</dt><dd class="break-anywhere text-mono">{{.Location.IP}}</dd>
+                    <dt>{{t "geoip.country_label"}}</dt><dd>{{.Location.CountryName}} ({{.Location.Country}})</dd>
+                    <dt>{{t "geoip.city_label"}}</dt><dd>{{if .Location.City}}{{.Location.City}}{{else}}-{{end}}</dd>
+                    <dt>{{t "geoip.latitude_label"}}</dt><dd>{{.Location.Latitude}}</dd>
+                    <dt>{{t "geoip.longitude_label"}}</dt><dd>{{.Location.Longitude}}</dd>
+                    <dt>{{t "geoip.asn_label"}}</dt><dd>{{if .Location.ASN}}{{.Location.ASN}}{{else}}-{{end}}</dd>
+                    <dt>{{t "geoip.isp_label"}}</dt><dd>{{if .Location.ASNOrg}}{{.Location.ASNOrg}}{{else}}-{{end}}</dd>
+                </dl>
+                {{end}}
             </div>
-            {{end}}
-            {{else if .Location}}
-            <p>{{t "geoip.no_nearby_airports"}}</p>
-            {{end}}
-        </div>
+        </section>
+        <section class="stack" id="nearby-card" aria-labelledby="nearby-heading">
+            <h2 class="text-center" id="nearby-heading">{{t "geoip.nearby_heading"}}</h2>
+            <div id="nearby-data">
+                {{if .Nearby}}
+                <ol class="result-list">
+                    {{range .Nearby}}
+                    <li class="result-item">
+                        <a class="result-title" href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a>
+                        <p class="result-desc">{{.Name}}</p>
+                        <p class="result-meta">{{t "airport.type_label"}}: {{.Type}} · {{printf "%.1f" .Distance}} {{.DistanceUnit}}</p>
+                    </li>
+                    {{end}}
+                </ol>
+                {{else if .Location}}
+                <div class="empty-state"><p class="empty-state-message">{{t "geoip.no_nearby_airports"}}</p><a class="btn btn-secondary" href="{{path "/airports/nearby"}}?lat={{.Location.Latitude}}&amp;lon={{.Location.Longitude}}">{{t "nearby.find_airports"}}</a></div>
+                {{end}}
+            </div>
+        </section>
+    </div>
+
+    <div id="geoip-error" class="alert alert-error" role="alert"{{if not .LookupError}} hidden{{end}}>
+        <p id="error-message">{{.LookupError}}</p>
     </div>
 </div>
-
-<div id="geoip-error" class="error-container"{{if not .LookupError}} hidden{{end}}>
-    <p id="error-message">{{.LookupError}}</p>
-</div>
-
 {{end}}

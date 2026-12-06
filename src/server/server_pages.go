@@ -294,7 +294,7 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		s.setOwnerTokenViewCookie(w, "", true)
 		revealToken = ""
 		revealID = ""
-		if identity, _, ok := s.ownerTokenFromCookie(r); ok && identity.Kind == "primary" {
+		if identity, _, ok := s.ownerTokenFromCookie(r); ok && canManageOwnerTokens(identity) {
 			var id string
 			var expectedKind string
 			switch viewCookie.Value {
@@ -313,7 +313,8 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	identity, cookieToken, hasOwner := s.ownerTokenFromCookie(r)
-	if hasOwner && identity.Kind != "primary" {
+	operatorActive := hasOwner && identity != nil && identity.Kind == "operator"
+	if hasOwner && !canManageOwnerTokens(identity) {
 		hasOwner = false
 		identity = nil
 	}
@@ -334,6 +335,20 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items = records
+		if operatorActive {
+			operatorToken := strings.TrimSpace(s.config.Server.Token)
+			last4 := ""
+			if len(operatorToken) >= 4 {
+				last4 = operatorToken[len(operatorToken)-4:]
+			}
+			items = append([]ownerTokenRecord{{Kind: "primary", Scope: "global", Status: "active", Masked: "adm_••••" + last4}}, items...)
+		} else {
+			_, _, resourceCount, primaryLast4, err = ownerTokenRevocationDetails(s.db, identity.Owner)
+			if err != nil {
+				s.renderErrorPage(w, r, http.StatusInternalServerError)
+				return
+			}
+		}
 		for _, item := range records {
 			switch item.Kind {
 			case "primary":
@@ -342,16 +357,11 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 				linkedCount++
 			}
 		}
-		_, _, resourceCount, primaryLast4, err = ownerTokenRevocationDetails(s.db, identity.Owner)
-		if err != nil {
-			s.renderErrorPage(w, r, http.StatusInternalServerError)
-			return
-		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	s.renderTemplate(w, r, "server_owner_tokens", map[string]interface{}{
 		"Title": "Owner tokens", "Theme": s.config.Web.UI.Theme,
-		"OwnerActive": hasOwner, "Tokens": items, "PrimaryTokenID": primaryID, "PrimaryLast4": primaryLast4,
+		"OwnerActive": hasOwner, "OperatorActive": operatorActive, "Tokens": items, "PrimaryTokenID": primaryID, "PrimaryLast4": primaryLast4,
 		"LinkedCount": linkedCount, "ResourceCount": resourceCount,
 		"RevealID": revealID, "RevealToken": revealToken, "TokenNotice": notice, "TokenNoticeCount": noticeCount,
 		"MaxLinked":           s.config.Server.Tokens.MaxLinked,

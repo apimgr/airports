@@ -373,11 +373,11 @@
     "homepage_description": "Startseitendaten"
   },
   "homepage": {
-    "title": "Willkommen bei {project_name}",
+    "title": "Flughäfen entdecken",
     "description": "Weltweite Referenzdaten zu Flughäfen.",
     "sections.explore.title": "Flughäfen entdecken",
     "sections.explore.description": "Entdecken Sie Flughafendaten und Standortfunktionen.",
-    "sections.discovery.title": "Flughäfen entdecken",
+    "sections.discovery.title": "Öffentliche Flughafen-API",
     "sections.discovery.description": "Suchen Sie nach Flughäfen und nutzen Sie die öffentliche API.",
     "sections.explore.items.search.label": "Flughäfen suchen",
     "sections.explore.items.search.description": "Suche nach Code, Name, Stadt oder Land.",
@@ -957,6 +957,7 @@
     "restore": "Identität wiederherstellen",
     "shown_once": "Wird nur einmal auf dieser Seite angezeigt.",
     "notice_created": "Token erstellt. Bewahren Sie ihn sicher auf.",
+    "notice_restored": "Das Systembesitzer-Token ist in diesem Browser aktiv.",
     "notice_rotated": "Token rotiert. Der alte Wert ist nicht mehr gültig.",
     "notice_revealed": "Token angezeigt.",
     "notice_updated": "Token aktualisiert.",

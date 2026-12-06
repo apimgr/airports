@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"testing"
 
 	"github.com/apimgr/airports/src/airports"
@@ -33,4 +34,12 @@ func newTestServer(t *testing.T) *Server {
 	// that as a hard "error"/"disabled" state rather than panicking.
 	// dataDir is a real writable temp dir so checkDisk() can succeed.
 	return NewServer(svc, nil, cfg, nil, nil, t.TempDir(), t.TempDir(), nil)
+}
+
+func setTestOperatorToken(server *Server, token string) {
+	server.configMu.Lock()
+	server.config.Server.Token = token
+	server.config.Server.OperatorTokenInvalid = false
+	server.operatorTokenHash = sha256.Sum256([]byte(token))
+	server.configMu.Unlock()
 }

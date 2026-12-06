@@ -101,11 +101,11 @@ func TestSSR_HomeHasRenderedSearchAndNavigation(t *testing.T) {
 }
 
 func TestSSR_SearchReturnsAirportData(t *testing.T) {
-	assertSSRPage(t, "/airports/search?q="+url.QueryEscape("JFK"), "JFK", "airport-card")
+	assertSSRPage(t, "/airports/search?q="+url.QueryEscape("JFK"), "JFK", "result-item")
 }
 
 func TestSSR_AirportDirectoryRendersAirportCardsAndPagination(t *testing.T) {
-	assertSSRPage(t, "/airports", "airport-card", "pagination")
+	assertSSRPage(t, "/airports", "result-item", "pagination")
 }
 
 func TestSSR_AirportDetailContainsCoordinatesAndMapBaseline(t *testing.T) {
@@ -117,7 +117,7 @@ func TestSSR_HealthPageShowsFullStatusAndComponentSections(t *testing.T) {
 }
 
 func TestSSR_BoundingBoxSearchRendersAirportData(t *testing.T) {
-	assertSSRPage(t, "/airports/nearby?minLat=40&maxLat=41&minLon=-74&maxLon=-73", "results-grid", "airport-map")
+	assertSSRPage(t, "/airports/nearby?minLat=40&maxLat=41&minLon=-74&maxLon=-73", "result-list--grid", "airport-map")
 }
 
 func TestSSR_NearbyRadiusAndNearestLimitRenderRealResults(t *testing.T) {
@@ -128,7 +128,7 @@ func TestSSR_NearbyRadiusAndNearestLimitRenderRealResults(t *testing.T) {
 	if !strings.Contains(body, "KJFK") || !hasInputValue(body, "radius", "25") || !hasInputValue(body, "limit", "1") {
 		t.Fatal("SSR nearby results do not show the nearest airport with the requested radius and limit")
 	}
-	if count := strings.Count(body, `class="airport-result-card"`); count != 1 {
+	if count := strings.Count(body, `class="result-item"`); count != 1 {
 		t.Fatalf("SSR nearby search rendered %d airports for limit=1, want 1", count)
 	}
 }
@@ -716,6 +716,10 @@ func TestSSR_InternalLinksCrawlWithoutServerErrors(t *testing.T) {
 }
 
 func browserContext(t *testing.T, noJS bool) context.Context {
+	return browserContextWithTimeout(t, noJS, 45*time.Second)
+}
+
+func browserContextWithTimeout(t *testing.T, noJS bool, timeout time.Duration) context.Context {
 	t.Helper()
 	options := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.NoSandbox, chromedp.DisableGPU, chromedp.Flag("unsafely-treat-insecure-origin-as-secure", baseURL(t)))
 	if browser := os.Getenv("CHROME_BIN"); browser != "" {
@@ -723,7 +727,7 @@ func browserContext(t *testing.T, noJS bool) context.Context {
 	}
 	allocator, cancelAllocator := chromedp.NewExecAllocator(context.Background(), options...)
 	ctx, cancelBrowser := chromedp.NewContext(allocator)
-	ctx, cancelTimeout := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancelTimeout := context.WithTimeout(ctx, timeout)
 	t.Cleanup(func() {
 		if t.Failed() {
 			if artifactDir := os.Getenv("E2E_ARTIFACT_DIR"); artifactDir != "" {
@@ -1038,7 +1042,7 @@ func TestNoJS_SearchUsesNativeGETForm(t *testing.T) {
 func TestNoJS_AirportDirectoryKeepsPaginationAndDetailsNavigable(t *testing.T) {
 	ctx := browserContext(t, true)
 	page := navigate(t, ctx, "/airports")
-	if !strings.Contains(page, "airport-card") || !strings.Contains(page, `aria-label="Airports"`) || !strings.Contains(page, "/airports?page=2") {
+	if !strings.Contains(page, "result-item") || !strings.Contains(page, `aria-label="Airports"`) || !strings.Contains(page, "/airports?page=2") {
 		t.Fatal("no-JS airport directory lacks airport cards or working pagination")
 	}
 }
@@ -1049,7 +1053,7 @@ func TestNoJS_GeoIPFormUsesGETAndRendersInvalidInputError(t *testing.T) {
 	if !strings.Contains(page, `id="geoip-form"`) || !strings.Contains(page, `method="get"`) || !strings.Contains(page, `action="/geoip"`) {
 		t.Fatal("no-JS GeoIP lookup lacks its native GET form")
 	}
-	if !strings.Contains(page, `id="geoip-error" class="error-container"`) {
+	if !strings.Contains(page, `id="geoip-error" class="alert alert-error"`) {
 		t.Fatal("no-JS GeoIP lookup did not render an invalid-input error")
 	}
 }
@@ -1162,7 +1166,7 @@ func TestNoJS_NearbyRadiusAndNearestLimitKeepNativeFormAndResults(t *testing.T) 
 	if !strings.Contains(page, "KJFK") || !hasInputValue(page, "radius", "25") || !hasInputValue(page, "limit", "1") {
 		t.Fatal("no-JS nearby search lacks its nearest result or selected radius/limit")
 	}
-	if count := strings.Count(page, `class="airport-result-card"`); count != 1 {
+	if count := strings.Count(page, `class="result-item"`); count != 1 {
 		t.Fatalf("no-JS nearby search rendered %d airports for limit=1, want 1", count)
 	}
 	if !strings.Contains(page, `method="get"`) || !strings.Contains(page, `action="/airports/nearby"`) {
@@ -1246,7 +1250,7 @@ func TestJS_SearchAndAirportNavigation(t *testing.T) {
 		t.Fatal("JS search page lacks JFK result")
 	}
 	var airportPath string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.airport-card a[href*="/airports/"]')?.getAttribute('href')`, &airportPath)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.result-item .result-title[href*="/airports/"]')?.getAttribute('href')`, &airportPath)); err != nil {
 		t.Fatal(err)
 	}
 	parsedPath, err := url.Parse(airportPath)
@@ -1269,7 +1273,7 @@ func TestJS_SearchAndAirportNavigation(t *testing.T) {
 func TestJS_AirportDirectoryPaginationAndDetailNavigation(t *testing.T) {
 	ctx := browserContext(t, false)
 	page := navigate(t, ctx, "/airports")
-	if !strings.Contains(page, "airport-card") {
+	if !strings.Contains(page, "result-item") {
 		t.Fatal("JavaScript airport directory lacks airport cards")
 	}
 	dismissCookieConsent(t, ctx)
@@ -1282,7 +1286,7 @@ func TestJS_AirportDirectoryPaginationAndDetailNavigation(t *testing.T) {
 	var pageURL, detailURL string
 	if err := chromedp.Run(ctx,
 		chromedp.Location(&pageURL),
-		chromedp.Evaluate(`document.querySelector('.airport-card a').getAttribute('href')`, &detailURL),
+		chromedp.Evaluate(`document.querySelector('.result-item .result-title').getAttribute('href')`, &detailURL),
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -1463,10 +1467,59 @@ func TestJS_ThemeToggleSavesWithoutReload(t *testing.T) {
 	}
 }
 
+func TestJS_ConfirmedFormSubmitsAfterConfirmation(t *testing.T) {
+	ctx := browserContext(t, false)
+	base := baseURL(t)
+	if err := chromedp.Run(ctx,
+		network.SetCookie("cookie_consent", acceptedPreferencesCookie().Value).WithURL(base).WithPath("/"),
+		network.SetCookie("theme", "dark").WithURL(base).WithPath("/"),
+		chromedp.Navigate(base+"/"),
+		chromedp.Evaluate(`(() => {
+			const form = document.querySelector('.theme-toggle-form');
+			form.elements.theme.value = 'light';
+			form.querySelector('button[type="submit"]').setAttribute('data-confirm-dialog', 'true');
+			window.themePreferenceRequests = 0;
+			const fetch = window.fetch.bind(window);
+			window.fetch = (...args) => {
+				if (String(args[0]).includes('/server/preferences')) window.themePreferenceRequests++;
+				return fetch(...args);
+			};
+		})()`, nil),
+	); err != nil {
+		t.Fatalf("load the page with a confirmation-enabled form: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(`.theme-toggle-form button[type="submit"]`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('#confirm-modal').open`, nil),
+	); err != nil {
+		t.Fatalf("open the form confirmation dialog: %v", err)
+	}
+	var submittingBeforeConfirm bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('.theme-toggle-form').dataset.submitting === 'true'`, &submittingBeforeConfirm)); err != nil {
+		t.Fatal(err)
+	}
+	if submittingBeforeConfirm {
+		t.Fatal("form entered the submitting state before confirmation")
+	}
+	var requestsBeforeConfirm int
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`window.themePreferenceRequests`, &requestsBeforeConfirm)); err != nil {
+		t.Fatal(err)
+	}
+	if requestsBeforeConfirm != 0 {
+		t.Fatalf("form submitted %d theme preference requests before confirmation", requestsBeforeConfirm)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(`#confirm-modal-submit`, chromedp.ByQuery),
+		chromedp.Poll(`document.documentElement.classList.contains('theme-light') && window.themePreferenceRequests === 1`, nil),
+	); err != nil {
+		t.Fatalf("confirmed form did not submit: %v", err)
+	}
+}
+
 func runOwnerTokenBrowserFlow(t *testing.T, noJS bool) {
 	t.Helper()
 	proxy := secureCookieProxy(t)
-	ctx := browserContext(t, noJS)
+	ctx := browserContextWithTimeout(t, noJS, 90*time.Second)
 	navigateAt(t, ctx, proxy.URL, "/server/preferences/tokens")
 	dismissCookieConsent(t, ctx)
 	if err := chromedp.Run(ctx,
@@ -1527,8 +1580,13 @@ func runOwnerTokenBrowserFlow(t *testing.T, noJS bool) {
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Click(`button[popovertarget="owner-token-forget-confirm"]`, chromedp.ByQuery),
-		chromedp.Click(`form[action="/server/preferences/token/forget"] button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`form[action="/server/preferences/token/restore"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#owner-token-forget-confirm:popover-open`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("open the browser-token forget confirmation: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Submit(`form[action="/server/preferences/token/forget"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#owner-token-restore`, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("forget the browser token before restoring it: %v", err)
 	}

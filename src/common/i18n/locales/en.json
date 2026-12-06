@@ -373,11 +373,11 @@
     "homepage_description": "Homepage data"
   },
   "homepage": {
-    "title": "Welcome to {project_name}",
+    "title": "Airport discovery",
     "description": "Global airport reference data.",
     "sections.explore.title": "Explore airports",
     "sections.explore.description": "Browse airport data and location tools.",
-    "sections.discovery.title": "Airport discovery",
+    "sections.discovery.title": "Public Airport API",
     "sections.discovery.description": "Search airports and use the public API.",
     "sections.explore.items.search.label": "Search airports",
     "sections.explore.items.search.description": "Search by code, name, city, or country.",
@@ -957,6 +957,7 @@
     "restore": "Restore identity",
     "shown_once": "Shown once, on this page load.",
     "notice_created": "Token created. Save it somewhere safe.",
+    "notice_restored": "The system owner token is active in this browser.",
     "notice_rotated": "Token rotated. The previous value is no longer valid.",
     "notice_revealed": "Token revealed.",
     "notice_updated": "Token updated.",

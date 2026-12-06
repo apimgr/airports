@@ -51,16 +51,18 @@ resource_label_plural: airports
 
 ### Roles & permissions
 
-There are no login accounts or user roles. Public page reads and airport-data reads are anonymous. Anonymous owners use bearer tokens to associate access with their own resources; the owner-token page uses the primary owner token for management actions. Restoring a different primary token while an owner token is saved links the browser's resources and tokens into the restored owner, preserving the previous primary as a linked token. MCP requires a linked owner token, metrics require their per-service bearer tokens, and local Tor control endpoints accept loopback callers only. Public preference, contact, consent, and reporting forms accept only their documented submissions.
+There are no login accounts or user roles. Public page reads and airport-data reads are anonymous. The global operator token is also the primary credential for the reserved `system` owner; it can be restored in the owner-token page, which manages the system owner's linked tokens and supplies operator authority to ordinary resource pages. Restoring an operator token replaces a saved owner cookie without merging that owner's resources or tokens. Restoring a different owner's primary token while another owner's cookie is saved links the browser's resources and tokens into the restored owner, preserving the previous primary as a linked token. MCP requires a linked owner token, metrics require their per-service bearer tokens, and local Tor control endpoints accept loopback callers only. Public preference, contact, consent, and reporting forms accept only their documented submissions.
 
 | Actor | Access |
 |-------|--------|
 | **Anonymous visitor (browser)** | Read access to public web pages and airport-data endpoints; can explicitly create or restore an owner token, while token management remains credential-gated |
 | **Anonymous API client (curl/CLI)** | Read access to public airport data and server information; can submit documented public forms; MCP and metrics require their respective bearer tokens |
 | **Owner-token holder** | Manages the anonymous owner's token set and uses linked tokens for MCP; this is a credential-based owner identity, not a login account |
-| **Server operator** | Configures server via `server.yml` only; no web management interface |
+| **Server operator** | Configures the server through local files and CLI; may use the system-owner browser token for resource moderation and linked-token management; no separate admin interface |
 
-The server operator uses local configuration files and the CLI (`airports --service`, `airports --maintenance`, `airports --config`) to manage the process. No web-based administration exists.
+The Airports project has no owner-managed airport records: its airport dataset is embedded and read-only. The reserved system owner has no project resource rows by default. Private security reports remain managed through their dedicated tracking and operator workflow, not owner-token ownership.
+
+The server operator uses local configuration files and the CLI (`airports --service`, `airports --maintenance`, `airports --config`) to manage the process. Resource moderation and linked-token management use the existing browser pages with the operator token restored as the system owner; there is no separate web admin console.
 
 ### Data model & sensitivity
 
@@ -120,11 +122,11 @@ Map rendering follows progressive enhancement, per the no-JS-required rule: the 
 - All user-supplied query parameters are type-validated and bounds-checked before use
 - GeoIP lookup result is read-only; attacker cannot influence stored state
 - No login accounts means credential stuffing and account takeover are not applicable; stolen or misused owner tokens and operator credentials remain in scope and follow the authentication controls in AI.md PART 11
-- Owner-token and operator access follows AI.md PART 11; MCP requires linked owner tokens, metrics use separate service tokens, and token-management requests are owner-scoped
+- Owner-token and operator access follows AI.md PART 11; the operator token is the system owner's primary, MCP requires linked owner tokens, metrics use separate service tokens, and token-management requests are owner-scoped
 - Caller GeoIP results are not logged or stored; security-report status links do not expose report bodies
 
 **Non-threats (explicitly out of scope):**
-- Admin panel compromise — no admin panel exists
+- Separate admin-panel compromise — there is no separate admin console or admin account
 - Account enumeration — no accounts exist
 - Airport records are public and have no user-scoped ownership; owner-token management and private security reports remain protected resources
 
@@ -154,6 +156,7 @@ The homepage introduces the airport dataset and provides links to search,
 coordinate-based nearby-airport lookup, caller GeoIP lookup, and dataset
 statistics. Caller GeoIP lookup must work from the homepage with JavaScript
 enabled and without JavaScript; a successful lookup shows nearby airports.
+Its localized page title is `Airport discovery`.
 
 | Section ID | Section title | Description | Item ID | Label | URL | Item description |
 |------------|---------------|-------------|---------|-------|-----|------------------|
@@ -215,7 +218,7 @@ These routes render public, server-side HTML pages. Search and location forms su
 | `/server/preferences` | GET, POST | Guest preferences hub and save form. |
 | `/server/preferences/sync` | GET, POST | Export and import cross-device preferences. |
 | `/server/preferences/sync/import` | GET | Import preferences from a shared code or URL. |
-| `/server/preferences/tokens` | GET | Owner-token page; creation and restore forms are always available, while management requires a valid owner cookie. |
+| `/server/preferences/tokens` | GET | Owner-token page; creation and restore forms are always available, while management requires an owner cookie or the restored operator token. |
 | `/server/dpo` | GET | Data protection officer information and rights request options. |
 | `/server/terms` | GET | Terms of service. |
 | `/server/contact` | GET, POST | Contact form and submission result. |
@@ -239,9 +242,9 @@ The public airport UI uses the following project feature components. Their CSS b
 | Airport result | `.airport-result-card`, `.airport-result-header`, `.airport-result-details` | none | hover, focus-visible |
 | Airport detail | `.airport-detail-header`, `.airport-detail-title`, `.airport-detail-subtitle`, `.detail-card`, `.detail-card-title`, `.detail-grid`, `.detail-item`, `.detail-label`, `.detail-value`, `.action-buttons`, `.json-section`, `.json-content` | none | none |
 | Airport map | `.airport-map`, `.map-toolbar`, `.map-heading`, `.map-zoom-controls`, `.map-control`, `.map-canvas`, `.map-canvas-content`, `.map-marker-layer`, `.map-marker`, `.map-attribution`, `.map-error` | none | hidden, active, error |
-| Airport search | `.search-form`, `.search-form-row`, `.filter-bar`, `.filter-bar-field`, `.input`, `.btn`, `.result-list`, `.result-item`, `.result-title`, `.result-meta`, `.result-desc`, `.result-actions`, `.pagination`, `.pagination-link`, `.empty-state` | lead, grid, small/large input | empty, results, first/middle/last page, no results |
+| Airport search | `.search-form`, `.search-form-row`, `.filter-bar`, `.filter-bar-field`, `.input`, `.btn`, `.quick-results`, `.quick-result-item`, `.result-location`, `.result-list`, `.result-item`, `.result-title`, `.result-meta`, `.result-desc`, `.result-actions`, `.pagination`, `.pagination-link`, `.empty-state` | lead, grid, small/large input | empty, results, invalid query, first/middle/last page, no results |
 | GeoIP lookup | `.search-form`, `.search-form-row`, `.input`, `.btn`, `.result-list`, `.result-item`, `.result-title`, `.result-meta`, `.empty-state`, `.alert-error` | none | hidden, error, results, empty |
-| Dataset statistics | `.stats-grid`, `.stat`, `.stat-label`, `.stat-value`, `.countries-section`, `.countries-section-title`, `.tag-list`, `.tag` | none | empty, populated, wrapping |
+| Dataset statistics | `.stats-grid`, `.stat`, `.stat-label`, `.stat-value`, `.countries-section`, `.countries-section-title`, `.tag-list`, `.tag`, `.tag-link`, `.tag--removable`, `.tag-remove` | none | empty, populated, wrapping, hover, focus-visible, removable |
 | Home discovery | `.quick-results`, `.quick-result-item`, `.result-location`, `.node-list`, `.node-item`, `.badge`, `.code-block`, `.code-content`, `.copy-btn` | endpoint list | empty, results, hover, focus-visible |
 | Airport pagination | `.pagination`, `.pagination-link`, `.pagination-ellipsis`, `.pagination-info` | previous, next, numbered | first, middle, last page, gap |
 | Server page shell | `.page-header`, `.page-title`, `.page-lead`, `.section-card`, `.breadcrumb`, `.breadcrumb-link`, `.hub-list`, `.hub-item`, `.hub-link`, `.hub-title`, `.hub-desc` | `container-sm`, `container-md`, `container-lg` | current link, focus-visible, empty |
@@ -250,7 +253,7 @@ The public airport UI uses the following project feature components. Their CSS b
 | Preferences and token pages | `.form-group`, `.form-group-label`, `.form-group-help`, `.form-action-reset`, `.input`, `.check`, `.check-box`, `.check-label`, `.btn`, `.alert`, `.copy-value`, `.owner-token-page`, `.owner-token-layout`, `.owner-token-card`, `.owner-token-linked`, `.owner-linked-token-list`, `.owner-linked-token`, `.owner-token-actions`, `.owner-token-custom-expiry`, `.owner-token-reveal` | button variants, primary and linked token panels | focus-visible, invalid, success, error, hidden, revealed, confirmation |
 | Privacy, contact, and security pages | `.form-group`, `.input`, `.check`, `.btn`, `.alert`, `.empty-state`, `.empty-state-title`, `.empty-state-message`, `.data-table`, `.table-wrapper` | button variants | invalid, success, error, empty |
 | Interactive API documentation | `.section-card`, `.page-header`, `.page-title`, `.page-lead`, `.alert`, `.code-block`, `.code-content`, `.form-group`, `.input`, `.btn` | Swagger UI and GraphiQL are isolated page tools | loading, ready, error, no-JavaScript fallback |
-| Debug component gallery | `.toast-gallery`, `.toast` | static component samples | none |
+| Debug component gallery | `.toast-gallery`, `.toast`, `.input`, `select.input`, `textarea.input`, and the shared components listed above | complete state gallery | light and dark themes, LTR and RTL; default, hover, focus, invalid, and disabled states for input, select, and textarea; read-only input and textarea; every other supported component state |
 | CAPTCHA provider slots | `.g-recaptcha`, `.h-captcha` | provider-specific | unloaded, loaded, error |
 | Health statistics | `.health-stats-grid`, `.health-footer`, `.auto-refresh` | none | none |
 | Shared data lists and tables | `.data-table`, `.data-table-heading`, `.data-table-cell`, `.table-wrapper` | none | empty, one row, many rows, sorted column |

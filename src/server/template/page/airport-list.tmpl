@@ -1,32 +1,36 @@
 {{define "content"}}
-<div class="container container-lg">
+<div class="container container-lg stack">
 <div class="page-header">
     <h1 class="page-title">{{t "airport_list.title"}}</h1>
     <p>{{t "airport_list.description"}}</p>
 </div>
 
-<p class="results-info">{{tf "airport_list.showing" "count" (len .Airports) "total" .Total}}</p>
 {{if .Airports}}
-<div class="results-grid">
+<p class="text-muted" role="status">{{tf "airport_list.showing" "count" (len .Airports) "total" .Total}}</p>
+<ol class="result-list result-list--grid">
     {{range .Airports}}
-    <article class="airport-card">
+    <li class="result-item">
         <div class="airport-header">
-            <h2 class="airport-header-title"><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h2>
+            <a class="result-title airport-header-title" href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a>
             <span class="badge badge-neutral">{{.Country}}</span>
         </div>
-        <p class="airport-name">{{.Name}}</p>
-        <p class="airport-location">{{.City}}{{if .State}}, {{.State}}{{end}}</p>
-        <p class="airport-type">{{t "airport.type_label"}}: {{.Type}}</p>
-    </article>
+        <p class="result-desc airport-name">{{.Name}}</p>
+        <p class="result-meta">{{.City}}{{if .State}}, {{.State}}{{end}} · {{t "airport.type_label"}}: {{.Type}}</p>
+    </li>
     {{end}}
-</div>
+</ol>
+{{if gt .Pages 1}}
 <nav class="pagination" aria-label="{{t "airport_list.title"}}">
-    {{if .HasPrevious}}<a class="btn btn-secondary" href="{{path "/airports"}}?page={{.PreviousPage}}">{{t "airport_list.previous"}}</a>{{end}}
-    <span>{{tf "airport_list.page" "page" .Page "pages" .Pages}}</span>
-    {{if .HasNext}}<a class="btn btn-secondary" href="{{path "/airports"}}?page={{.NextPage}}">{{t "airport_list.next"}}</a>{{end}}
+    {{if .HasPrevious}}<a class="pagination-link" href="{{path "/airports"}}?page={{.PreviousPage}}" rel="prev">{{t "airport_list.previous"}}</a>{{else}}<span class="pagination-link" aria-disabled="true">{{t "airport_list.previous"}}</span>{{end}}
+    {{range .PageLinks}}
+        {{if .Gap}}<span class="pagination-ellipsis" aria-hidden="true">…</span>{{else if .Current}}<a class="pagination-link" href="{{path .URL}}" aria-current="page">{{.Number}}</a>{{else}}<a class="pagination-link" href="{{path .URL}}">{{.Number}}</a>{{end}}
+    {{end}}
+    {{if .HasNext}}<a class="pagination-link" href="{{path "/airports"}}?page={{.NextPage}}" rel="next">{{t "airport_list.next"}}</a>{{else}}<span class="pagination-link" aria-disabled="true">{{t "airport_list.next"}}</span>{{end}}
+    <p class="pagination-info text-muted">{{tf "airport_list.page" "page" .Page "pages" .Pages}}</p>
 </nav>
+{{end}}
 {{else}}
-<div class="empty-state"><p>{{t "airport_list.empty"}}</p></div>
+<div class="empty-state empty-state-lg"><span class="empty-state-icon" aria-hidden="true">✈</span><h2 class="empty-state-title">{{t "airport_list.title"}}</h2><p class="empty-state-message">{{t "airport_list.empty"}}</p></div>
 {{end}}
 </div>
 {{end}}

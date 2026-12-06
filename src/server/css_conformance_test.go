@@ -119,13 +119,13 @@ func hasStyledDynamicClassSuffix(classes []string, index int, class string, cata
 	return false
 }
 
-func TestHiddenGeoIPResultsStayHiddenDespiteComponentDisplay(t *testing.T) {
+func TestHiddenGeoIPErrorUsesSharedAlertOverride(t *testing.T) {
 	contents, err := staticFS.ReadFile("static/css/components.css")
 	if err != nil {
 		t.Fatalf("read component stylesheet: %v", err)
 	}
-	if !strings.Contains(string(contents), ".result-container[hidden]") || !strings.Contains(string(contents), ".error-container[hidden]") {
-		t.Fatal("hidden GeoIP containers need component-layer overrides for their display rules")
+	if !strings.Contains(string(contents), ".alert[hidden] { display: none; }") {
+		t.Fatal("hidden GeoIP alert must remain hidden under the shared alert display rules")
 	}
 }
 

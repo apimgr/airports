@@ -90,6 +90,9 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	r.Use(trustedClientIPFromCIDRSource(s.proxyCIDRs.CIDRs))
 	// Resolve and strip the trusted proxy's external path prefix before routing.
 	r.Use(trustedBaseURLMiddlewareWithCIDRSource(s.config.Server.BaseURL, s.proxyCIDRs.CIDRs))
+	// Capture responses outside panic recovery so duplicate submissions replay
+	// the same fallback response that the original request received.
+	r.Use(s.submitOnceMiddleware)
 	r.Use(s.panicRecoverer)
 	r.Use(middleware.Timeout(60 * time.Second))
 
@@ -178,7 +181,6 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	// i18n.LanguageMiddleware and before any route handler.
 	r.Use(s.secFetchValidationMiddleware)
 	r.Use(s.csrfMiddleware)
-	r.Use(s.submitOnceMiddleware)
 	r.Use(s.accessLogger)
 }
 

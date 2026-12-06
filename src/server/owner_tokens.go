@@ -67,13 +67,17 @@ type ownerTokenRecord struct {
 	ExpiresOnInput string `json:"-"`
 }
 
-// ownerTokenIdentity identifies a validated primary or linked token.
+// ownerTokenIdentity identifies the operator token or a validated owner token.
 type ownerTokenIdentity struct {
 	ID     string
 	Owner  string
 	Kind   string
 	Scope  string
 	Prefix string
+}
+
+func canManageOwnerTokens(identity *ownerTokenIdentity) bool {
+	return identity != nil && (identity.Kind == "primary" || identity.Kind == "operator")
 }
 
 type ownerTokenDB interface {
@@ -523,10 +527,13 @@ func CleanupOwnerTokenData(db dbpkg.Handle, idlePurgeDays int, now time.Time) (r
 	})
 }
 
-// validateOwnerToken validates a raw owner Bearer token and queues coalesced
-// activity timestamps for the SQLite hot-counter flush. It is shared by MCP and API auth.
+// validateOwnerToken validates the operator token or an owner Bearer token and queues
+// coalesced owner activity timestamps for the SQLite hot-counter flush.
 func (s *Server) validateOwnerToken(raw string) (ownerID string, kind string, ok bool) {
 	raw = strings.TrimSpace(raw)
+	if s.operatorTokenMatches(raw) {
+		return "system", "operator", true
+	}
 	if len(raw) != 36 || !strings.HasPrefix(raw, "own_") || s.ensureOwnerTokenSchema() != nil {
 		return "", "", false
 	}
@@ -555,9 +562,8 @@ func (s *Server) validateOwnerToken(raw string) (ownerID string, kind string, ok
 
 func (s *Server) ownerTokenFromBearer(r *http.Request, primaryOnly bool) (*ownerTokenIdentity, bool) {
 	raw := bearerCredential(r)
-	operator := strings.TrimSpace(s.config.Server.Token)
-	if !s.config.Server.OperatorTokenInvalid && operator != "" && len(raw) == len(operator) && subtle.ConstantTimeCompare([]byte(raw), []byte(operator)) == 1 {
-		return &ownerTokenIdentity{Kind: "operator"}, true
+	if s.operatorTokenMatches(raw) {
+		return &ownerTokenIdentity{Owner: "system", Kind: "operator", Scope: "global", Prefix: tokenDisplayPrefix(raw)}, true
 	}
 	ownerID, kind, ok := s.validateOwnerToken(raw)
 	if !ok {
@@ -567,6 +573,10 @@ func (s *Server) ownerTokenFromBearer(r *http.Request, primaryOnly bool) (*owner
 	identity.Owner = ownerID
 	identity.Kind = kind
 	identity.Prefix = tokenDisplayPrefix(raw)
+	if kind == "operator" {
+		identity.Scope = "global"
+		return &identity, true
+	}
 	idColumn, err := s.tokenIDColumn()
 	if err != nil {
 		return nil, false
@@ -603,6 +613,11 @@ func (s *Server) ownerTokenFromCookie(r *http.Request) (*ownerTokenIdentity, str
 	}
 	var identity ownerTokenIdentity
 	identity.Owner, identity.Kind = ownerID, kind
+	identity.Prefix = tokenDisplayPrefix(cookie.Value)
+	if kind == "operator" {
+		identity.Scope = "global"
+		return &identity, cookie.Value, true
+	}
 	idColumn, err := s.tokenIDColumn()
 	if err != nil {
 		return nil, cookie.Value, false
@@ -898,6 +913,16 @@ func (s *Server) ownerTokenIDByRaw(raw string) (string, error) {
 	return id, err
 }
 
+func (s *Server) ownerTokenPrefixByID(owner, id string) (string, error) {
+	idColumn, err := s.tokenIDColumn()
+	if err != nil {
+		return "", err
+	}
+	var prefix string
+	err = s.db.QueryRow(fmt.Sprintf(`SELECT token_prefix FROM api_tokens WHERE %s = ? AND owner_id = ? AND kind = 'linked'`, idColumn), id, owner).Scan(&prefix)
+	return prefix, err
+}
+
 func (s *Server) revealOwnerToken(owner, id, expectedKind string) (string, error) {
 	kind, ciphertext, err := s.ownerTokenByID(owner, id)
 	if err != nil || (expectedKind != "" && kind != expectedKind) {
@@ -1074,7 +1099,7 @@ func (w *ownerTokenLifecycleWriter) apply(status int) {
 		return
 	}
 	_, kind, valid := w.server.validateOwnerToken(cookie.Value)
-	if valid && kind == "primary" {
+	if valid && (kind == "primary" || kind == "operator") {
 		if status != http.StatusTooManyRequests {
 			w.server.setOwnerCookie(w, w.request, cookie.Value)
 			if cookie.Name == ownerTokenLegacyCookieName || requestHasLegacyOwnerCookie(w.request) {
@@ -1273,11 +1298,32 @@ func randomHexID(length int) (string, error) {
 }
 
 func (s *Server) logOwnerTokenEvent(event, owner, prefix, source, actorIP string, detailsSource ...string) {
-	line := fmt.Sprintf("event=token.%s owner_id=%q token_prefix=%q actor=%q source=%q ip=%q", event, owner, prefix, auditActor(source, owner), source, actorIP)
+	actor := auditActor(source, owner)
+	if owner == "system" {
+		actor = "operator"
+	}
+	s.logOwnerTokenEventAs(event, owner, prefix, source, actorIP, actor, detailsSource...)
+}
+
+func (s *Server) logOwnerTokenEventAs(event, owner, prefix, source, actorIP, actor string, detailsSource ...string) {
+	line := fmt.Sprintf("event=token.%s owner_id=%q token_prefix=%q actor=%q source=%q ip=%q", event, owner, prefix, actor, source, actorIP)
 	if len(detailsSource) != 0 && detailsSource[0] != "" {
 		line += fmt.Sprintf(" details_source=%q", detailsSource[0])
 	}
 	writeOwnerTokenAuditLine(s.auditLogger, line)
+}
+
+func ownerTokenAuditActor(identity *ownerTokenIdentity, source string) string {
+	if identity != nil && identity.Owner == "system" {
+		if identity.Kind == "linked" {
+			return "operator:" + identity.Prefix
+		}
+		return "operator"
+	}
+	if identity != nil {
+		return auditActor(source, identity.Owner)
+	}
+	return auditActor(source, "")
 }
 
 func (s *Server) enforceOwnerTokenStrict(w http.ResponseWriter, r *http.Request) bool {
@@ -1440,7 +1486,7 @@ func (s *Server) handleOwnerTokenListAPI(w http.ResponseWriter, r *http.Request)
 		s.ownerTokenUnauthorized(w, r)
 		return
 	}
-	if identity.Kind != "primary" {
+	if !canManageOwnerTokens(identity) {
 		s.ownerTokenForbidden(w, r)
 		return
 	}
@@ -1459,6 +1505,13 @@ func (s *Server) handleOwnerTokenListAPI(w http.ResponseWriter, r *http.Request)
 			linked = append(linked, apiItem)
 		}
 	}
+	if primary == nil && identity.Kind == "operator" {
+		last4 := ""
+		if token := strings.TrimSpace(s.config.Server.Token); len(token) >= 4 {
+			last4 = token[len(token)-4:]
+		}
+		primary = &ownerTokenAPIItem{Kind: "primary", Scope: "global", TokenMasked: "adm_••••" + last4, Status: "active"}
+	}
 	if primary == nil {
 		s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Primary owner token metadata is unavailable.")
 		return
@@ -1476,7 +1529,7 @@ type ownerTokenAPIItem struct {
 	Kind        string  `json:"kind"`
 	Scope       string  `json:"scope"`
 	TokenMasked string  `json:"token_masked"`
-	CreatedAt   string  `json:"created_at"`
+	CreatedAt   string  `json:"created_at,omitempty"`
 	LastUsedAt  *string `json:"last_used_at"`
 	ExpiresAt   *string `json:"expires_at"`
 	Status      string  `json:"status"`
@@ -1635,7 +1688,7 @@ func (s *Server) handleOwnerTokenCreateLinkedAPI(w http.ResponseWriter, r *http.
 		s.ownerTokenUnauthorized(w, r)
 		return
 	}
-	if identity.Kind != "primary" {
+	if !canManageOwnerTokens(identity) {
 		s.ownerTokenForbidden(w, r)
 		return
 	}
@@ -1661,7 +1714,7 @@ func (s *Server) handleOwnerTokenCreateLinkedAPI(w http.ResponseWriter, r *http.
 		s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Unable to create linked token.")
 		return
 	}
-	s.logOwnerTokenEvent("created", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r))
+	s.logOwnerTokenEventAs("created", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r), ownerTokenAuditActor(identity, "api"))
 	w.Header().Set("Cache-Control", "no-store")
 	id, err := s.ownerTokenIDByRaw(token)
 	if err != nil {
@@ -1696,7 +1749,7 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 		s.ownerTokenUnauthorized(w, r)
 		return
 	}
-	if identity.Kind != "primary" {
+	if !canManageOwnerTokens(identity) {
 		s.ownerTokenForbidden(w, r)
 		return
 	}
@@ -1726,7 +1779,7 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 			s.writeErrorJSON(w, r, http.StatusNotFound, "NOT_FOUND", "Token not found.")
 			return
 		}
-		s.logOwnerTokenEvent("revealed", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r))
+		s.logOwnerTokenEventAs("revealed", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r), ownerTokenAuditActor(identity, "api"))
 		w.Header().Set("Cache-Control", "no-store")
 		item, err := s.ownerTokenAPIItemByID(identity.Owner, id, token)
 		if err != nil {
@@ -1740,7 +1793,7 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 			s.writeErrorJSON(w, r, http.StatusNotFound, "NOT_FOUND", "Token not found.")
 			return
 		}
-		s.logOwnerTokenEvent("rotated", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r))
+		s.logOwnerTokenEventAs("rotated", identity.Owner, tokenDisplayPrefix(token), "api", realIP(r), ownerTokenAuditActor(identity, "api"))
 		w.Header().Set("Cache-Control", "no-store")
 		item, err := s.ownerTokenAPIItemByID(identity.Owner, id, token)
 		if err != nil {
@@ -1757,6 +1810,9 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 			s.writeErrorJSON(w, r, http.StatusNotFound, "NOT_FOUND", "Token not found.")
 			return
 		}
+		if prefix, err := s.ownerTokenPrefixByID(identity.Owner, id); err == nil {
+			s.logOwnerTokenEventAs("updated", identity.Owner, prefix, "api", realIP(r), ownerTokenAuditActor(identity, "api"))
+		}
 		item, err := s.ownerTokenAPIItemByID(identity.Owner, id, "")
 		if err != nil {
 			s.writeErrorJSON(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Unable to load linked token metadata.")
@@ -1769,7 +1825,7 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 			s.writeErrorJSON(w, r, http.StatusNotFound, "NOT_FOUND", "Token not found.")
 			return
 		}
-		writeOwnerTokenAuditEntry(s.auditLogger, "revoked", identity.Owner, prefix, "token", 1, 0, "api", auditActor("api", identity.Owner), realIP(r))
+		writeOwnerTokenAuditEntry(s.auditLogger, "revoked", identity.Owner, prefix, "token", 1, 0, "api", ownerTokenAuditActor(identity, "api"), realIP(r))
 		s.respondItem(w, http.StatusOK, map[string]string{"id": id, "status": "revoked"})
 	default:
 		s.writeErrorJSON(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Unsupported token action.")
@@ -1813,14 +1869,21 @@ func (s *Server) handleOwnerTokenRestoreWeb(w http.ResponseWriter, r *http.Reque
 	}
 	token := strings.TrimSpace(r.FormValue("token"))
 	ownerID, kind, ok := s.validateOwnerToken(token)
-	if !ok || kind != "primary" {
+	if !ok || (kind != "primary" && kind != "operator") {
 		if s.rateLimiter != nil && !s.enforceOwnerTokenBucket(w, r, "auth_failures", s.rateLimiter.authFailures) {
 			return
 		}
 		s.ownerTokenBadInput(w, r)
 		return
 	}
-	if current, _, currentOK := s.ownerTokenFromCookie(r); currentOK && current.Owner != ownerID {
+	if kind == "operator" {
+		s.setOwnerCookie(w, r, token)
+		s.setOwnerTokenNoticeCookie(w, "restored", false)
+		s.logOwnerTokenEvent("restored", ownerID, tokenDisplayPrefix(token), "web", realIP(r))
+		http.Redirect(w, r, "/server/preferences/tokens#primary", http.StatusSeeOther)
+		return
+	}
+	if current, _, currentOK := s.ownerTokenFromCookie(r); currentOK && current.Kind != "operator" && current.Owner != ownerID {
 		moved, linkedCount, tokensMoved, mergeErr := s.mergeOwnerTokenOwners(current.Owner, ownerID)
 		if mergeErr != nil {
 			if errors.Is(mergeErr, errOwnerTokenMergeLimit) {
@@ -2070,7 +2133,7 @@ func (s *Server) handleOwnerTokenCreateLinkedWeb(w http.ResponseWriter, r *http.
 		s.renderErrorPage(w, r, http.StatusUnauthorized)
 		return
 	}
-	if identity.Kind != "primary" {
+	if !canManageOwnerTokens(identity) {
 		s.renderErrorPage(w, r, http.StatusForbidden)
 		return
 	}
@@ -2093,7 +2156,7 @@ func (s *Server) handleOwnerTokenCreateLinkedWeb(w http.ResponseWriter, r *http.
 		s.renderErrorPage(w, r, http.StatusInternalServerError)
 		return
 	}
-	s.logOwnerTokenEvent("created", identity.Owner, tokenDisplayPrefix(token), "web", realIP(r))
+	s.logOwnerTokenEventAs("created", identity.Owner, tokenDisplayPrefix(token), "web", realIP(r), ownerTokenAuditActor(identity, "web"))
 	id, err := s.ownerTokenIDByRaw(token)
 	if err != nil {
 		s.renderErrorPage(w, r, http.StatusInternalServerError)
@@ -2118,7 +2181,7 @@ func (s *Server) handleOwnerTokenLinkedActionWeb(w http.ResponseWriter, r *http.
 		s.renderErrorPage(w, r, http.StatusUnauthorized)
 		return
 	}
-	if identity.Kind != "primary" {
+	if !canManageOwnerTokens(identity) {
 		s.renderErrorPage(w, r, http.StatusForbidden)
 		return
 	}
@@ -2145,7 +2208,7 @@ func (s *Server) handleOwnerTokenLinkedActionWeb(w http.ResponseWriter, r *http.
 			s.renderErrorPage(w, r, http.StatusInternalServerError)
 			return
 		}
-		s.logOwnerTokenEvent("revealed", identity.Owner, prefix, "web", realIP(r))
+		s.logOwnerTokenEventAs("revealed", identity.Owner, prefix, "web", realIP(r), ownerTokenAuditActor(identity, "web"))
 		s.setOwnerTokenViewCookie(w, id, false)
 		s.setOwnerTokenNoticeCookie(w, "revealed", false)
 		http.Redirect(w, r, "/server/preferences/tokens#token-"+id, http.StatusSeeOther)
@@ -2155,7 +2218,7 @@ func (s *Server) handleOwnerTokenLinkedActionWeb(w http.ResponseWriter, r *http.
 			s.renderErrorPage(w, r, http.StatusNotFound)
 			return
 		}
-		s.logOwnerTokenEvent("rotated", identity.Owner, tokenDisplayPrefix(token), "web", realIP(r))
+		s.logOwnerTokenEventAs("rotated", identity.Owner, tokenDisplayPrefix(token), "web", realIP(r), ownerTokenAuditActor(identity, "web"))
 		s.setOwnerTokenViewCookie(w, id, false)
 		s.setOwnerTokenNoticeCookie(w, "rotated", false)
 		http.Redirect(w, r, "/server/preferences/tokens#token-"+id, http.StatusSeeOther)
@@ -2173,6 +2236,9 @@ func (s *Server) handleOwnerTokenLinkedActionWeb(w http.ResponseWriter, r *http.
 			s.renderErrorPage(w, r, http.StatusNotFound)
 			return
 		}
+		if prefix, err := s.ownerTokenPrefixByID(identity.Owner, id); err == nil {
+			s.logOwnerTokenEventAs("updated", identity.Owner, prefix, "web", realIP(r), ownerTokenAuditActor(identity, "web"))
+		}
 		s.setOwnerTokenNoticeCookie(w, "updated", false)
 		http.Redirect(w, r, "/server/preferences/tokens#token-"+id, http.StatusSeeOther)
 	case strings.HasSuffix(r.URL.Path, "/revoke"):
@@ -2181,7 +2247,7 @@ func (s *Server) handleOwnerTokenLinkedActionWeb(w http.ResponseWriter, r *http.
 			s.renderErrorPage(w, r, http.StatusNotFound)
 			return
 		}
-		writeOwnerTokenAuditEntry(s.auditLogger, "revoked", identity.Owner, prefix, "token", 1, 0, "web", auditActor("web", identity.Owner), realIP(r))
+		writeOwnerTokenAuditEntry(s.auditLogger, "revoked", identity.Owner, prefix, "token", 1, 0, "web", ownerTokenAuditActor(identity, "web"), realIP(r))
 		s.setOwnerTokenNoticeCookie(w, "revoked", false)
 		http.Redirect(w, r, "/server/preferences/tokens#token-"+id, http.StatusSeeOther)
 	default:

@@ -1,5 +1,5 @@
 # Automated test compose only. Copy this file to a unique temp directory before use; never run it from the repository root because relative volumes resolve from the working directory.
-name: airports
+name: ${TEST_RUN_NAME:?set by the test script}
 
 x-logging: &default-logging
   options:
@@ -10,7 +10,7 @@ x-logging: &default-logging
 services:
   airports:
     image: ghcr.io/apimgr/airports:devel
-    container_name: airports-app
+    container_name: ${TEST_RUN_NAME:?set by the test script}-app
     pull_policy: always
     hostname: airports
     restart: "no"
@@ -25,7 +25,7 @@ services:
       - ./volumes/config:/config:z
       - ./volumes/data:/data:z
     ports:
-      - "${HOST_BIND_ADDRESS:-172.17.0.1}:${TEST_PORT:-64581}:80"
+      - "${HOST_BIND_ADDRESS:-172.17.0.1}:${TEST_HOST_PORT:?set by the test script}:80"
     healthcheck:
       test: ["CMD", "/usr/local/bin/airports", "--status"]
       interval: 10s
@@ -40,7 +40,7 @@ services:
 
   airports-cache:
     image: valkey/valkey:alpine
-    container_name: airports-cache
+    container_name: ${TEST_RUN_NAME:?set by the test script}-cache
     pull_policy: always
     restart: "no"
     logging: *default-logging
@@ -57,5 +57,5 @@ services:
 
 networks:
   airports:
-    name: airports
+    name: ${TEST_RUN_NAME:?set by the test script}
     external: false

@@ -1,42 +1,37 @@
 {{define "content"}}
-<div class="page-header">
-    <h1 class="page-title">🔍 {{t "search.title"}}</h1>
-    <p>{{t "search.subtitle"}}</p>
-</div>
+<div class="container container-lg stack">
+    <header class="page-header">
+        <h1 class="page-title">{{t "search.title"}}</h1>
+        <p class="page-lead">{{t "search.subtitle"}}</p>
+    </header>
 
-<form method="get" action="{{path "/airports/search"}}" class="search-container" data-js-action="submit-search">
-    <div class="search-box">
-        <label class="form-group-label" for="search-input">{{t "search.title"}}</label>
-        <input class="input search-box-input" type="text" id="search-input" name="q" placeholder="{{t "search.placeholder"}}"
-               value="{{.Query}}">
-        <button class="btn btn-primary search-box-submit" type="submit">{{t "common.search"}}</button>
-    </div>
-
-    <div class="search-filters">
-        <label class="check">
-            <input class="check-box" type="checkbox" id="filter-iata" checked> <span class="check-label">{{t "search.filter_iata"}}</span>
-        </label>
-        <label class="form-group-label" for="limit">
-            {{t "search.results_per_page"}}
-            <select class="input search-filter-input" id="limit" name="limit" data-js-action="limit-change">
-                <option value="10" {{if eq .Limit 10}}selected{{end}}>10</option>
-                <option value="25" {{if or (eq .Limit 25) (not .Limit)}}selected{{end}}>25</option>
-                <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>
-                <option value="100" {{if eq .Limit 100}}selected{{end}}>100</option>
-            </select>
-        </label>
-    </div>
-</form>
-
-<div id="search-results">
-    {{if .Results}}
-        <div class="results-info">
-            {{if .Query}}{{tf "search.results_found_for" "count" (len .Results) "query" .Query}}{{else}}{{tf "search.results_found" "count" (len .Results)}}{{end}}
+    <form method="get" role="search" action="{{path "/airports/search"}}" class="search-form" data-js-action="submit-search">
+        <div class="search-form-row">
+            <label class="visually-hidden" for="search-q">{{t "search.title"}}</label>
+            <input class="input" type="search" id="search-q" name="q" placeholder="{{t "search.placeholder"}}" value="{{.Query}}">
+            <button class="btn btn-primary" type="submit">{{t "common.search"}}</button>
         </div>
+        <div class="filter-bar">
+            <div class="filter-bar-field">
+                <label class="form-group-label" for="search-limit">{{t "search.results_per_page"}}</label>
+                <select class="input input-sm" id="search-limit" name="limit" data-js-action="limit-change">
+                    <option value="10" {{if eq .Limit 10}}selected{{end}}>10</option>
+                    <option value="25" {{if or (eq .Limit 25) (not .Limit)}}selected{{end}}>25</option>
+                    <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>
+                    <option value="100" {{if eq .Limit 100}}selected{{end}}>100</option>
+                </select>
+            </div>
+        </div>
+    </form>
 
+    <div id="search-results">
+        {{if .Results}}
+        <p class="text-muted" role="status">
+            {{if .Query}}{{tf "search.results_found_for" "count" .Total "query" .Query}}{{else}}{{tf "search.results_found" "count" .Total}}{{end}}
+        </p>
         <section class="airport-map" hidden data-map-points="{{.MapJSON}}" data-map-error="{{t "airport.map_unavailable"}}" aria-label="{{t "airport.map_heading"}}">
             <div class="map-toolbar">
-                <h3 class="map-heading">{{t "airport.map_heading"}}</h3>
+                <h2 class="map-heading">{{t "airport.map_heading"}}</h2>
                 <div class="map-zoom-controls">
                     <button class="btn btn-secondary map-control" type="button" data-map-zoom="1" aria-label="{{t "airport.zoom_in"}}">+</button>
                     <button class="btn btn-secondary map-control" type="button" data-map-zoom="-1" aria-label="{{t "airport.zoom_out"}}">−</button>
@@ -45,49 +40,55 @@
             <div class="map-canvas" role="region" aria-label="{{t "airport.map_heading"}}"></div>
             <p class="map-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
         </section>
-        <div class="results-grid">
+        <div class="table-wrapper">
+            <table class="data-table">
+                <caption>{{t "airport.map_heading"}}</caption>
+                <thead><tr><th class="data-table-heading" scope="col">{{t "airport.icao_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.latitude_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.longitude_label"}}</th><th class="data-table-heading" scope="col">{{t "airport.view_on_map"}}</th></tr></thead>
+                <tbody>
+                    {{range .Results}}
+                    <tr><td class="data-table-cell"><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}</a></td><td class="data-table-cell">{{printf "%.6f" .Lat}}</td><td class="data-table-cell">{{printf "%.6f" .Lon}}</td><td class="data-table-cell"><a href="https://www.openstreetmap.org/?mlat={{.Lat}}&amp;mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a></td></tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+        <ol class="result-list result-list--grid">
             {{range .Results}}
-            <div class="airport-card">
+            <li class="result-item">
                 <div class="airport-header">
-                    <h3 class="airport-header-title"><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3>
+                    <a class="result-title airport-header-title" href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a>
                     <span class="badge badge-neutral">{{.Country}}</span>
                 </div>
-                <div class="airport-name">{{.Name}}</div>
-                <div class="text-muted">{{t "airport.type_label"}}: {{.Type}}</div>
-                <div class="airport-location">
-                    📍 {{.City}}{{if .State}}, {{.State}}{{end}}
+                <p class="airport-name">{{.Name}}</p>
+                <p class="result-meta">{{t "airport.type_label"}}: {{.Type}} · {{.City}}{{if .State}}, {{.State}}{{end}} · {{.Elevation}} ft</p>
+                <div class="result-actions">
+                    <a class="btn btn-secondary btn-sm" href="https://www.openstreetmap.org/?mlat={{.Lat}}&amp;mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a>
                 </div>
-                <div class="airport-details">
-                    <span>{{.Elevation}} ft</span>
-                    <a href="https://www.openstreetmap.org/?mlat={{.Lat}}&mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a>
-                </div>
-                <div class="table-wrapper">
-                    <table class="data-table">
-                        <thead><tr><th class="data-table-heading" scope="col">{{t "geoip.latitude_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.longitude_label"}}</th></tr></thead>
-                        <tbody><tr><td class="data-table-cell">{{printf "%.4f" .Lat}}</td><td class="data-table-cell">{{printf "%.4f" .Lon}}</td></tr></tbody>
-                    </table>
-                </div>
-            </div>
+            </li>
             {{end}}
+        </ol>
+        {{if gt .Pages 1}}
+        <nav class="pagination" aria-label="{{t "search.title"}}">
+            {{if .HasPrevious}}<a class="pagination-link" href="{{path .PreviousURL}}" rel="prev">{{t "common.previous"}}</a>{{else}}<span class="pagination-link" aria-disabled="true">{{t "common.previous"}}</span>{{end}}
+            {{range .PageLinks}}
+                {{if .Gap}}<span class="pagination-ellipsis" aria-hidden="true">…</span>{{else if .Current}}<a class="pagination-link" href="{{path .URL}}" aria-current="page">{{.Number}}</a>{{else}}<a class="pagination-link" href="{{path .URL}}">{{.Number}}</a>{{end}}
+            {{end}}
+            {{if .HasNext}}<a class="pagination-link" href="{{path .NextURL}}" rel="next">{{t "common.next"}}</a>{{else}}<span class="pagination-link" aria-disabled="true">{{t "common.next"}}</span>{{end}}
+        </nav>
+        {{end}}
+        {{else if .Query}}
+        <div class="empty-state empty-state-lg">
+            <span class="empty-state-icon" aria-hidden="true">&#128269;</span>
+            <h2 class="empty-state-title">{{t "search.no_results_title"}}</h2>
+            <p class="empty-state-message"><span class="break-anywhere text-mono">{{.Query}}</span> · {{t "search.no_results_body"}}</p>
+            <a class="btn btn-secondary" href="{{path "/airports/search"}}">{{t "search.title"}}</a>
         </div>
-    {{else if .Query}}
+        {{else}}
         <div class="empty-state">
             <span class="empty-state-icon" aria-hidden="true">&#128269;</span>
-            <h3 class="empty-state-title">{{t "search.no_results_title"}}</h3>
-            <p class="empty-state-message">{{t "search.no_results_body"}}</p>
+            <h2 class="empty-state-title">{{t "search.examples_title"}}</h2>
+            <p class="empty-state-message">{{t "search.example_iata"}} · JFK; {{t "search.example_icao"}} · KJFK; {{t "search.example_city"}} · New York</p>
         </div>
-    {{else}}
-        <div class="search-help">
-            <h3>{{t "search.examples_title"}}</h3>
-            <ul>
-                <li><strong>JFK</strong> - {{t "search.example_iata"}}</li>
-                <li><strong>KJFK</strong> - {{t "search.example_icao"}}</li>
-                <li><strong>New York</strong> - {{t "search.example_city"}}</li>
-                <li><strong>Kennedy</strong> - {{t "search.example_name"}}</li>
-                <li><strong>International</strong> - {{t "search.example_keyword"}}</li>
-            </ul>
-        </div>
-    {{end}}
+        {{end}}
+    </div>
 </div>
-
 {{end}}

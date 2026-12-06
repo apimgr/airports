@@ -1,11 +1,11 @@
 {{define "content"}}
 <div class="page-header">
-    <h1 class="page-title">📍 {{t "nearby.title"}}</h1>
+    <h1 class="page-title">{{t "nearby.title"}}</h1>
     <p>{{t "nearby.subtitle"}}</p>
 </div>
 
 <div class="container container-md stack">
-    <form method="get" action="{{path "/airports/nearby"}}" class="section-card stack" data-js-action="submit-nearby">
+    <form method="get" role="search" action="{{path "/airports/nearby"}}" class="search-form" data-js-action="submit-nearby">
         <div class="grid">
             <div class="form-group">
                 <label class="form-group-label" for="latitude">{{t "nearby.latitude"}}</label>
@@ -46,7 +46,7 @@
     <div id="nearby-results">
         {{if .BBoxSearch}}
             {{if .BBoxResults}}
-                <div class="results-info">{{tf "search.results_found" "count" .BBoxTotal}}</div>
+                <p class="text-muted" role="status">{{tf "search.results_found" "count" .BBoxTotal}}</p>
                 <section class="airport-map" hidden data-map-points="{{.MapJSON}}" data-map-error="{{t "airport.map_unavailable"}}" aria-label="{{t "airport.map_heading"}}">
                     <div class="map-toolbar">
                         <h3>{{t "airport.map_heading"}}</h3>
@@ -58,32 +58,35 @@
                     <div class="map-canvas" role="region" aria-label="{{t "airport.map_heading"}}"></div>
                     <p class="map-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
                 </section>
-                <div class="results-grid">
-                    {{range .BBoxResults}}
-                    <article class="airport-card">
-                        <div class="airport-header"><h3><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3></div>
-                        <div class="airport-name">{{.Name}}</div>
-                        <div class="airport-location">{{.City}}, {{.Country}}</div>
-                        <div class="airport-details">
-                            <a href="https://www.openstreetmap.org/?mlat={{.Lat}}&mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a>
-                        </div>
-                        <div class="table-wrapper">
-                            <table class="data-table">
-                                <thead><tr><th class="data-table-heading" scope="col">{{t "geoip.latitude_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.longitude_label"}}</th></tr></thead>
-                                <tbody><tr><td class="data-table-cell">{{printf "%.4f" .Lat}}</td><td class="data-table-cell">{{printf "%.4f" .Lon}}</td></tr></tbody>
-                            </table>
-                        </div>
-                    </article>
-                    {{end}}
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <caption>{{t "airport.map_heading"}}</caption>
+                        <thead><tr><th class="data-table-heading" scope="col">{{t "airport.icao_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.latitude_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.longitude_label"}}</th><th class="data-table-heading" scope="col">{{t "airport.view_on_map"}}</th></tr></thead>
+                        <tbody>
+                            {{range .BBoxResults}}
+                            <tr><td class="data-table-cell"><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}</a></td><td class="data-table-cell">{{printf "%.6f" .Lat}}</td><td class="data-table-cell">{{printf "%.6f" .Lon}}</td><td class="data-table-cell"><a href="https://www.openstreetmap.org/?mlat={{.Lat}}&amp;mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a></td></tr>
+                            {{end}}
+                        </tbody>
+                    </table>
                 </div>
+                <ol class="result-list result-list--grid">
+                    {{range .BBoxResults}}
+                    <li class="result-item">
+                        <a class="result-title" href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a>
+                        <p class="result-desc">{{.Name}}</p>
+                        <p class="result-meta">{{.City}}, {{.Country}}</p>
+                        <div class="result-actions"><a class="btn btn-secondary btn-sm" href="https://www.openstreetmap.org/?mlat={{.Lat}}&amp;mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a></div>
+                    </li>
+                    {{end}}
+                </ol>
                 {{if gt .BBoxTotal .Limit}}<p>{{tf "search.showing_first" "shown" .Limit "total" .BBoxTotal}}</p>{{end}}
             {{else}}
-                <div class="results-info">{{t "search.no_results_title"}}</div>
+                <div class="empty-state"><span class="empty-state-icon" aria-hidden="true">&#128269;</span><h2 class="empty-state-title">{{t "search.no_results_title"}}</h2><p class="empty-state-message">{{.Lat}}, {{.Lon}} · {{t "search.no_results_body"}}</p><a class="btn btn-secondary" href="{{path "/airports/nearby"}}?lat={{.Lat}}&amp;lon={{.Lon}}&amp;radius=500">{{t "nearby.find_airports"}}</a></div>
             {{end}}
         {{else if .Airports}}
-            <div class="results-info">
+            <p class="text-muted" role="status">
                 {{tf "nearby.results_found" "count" (len .Airports) "radius" .DisplayRadius "unit" .RadiusUnit}}
-            </div>
+            </p>
 
             <section class="airport-map" hidden data-map-points="{{.MapJSON}}" data-map-error="{{t "airport.map_unavailable"}}" aria-label="{{t "airport.map_heading"}}">
                 <div class="map-toolbar">
@@ -97,33 +100,38 @@
                 <p class="map-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
             </section>
 
-            <div class="results-list">
+            <div class="table-wrapper">
+                <table class="data-table">
+                    <caption>{{t "airport.map_heading"}}</caption>
+                    <thead><tr><th class="data-table-heading" scope="col">{{t "airport.icao_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.latitude_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.longitude_label"}}</th><th class="data-table-heading" scope="col">{{t "airport.view_on_map"}}</th></tr></thead>
+                    <tbody>
+                        {{range .Airports}}
+                        <tr><td class="data-table-cell"><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}</a></td><td class="data-table-cell">{{printf "%.6f" .Lat}}</td><td class="data-table-cell">{{printf "%.6f" .Lon}}</td><td class="data-table-cell"><a href="https://www.openstreetmap.org/?mlat={{.Lat}}&amp;mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a></td></tr>
+                        {{end}}
+                    </tbody>
+                </table>
+            </div>
+
+            <ol class="result-list">
                 {{range .Airports}}
-                <article class="airport-result-card">
+                <li class="result-item">
                     <div class="airport-result-header">
-                        <div>
-                            <h3><a href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a></h3>
-                            <div class="airport-name">{{.Name}}</div>
-                        </div>
-                        <div class="badge badge-info">
+                        <div><a class="result-title" href="{{path (printf "/airports/%s" .ICAO)}}">{{.ICAO}}{{if .IATA}} / {{.IATA}}{{end}}</a><p class="result-desc airport-name">{{.Name}}</p></div>
+                        <span class="badge badge-info">
                             {{printf "%.2f" .Distance}} {{.DistanceUnit}}
-                        </div>
+                        </span>
                     </div>
-                    <div class="airport-result-details">
+                    <div class="result-meta airport-result-details">
                         <span>📍 {{.City}}, {{.Country}}</span>
                         <span>{{t "airport.type_label"}}: {{.Type}}</span>
                         <span>✈️ {{.Elevation}} ft</span>
                         <a href="https://www.openstreetmap.org/?mlat={{.Lat}}&mlon={{.Lon}}#map=12/{{.Lat}}/{{.Lon}}" target="_blank" rel="noopener">{{t "airport.view_on_map"}}</a>
                     </div>
-                    <div class="table-wrapper">
-                        <table class="data-table">
-                            <thead><tr><th class="data-table-heading" scope="col">{{t "geoip.latitude_label"}}</th><th class="data-table-heading" scope="col">{{t "geoip.longitude_label"}}</th></tr></thead>
-                            <tbody><tr><td class="data-table-cell">{{printf "%.4f" .Lat}}</td><td class="data-table-cell">{{printf "%.4f" .Lon}}</td></tr></tbody>
-                        </table>
-                    </div>
-                </article>
+                </li>
                 {{end}}
-            </div>
+            </ol>
+        {{else}}
+            <div class="empty-state"><span class="empty-state-icon" aria-hidden="true">&#128205;</span><h2 class="empty-state-title">{{t "nearby.find_airports"}}</h2><p class="empty-state-message">{{t "nearby.subtitle"}}</p><a class="btn btn-secondary" href="{{path "/airports"}}">{{t "airport_list.title"}}</a></div>
         {{end}}
     </div>
 </div>

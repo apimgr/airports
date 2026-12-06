@@ -10,9 +10,9 @@ Global airport information API — 48,069 small, medium, and large airports worl
 
 ## About
 
-Airports is a full-stack Go web application providing comprehensive global airport information. It serves data on 48,069 small, medium, and large airports — ICAO/IATA codes, names, city, country, coordinates, elevation, and type — through a versioned REST API, GraphQL endpoint, and a server-side rendered web UI. GeoIP integration detects the caller's location to surface nearby airports on the home page. All airport data is embedded in the binary at build time; GeoIP databases are downloaded on first run and auto-updated weekly. The application ships as a self-contained static binary; Tor and I2P integrations use their respective local daemons when available.
+Airports is a full-stack Go web application providing comprehensive global airport information. It serves data on 48,069 small, medium, and large airports — ICAO/IATA codes, names, city, country, coordinates, elevation, and type — through a versioned REST API, GraphQL endpoint, and a server-side rendered web UI. The homepage links to caller GeoIP lookup and airport search; the GeoIP page shows nearby airports when location data is available. All airport data is embedded in the binary at build time; GeoIP databases are downloaded on first run and auto-updated weekly. The application ships as a self-contained static binary; Tor and I2P integrations use their respective local daemons when available.
 
-**No login accounts or admin panel. Public airport-data and server-information reads are unauthenticated. Owner-token management uses the primary owner token; MCP uses linked owner tokens; metrics use per-service bearer tokens. The airport dataset remains read-only.**
+**No login accounts or separate admin interface. Public airport-data and server-information reads are unauthenticated. The operator token can be restored as the system owner's primary for moderation and linked-token management; ordinary owners manage their own tokens. MCP uses linked owner tokens, and metrics use per-service bearer tokens. The airport dataset remains read-only.**
 
 ## Features
 

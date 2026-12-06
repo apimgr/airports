@@ -3,34 +3,24 @@ package server
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"mime"
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
-const submitOnceTTL = 10 * time.Minute
+const submitOnceTTL = 5 * time.Second
 
 type submitOnceEntry struct {
-	fingerprint [sha256.Size]byte
-	done        chan struct{}
-	expires     time.Time
-	status      int
-	header      http.Header
-	body        []byte
-}
-
-type submitOnceStore struct {
-	mu      sync.Mutex
-	entries map[string]*submitOnceEntry
-	now     func() time.Time
-}
-
-func newSubmitOnceStore() *submitOnceStore {
-	return &submitOnceStore{entries: make(map[string]*submitOnceEntry), now: time.Now}
+	key     string
+	done    chan struct{}
+	expires time.Time
+	status  int
+	header  http.Header
+	body    []byte
 }
 
 func (s *Server) submitOnceMiddleware(next http.Handler) http.Handler {
@@ -39,27 +29,12 @@ func (s *Server) submitOnceMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		var parseErr error
-		if mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mediaType == "multipart/form-data" {
-			parseErr = r.ParseMultipartForm(32 << 20)
-		} else {
-			parseErr = r.ParseForm()
+		parseErr := parseSubmittedForm(r)
+		if r.MultipartForm != nil {
+			defer func() { _ = r.MultipartForm.RemoveAll() }()
 		}
 		if parseErr != nil {
-			if r.MultipartForm != nil {
-				_ = r.MultipartForm.RemoveAll()
-			}
 			http.Error(w, "Invalid form submission", http.StatusBadRequest)
-			return
-		}
-		ids := r.PostForm["submit_id"]
-		if len(ids) != 1 {
-			http.Error(w, "Invalid or missing submission identifier", http.StatusBadRequest)
-			return
-		}
-		id := ids[0]
-		if len(id) != 43 || strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" {
-			http.Error(w, "Invalid or missing submission identifier", http.StatusBadRequest)
 			return
 		}
 		fingerprint, err := submitFingerprint(r)
@@ -67,46 +42,46 @@ func (s *Server) submitOnceMiddleware(next http.Handler) http.Handler {
 			http.Error(w, "Unable to validate form submission", http.StatusBadRequest)
 			return
 		}
-		entry, first, conflict := s.submitOnceClaim(id, fingerprint)
-		if conflict {
-			http.Error(w, "Submission identifier was already used for another request", http.StatusConflict)
-			return
-		}
+		key := submitOnceKey(r, fingerprint)
+		entry, first := s.submitOnceClaim(key)
 		if !first {
 			select {
 			case <-entry.done:
-				replaySubmitResponse(w, entry)
+				replaySubmitResponse(w, entry.status, entry.header, entry.body)
 			case <-r.Context().Done():
-				http.Error(w, "Submission is still processing", http.StatusServiceUnavailable)
+				return
 			}
 			return
-		}
-		if r.MultipartForm != nil {
-			defer func() { _ = r.MultipartForm.RemoveAll() }()
 		}
 		recorder := newSubmitResponseWriter()
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				entry.status = http.StatusInternalServerError
-				entry.header = make(http.Header)
-				entry.header.Set("Content-Type", "text/plain; charset=utf-8")
-				entry.body = []byte("Internal Server Error\n")
-				entry.expires = s.submitOnceNow().Add(submitOnceTTL)
-				close(entry.done)
+				recorder.status = http.StatusInternalServerError
+				recorder.header = make(http.Header)
+				recorder.header.Set("Content-Type", "text/plain; charset=utf-8")
+				recorder.body.Reset()
+				recorder.body.WriteString("Internal Server Error\n")
+				s.submitOnceComplete(entry, recorder)
 				panic(recovered)
 			}
 		}()
 		next.ServeHTTP(recorder, r)
-		if recorder.status == 0 {
-			recorder.status = http.StatusOK
-		}
-		entry.status = recorder.status
-		entry.header = recorder.header.Clone()
-		entry.body = append([]byte(nil), recorder.body.Bytes()...)
-		entry.expires = s.submitOnceNow().Add(submitOnceTTL)
-		close(entry.done)
-		replaySubmitResponse(w, entry)
+		s.submitOnceComplete(entry, recorder)
+		replaySubmitResponse(w, entry.status, entry.header, entry.body)
 	})
+}
+
+func parseSubmittedForm(r *http.Request) error {
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaType == "multipart/form-data" {
+		return r.ParseMultipartForm(32 << 20)
+	}
+	return r.ParseForm()
+}
+
+func isFormContentType(value string) bool {
+	mediaType, _, err := mime.ParseMediaType(value)
+	return err == nil && (mediaType == "application/x-www-form-urlencoded" || mediaType == "multipart/form-data")
 }
 
 func submitFingerprint(r *http.Request) ([sha256.Size]byte, error) {
@@ -140,44 +115,60 @@ func submitFingerprint(r *http.Request) ([sha256.Size]byte, error) {
 	return fingerprint, nil
 }
 
-func isFormContentType(value string) bool {
-	mediaType, _, err := mime.ParseMediaType(value)
-	return err == nil && (mediaType == "application/x-www-form-urlencoded" || mediaType == "multipart/form-data")
+func submitOnceKey(r *http.Request, fingerprint [sha256.Size]byte) string {
+	identity := ""
+	for _, cookie := range r.Cookies() {
+		name := strings.ToLower(cookie.Name)
+		if cookie.Value != "" && (strings.Contains(name, "session") || strings.Contains(name, "owner")) {
+			identity = cookie.Name + "=" + cookie.Value
+			break
+		}
+	}
+	if identity == "" {
+		identity = getClientIP(r)
+	}
+	sum := sha256.Sum256([]byte(identity + "\x00" + r.Method + "\x00" + r.URL.Path + "\x00" + hex.EncodeToString(fingerprint[:])))
+	return hex.EncodeToString(sum[:])
 }
 
-func (s *Server) submitOnceClaim(id string, fingerprint [sha256.Size]byte) (*submitOnceEntry, bool, bool) {
+func (s *Server) submitOnceClaim(key string) (*submitOnceEntry, bool) {
+	s.submitOnceMu.Lock()
+	defer s.submitOnceMu.Unlock()
 	if s.submitOnce == nil {
-		s.submitOnce = newSubmitOnceStore()
+		s.submitOnce = make(map[string]*submitOnceEntry)
 	}
-	store := s.submitOnce
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	now := store.now()
-	for key, entry := range store.entries {
-		select {
-		case <-entry.done:
-			if !entry.expires.After(now) {
-				delete(store.entries, key)
-			}
-		default:
+	now := time.Now()
+	for existingKey, existing := range s.submitOnce {
+		if !existing.expires.IsZero() && !now.Before(existing.expires) {
+			delete(s.submitOnce, existingKey)
 		}
 	}
-	if entry, ok := store.entries[id]; ok {
-		if entry.fingerprint != fingerprint {
-			return nil, false, true
-		}
-		return entry, false, false
+	if entry := s.submitOnce[key]; entry != nil {
+		return entry, false
 	}
-	entry := &submitOnceEntry{fingerprint: fingerprint, done: make(chan struct{})}
-	store.entries[id] = entry
-	return entry, true, false
+	entry := &submitOnceEntry{key: key, done: make(chan struct{})}
+	s.submitOnce[key] = entry
+	return entry, true
 }
 
-func (s *Server) submitOnceNow() time.Time {
-	if s.submitOnce != nil && s.submitOnce.now != nil {
-		return s.submitOnce.now()
+func (s *Server) submitOnceComplete(entry *submitOnceEntry, recorder *submitResponseWriter) {
+	s.submitOnceMu.Lock()
+	defer s.submitOnceMu.Unlock()
+	if recorder.status == 0 {
+		recorder.status = http.StatusOK
 	}
-	return time.Now()
+	entry.status = recorder.status
+	entry.header = recorder.header.Clone()
+	entry.body = append([]byte(nil), recorder.body.Bytes()...)
+	entry.expires = time.Now().Add(submitOnceTTL)
+	close(entry.done)
+	time.AfterFunc(submitOnceTTL, func() {
+		s.submitOnceMu.Lock()
+		defer s.submitOnceMu.Unlock()
+		if s.submitOnce[entry.key] == entry {
+			delete(s.submitOnce, entry.key)
+		}
+	})
 }
 
 type submitResponseWriter struct {
@@ -205,15 +196,13 @@ func (w *submitResponseWriter) Write(data []byte) (int, error) {
 	return w.body.Write(data)
 }
 
-func replaySubmitResponse(w http.ResponseWriter, entry *submitOnceEntry) {
-	for key := range w.Header() {
+func replaySubmitResponse(w http.ResponseWriter, status int, headers http.Header, body []byte) {
+	for key, values := range headers {
 		w.Header().Del(key)
-	}
-	for key, values := range entry.header {
 		for _, value := range values {
 			w.Header().Add(key, value)
 		}
 	}
-	w.WriteHeader(entry.status)
-	_, _ = w.Write(entry.body)
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }

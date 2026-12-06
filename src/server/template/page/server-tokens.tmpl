@@ -37,6 +37,10 @@
         <section class="section-card owner-token-card" id="primary" aria-labelledby="owner-token-primary-heading">
             <h2 id="owner-token-primary-heading">{{t "owner_tokens.primary_label"}}</h2>
             <span class="badge {{if eq .Status "active"}}badge-ok{{else}}badge-neutral{{end}}">{{t (printf "owner_tokens.status_%s" .Status)}}</span>
+            {{if $.OperatorActive}}
+            <code class="copy-value">{{.Masked}}</code>
+            <p>{{tf "owner_tokens.full_access" "resources" $.ResourceLabelPlural}}</p>
+            {{else}}
             {{if and $.RevealToken (eq $.RevealID .ID)}}
             <p>{{t "owner_tokens.shown_once"}}</p>
             <code class="copy-value">{{$.RevealToken}}</code>
@@ -55,6 +59,7 @@
                 <p>{{t "owner_tokens.rotate_confirmation"}}</p>
                 <form method="post" action="{{path "/server/preferences/token/rotate"}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "owner_tokens.rotate"}}</button><button class="btn btn-secondary" type="button" popovertarget="owner-primary-rotate-confirm" popovertargetaction="hide">{{t "common.cancel"}}</button></form>
             </div>
+            {{end}}
         </section>
         {{end}}
         {{end}}
@@ -154,7 +159,9 @@
             <button class="btn btn-danger" type="button" popovertarget="owner-token-forget-confirm">{{t "owner_tokens.forget"}}</button>
             <details>
                 <summary>{{t "owner_tokens.restore_title"}}</summary>
+                {{if not $.OperatorActive}}
                 <p>{{t "owner_tokens.restore_merge_hint"}}</p>
+                {{end}}
                 <form method="post" action="{{path "/server/preferences/token/restore"}}">
                     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                     <div class="form-group"><label class="form-group-label" for="owner-token-restore-saved">{{t "owner_tokens.primary_label"}}</label><input class="input" id="owner-token-restore-saved" name="token" type="password" autocomplete="off" required></div>
@@ -163,6 +170,7 @@
             </details>
             <div id="owner-token-forget-confirm" class="modal" popover><p>{{t "owner_tokens.forget_confirmation"}}</p><form method="post" action="{{path "/server/preferences/token/forget"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "owner_tokens.forget"}}</button><button class="btn btn-secondary" type="button" popovertarget="owner-token-forget-confirm" popovertargetaction="hide">{{t "common.cancel"}}</button></form></div>
         </section>
+        {{if not .OperatorActive}}
         <section class="section-card owner-token-card" aria-labelledby="owner-token-revoke-primary-heading">
             <h2 id="owner-token-revoke-primary-heading">{{t "owner_tokens.revoke_primary_title"}}</h2>
             <p>{{tf "owner_tokens.revoke_primary_counts" "linked" .LinkedCount "resources" .ResourceCount "resource_label" .ResourceLabelPlural}}</p>
@@ -179,6 +187,7 @@
                 </form>
             </div>
         </section>
+        {{end}}
     </div>
     {{end}}
 </div>

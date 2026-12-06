@@ -343,7 +343,7 @@ func (s *Server) applyPreferenceValues(w http.ResponseWriter, r *http.Request, v
 	if len(keys) > 32 {
 		keys = keys[:32]
 	}
-	control := map[string]bool{"csrf_token": true, "submit_id": true, "code": true, "redirect": true, "action": true, "consent_form": true, "consent_preferences": true, "consent_analytics": true, "ccpa_opt_out": true}
+	control := map[string]bool{"csrf_token": true, "code": true, "redirect": true, "action": true, "consent_form": true, "consent_preferences": true, "consent_analytics": true, "ccpa_opt_out": true}
 	var applied, ignored []string
 	for _, key := range keys {
 		if control[key] {

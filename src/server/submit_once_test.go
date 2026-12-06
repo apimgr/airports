@@ -3,140 +3,130 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestInjectSubmitIDsAddsUniqueIdentifiersToPostForms(t *testing.T) {
-	input := []byte(`<form method="post" action="/one"></form><form method='post' action='/two'></form><form method="get"></form>`)
-	output, err := injectSubmitIDs(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Count(string(output), `name="submit_id"`); got != 2 {
-		t.Fatalf("injected %d submission identifiers, want 2: %s", got, output)
-	}
-	first := postFormOpenTagPattern.FindIndex(output)
-	if first == nil {
-		t.Fatal("POST form disappeared")
-	}
-	values := strings.Split(string(output), `name="submit_id" value="`)
-	if len(values) != 3 {
-		t.Fatalf("submission identifiers = %d, want 2", len(values)-1)
-	}
-	firstID := strings.SplitN(values[1], `"`, 2)[0]
-	secondID := strings.SplitN(values[2], `"`, 2)[0]
-	if len(firstID) != 43 || len(secondID) != 43 || firstID == secondID {
-		t.Fatalf("submission identifiers are not distinct random tokens: %q %q", firstID, secondID)
-	}
-}
-
-func TestRenderedServerPagesIssueSubmissionIDs(t *testing.T) {
-	server := newTestServer(t)
-	request := httptest.NewRequest(http.MethodGet, "/server/about", nil)
-	response := httptest.NewRecorder()
-	server.renderTemplate(response, request, "server_about", map[string]interface{}{})
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `name="submit_id" value="`) {
-		t.Fatalf("rendered page did not issue submission identifiers: status=%d", response.Code)
-	}
-}
-
-func TestSubmitOnceReplaysResultWithoutRepeatingAction(t *testing.T) {
-	server := newTestServer(t)
+func TestSubmitOnceDuplicateWaitsAndReplaysResponse(t *testing.T) {
+	server := &Server{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
 	var actions atomic.Int32
-	handler := server.csrfMiddleware(server.submitOnceMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := server.submitOnceMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		actions.Add(1)
+		startOnce.Do(func() { close(started) })
+		<-release
 		http.Redirect(w, httptest.NewRequest(http.MethodGet, "/done", nil), "/done", http.StatusSeeOther)
-	})))
-	token := "csrf-form-token"
-	requestBody := url.Values{"csrf_token": {token}, "submit_id": {strings.Repeat("a", 43)}, "value": {"first"}}.Encode()
-	responses := make([]*httptest.ResponseRecorder, 2)
-	for index := range responses {
-		request := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader(requestBody))
+	}))
+	post := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader("value=same"))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		request.AddCookie(&http.Cookie{Name: "csrf_token", Value: token})
-		responses[index] = httptest.NewRecorder()
-		handler.ServeHTTP(responses[index], request)
+		request.AddCookie(&http.Cookie{Name: "session", Value: "browser-session"})
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
 	}
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { firstDone <- post() }()
+	<-started
+	secondDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { secondDone <- post() }()
+	time.Sleep(25 * time.Millisecond)
+	close(release)
+	first, second := <-firstDone, <-secondDone
 	if actions.Load() != 1 {
-		t.Fatalf("state-changing action ran %d times, want once", actions.Load())
+		t.Fatalf("action ran %d times, want once", actions.Load())
 	}
-	if responses[0].Code != http.StatusSeeOther || responses[1].Code != responses[0].Code || responses[1].Header().Get("Location") != responses[0].Header().Get("Location") || responses[1].Body.String() != responses[0].Body.String() {
-		t.Fatalf("duplicate response differed: first=(%d,%q,%q) second=(%d,%q,%q)", responses[0].Code, responses[0].Header().Get("Location"), responses[0].Body.String(), responses[1].Code, responses[1].Header().Get("Location"), responses[1].Body.String())
-	}
-	changedBody := url.Values{"csrf_token": {token}, "submit_id": {strings.Repeat("a", 43)}, "value": {"different"}}.Encode()
-	conflict := httptest.NewRecorder()
-	conflictRequest := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader(changedBody))
-	conflictRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	conflictRequest.AddCookie(&http.Cookie{Name: "csrf_token", Value: token})
-	handler.ServeHTTP(conflict, conflictRequest)
-	if conflict.Code != http.StatusConflict || actions.Load() != 1 {
-		t.Fatalf("reused identifier response=(%d), action count=%d; want conflict without rerunning", conflict.Code, actions.Load())
+	if first.Code != http.StatusSeeOther || second.Code != first.Code || second.Header().Get("Location") != "/done" || second.Body.String() != first.Body.String() {
+		t.Fatalf("duplicate response differed: first=(%d,%q,%q) second=(%d,%q,%q)", first.Code, first.Header().Get("Location"), first.Body.String(), second.Code, second.Header().Get("Location"), second.Body.String())
 	}
 }
 
-func TestSubmitOnceExpiresAfterTenMinutes(t *testing.T) {
-	now := time.Now()
-	store := newSubmitOnceStore()
-	store.now = func() time.Time { return now }
-	server := &Server{submitOnce: store}
+func TestSubmitOnceSeparatesSessionsAndBody(t *testing.T) {
+	server := &Server{}
 	var actions atomic.Int32
 	handler := server.submitOnceMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		actions.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	body := url.Values{"submit_id": {strings.Repeat("b", 43)}}.Encode()
-	post := func() {
+	post := func(session, body string) {
 		request := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		request.AddCookie(&http.Cookie{Name: "session", Value: session})
 		handler.ServeHTTP(httptest.NewRecorder(), request)
 	}
-	post()
-	now = now.Add(submitOnceTTL + time.Second)
-	post()
-	if actions.Load() != 2 {
-		t.Fatalf("action count after expiry = %d, want 2", actions.Load())
+	post("one", "value=first")
+	post("one", "value=different")
+	post("two", "value=first")
+	if actions.Load() != 3 {
+		t.Fatalf("action ran %d times, want 3 distinct submissions", actions.Load())
 	}
 }
 
-func TestSubmitOnceRejectsMissingIdentifier(t *testing.T) {
-	server := &Server{submitOnce: newSubmitOnceStore()}
-	handler := server.submitOnceMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		t.Fatal("handler ran without a submission identifier")
+func TestSubmitOnceExpiresFiveSecondsAfterCompletion(t *testing.T) {
+	server := &Server{submitOnce: make(map[string]*submitOnceEntry)}
+	entry, first := server.submitOnceClaim("key")
+	if !first {
+		t.Fatal("first claim was not accepted")
+	}
+	entry.expires = time.Now().Add(-time.Second)
+	if _, first = server.submitOnceClaim("key"); !first {
+		t.Fatal("expired claim was retained")
+	}
+}
+
+func TestSubmitOnceReleasesGuardAfterPanic(t *testing.T) {
+	server := &Server{}
+	handler := server.submitOnceMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("expected handler panic")
 	}))
-	request := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader("value=first"))
+	request := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader("value=one"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "identifier") {
-		t.Fatalf("missing identifier response = (%d, %q)", response.Code, response.Body.String())
+	func() {
+		defer func() { _ = recover() }()
+		handler.ServeHTTP(response, request)
+	}()
+	server.submitOnceMu.Lock()
+	defer server.submitOnceMu.Unlock()
+	if len(server.submitOnce) != 1 {
+		t.Fatalf("panic left %d guard entries, want 1 completed response", len(server.submitOnce))
+	}
+	for _, entry := range server.submitOnce {
+		select {
+		case <-entry.done:
+		default:
+			t.Fatal("panic left the duplicate request waiting forever")
+		}
 	}
 }
 
-func TestSubmitOnceCachesFailureWhenHandlerPanics(t *testing.T) {
-	server := &Server{submitOnce: newSubmitOnceStore()}
+func TestSubmitOnceReplaysRecoveredPanicResponse(t *testing.T) {
+	server := &Server{}
 	var actions atomic.Int32
-	handler := server.submitOnceMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	endpoint := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		actions.Add(1)
-		panic("action failed")
-	}))
-	body := url.Values{"submit_id": {strings.Repeat("c", 43)}}.Encode()
-	post := func() (response *httptest.ResponseRecorder, panicked bool) {
-		request := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader(body))
+		panic("expected handler panic")
+	})
+	handler := server.submitOnceMiddleware(server.panicRecoverer(endpoint))
+	post := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/save", strings.NewReader("value=one"))
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		response = httptest.NewRecorder()
-		defer func() { panicked = recover() != nil }()
+		request.AddCookie(&http.Cookie{Name: "session", Value: "browser-session"})
+		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		return response, false
+		return response
 	}
-	if _, panicked := post(); !panicked {
-		t.Fatal("first request did not propagate handler panic")
+	first, duplicate := post(), post()
+	if actions.Load() != 1 {
+		t.Fatalf("handler ran %d times, want once", actions.Load())
 	}
-	response, panicked := post()
-	if panicked || response.Code != http.StatusInternalServerError || actions.Load() != 1 {
-		t.Fatalf("duplicate response=(%d, panic=%t), action count=%d; want cached 500 without a second action", response.Code, panicked, actions.Load())
+	if first.Code != duplicate.Code || !reflect.DeepEqual(first.Header(), duplicate.Header()) || first.Body.String() != duplicate.Body.String() {
+		t.Fatalf("duplicate panic response differed: first=(%d,%v,%q) duplicate=(%d,%v,%q)", first.Code, first.Header(), first.Body.String(), duplicate.Code, duplicate.Header(), duplicate.Body.String())
 	}
 }

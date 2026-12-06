@@ -373,11 +373,11 @@
     "homepage_description": "ホームページのデータ"
   },
   "homepage": {
-    "title": "{project_name}へようこそ",
+    "title": "空港を探す",
     "description": "世界の空港に関するリファレンスデータ。",
     "sections.explore.title": "空港を探す",
     "sections.explore.description": "空港データと位置情報ツールをご利用いただけます。",
-    "sections.discovery.title": "空港を探す",
+    "sections.discovery.title": "空港の公開 API",
     "sections.discovery.description": "空港を検索し、公開 API を利用できます。",
     "sections.explore.items.search.label": "空港を検索",
     "sections.explore.items.search.description": "コード、名称、都市、または国で検索します。",
@@ -957,6 +957,7 @@
     "restore": "識別情報を復元",
     "shown_once": "このページの読み込み時に一度だけ表示されます。",
     "notice_created": "トークンを作成しました。安全な場所に保存してください。",
+    "notice_restored": "このブラウザーでシステム所有者のトークンが有効になりました。",
     "notice_rotated": "トークンを更新しました。以前の値は無効です。",
     "notice_revealed": "トークンを表示しました。",
     "notice_updated": "トークンを更新しました。",

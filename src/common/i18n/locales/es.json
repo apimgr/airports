@@ -373,11 +373,11 @@
     "homepage_description": "Datos de la página de inicio"
   },
   "homepage": {
-    "title": "Bienvenido a {project_name}",
+    "title": "Descubre aeropuertos",
     "description": "Datos de referencia mundial de aeropuertos.",
     "sections.explore.title": "Explora los aeropuertos",
     "sections.explore.description": "Consulta datos aeroportuarios y herramientas de ubicación.",
-    "sections.discovery.title": "Explorar aeropuertos",
+    "sections.discovery.title": "API pública de aeropuertos",
     "sections.discovery.description": "Busca aeropuertos y usa la API pública.",
     "sections.explore.items.search.label": "Buscar aeropuertos",
     "sections.explore.items.search.description": "Busca por código, nombre, ciudad o país.",
@@ -957,6 +957,7 @@
     "restore": "Restaurar identidad",
     "shown_once": "Se muestra una vez en esta página.",
     "notice_created": "Token creado. Guárdalo en un lugar seguro.",
+    "notice_restored": "El token del propietario del sistema está activo en este navegador.",
     "notice_rotated": "Token renovado. El valor anterior ya no es válido.",
     "notice_revealed": "Token revelado.",
     "notice_updated": "Token actualizado.",

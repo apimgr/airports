@@ -26,7 +26,7 @@
             <button class="btn btn-primary btn-lg" type="button">{{t "debug_gallery.size.large"}}</button>
             <button class="btn btn-primary btn-xl" type="button">{{t "debug_gallery.extra_large"}}</button>
             <button class="btn btn-primary" type="button" disabled>{{t "common.disabled"}}</button>
-            <button class="btn btn-primary" type="button" aria-busy="true" disabled><span class="spinner" aria-hidden="true"></span> {{t "common.loading"}}</button>
+            <button class="btn btn-primary" type="button" aria-busy="true"><span class="spinner" aria-hidden="true"></span> {{t "common.loading"}}</button>
         </div>
         <div class="stack">
             {{range .Buttons}}
@@ -56,6 +56,27 @@
             <div class="form-group">
                 <label class="form-group-label" for="{{.ID}}">{{tf "debug_gallery.input_state" "size" .SizeLabel "state" .StateLabel}}</label>
                 <input class="input{{if .SizeClass}} input-{{.SizeClass}}{{end}}" id="{{.ID}}" value="{{if .Invalid}}invalid{{else}}KJFK{{end}}" {{if .Invalid}}aria-invalid="true" aria-describedby="{{.ID}}-error"{{end}} {{if .Disabled}}disabled title="{{t "debug_gallery.sample_disabled_title"}}"{{end}} {{if .ReadOnly}}readonly{{end}}>
+                {{if .Invalid}}<span class="form-group-error" id="{{.ID}}-error">{{t "debug_gallery.invalid_airport_code"}}</span>{{end}}
+            </div>
+            {{end}}
+        </div>
+        <div class="grid">
+            {{range .Selects}}
+            <div class="form-group">
+                <label class="form-group-label" for="{{.ID}}">{{tf "debug_gallery.input_state" "size" .SizeLabel "state" .StateLabel}}</label>
+                <select class="input{{if .SizeClass}} input-{{.SizeClass}}{{end}}" id="{{.ID}}" {{if .Invalid}}aria-invalid="true" aria-describedby="{{.ID}}-error"{{end}} {{if .Disabled}}disabled title="{{t "debug_gallery.sample_disabled_title"}}"{{end}}>
+                    <option value="KJFK" {{if not .Invalid}}selected{{end}}>KJFK</option>
+                    <option value="invalid" {{if .Invalid}}selected{{end}}>invalid</option>
+                </select>
+                {{if .Invalid}}<span class="form-group-error" id="{{.ID}}-error">{{t "debug_gallery.invalid_airport_code"}}</span>{{end}}
+            </div>
+            {{end}}
+        </div>
+        <div class="grid">
+            {{range .Textareas}}
+            <div class="form-group">
+                <label class="form-group-label" for="{{.ID}}">{{tf "debug_gallery.input_state" "size" .SizeLabel "state" .StateLabel}}</label>
+                <textarea class="input{{if .SizeClass}} input-{{.SizeClass}}{{end}}" id="{{.ID}}" rows="2" {{if .Invalid}}aria-invalid="true" aria-describedby="{{.ID}}-error"{{end}} {{if .Disabled}}disabled title="{{t "debug_gallery.sample_disabled_title"}}"{{end}} {{if .ReadOnly}}readonly{{end}}>{{if .Invalid}}invalid{{else}}KJFK{{end}}</textarea>
                 {{if .Invalid}}<span class="form-group-error" id="{{.ID}}-error">{{t "debug_gallery.invalid_airport_code"}}</span>{{end}}
             </div>
             {{end}}
@@ -132,27 +153,64 @@
         <section class="detail-card"><h4 class="detail-card-title">{{t "debug_gallery.location"}}</h4><div class="detail-grid"><div class="detail-item"><span class="detail-label">{{t "debug_gallery.coordinates"}}</span><span class="detail-value">40.6413, -73.7781</span></div></div></section>
         <div class="action-buttons"><a class="btn btn-secondary" href="{{path "/airports/KJFK"}}">{{t "debug_gallery.view_airport"}}</a></div>
         <div class="json-section"><h3>{{t "debug_gallery.json_sample"}}</h3><pre class="code-block json-content"><code>{"icao":"KJFK"}</code></pre></div>
-        <form class="search-container" action="{{path "/airports/search"}}" method="get">
-            <div class="search-box"><label class="visually-hidden" for="gallery-search">{{t "debug_gallery.search_airports"}}</label><input class="search-box-input" id="gallery-search" name="q" value="JFK"><button class="search-box-submit" type="submit">{{t "common.search"}}</button></div>
-            <div class="search-filters"><label for="gallery-filter">{{t "debug_gallery.airport_type"}}</label><select class="search-filter-input" id="gallery-filter"><option>{{t "debug_gallery.all_airports"}}</option><option>{{t "debug_gallery.large_airport"}}</option></select></div>
-            <p class="results-info">{{t "debug_gallery.one_result"}}</p><div class="results-grid"><article class="airport-card"><a class="airport-header-title" href="{{path "/airports/KJFK"}}">KJFK · John F. Kennedy International</a><p class="result-location">New York, United States</p></article></div>
-            <p class="search-help">{{t "debug_gallery.search_help"}}</p>
+        <form class="search-form" role="search" action="{{path "/airports/search"}}" method="get">
+            <div class="search-form-row"><label class="visually-hidden" for="gallery-search">{{t "search.title"}}</label><input class="input" type="search" id="gallery-search" name="q" value="JFK"><button class="btn btn-primary" type="submit">{{t "common.search"}}</button></div>
+            <div class="filter-bar"><div class="filter-bar-field"><label class="form-group-label" for="gallery-filter">{{t "search.results_per_page"}}</label><select class="input input-sm" id="gallery-filter" name="limit"><option>10</option><option selected>25</option></select></div></div>
+            <p class="text-muted" role="status">{{t "debug_gallery.one_result"}}</p><ol class="result-list"><li class="result-item"><a class="result-title" href="{{path "/airports/KJFK"}}">KJFK · John F. Kennedy International</a><p class="result-meta">New York, United States</p></li></ol>
+            <p class="empty-state empty-state-lg"><span class="empty-state-icon" aria-hidden="true">&#128269;</span><span class="empty-state-title">{{t "search.no_results_title"}}</span><span class="empty-state-message">{{t "search.no_results_body"}}</span></p>
         </form>
-        <section class="result-container"><article class="result-card"><h3 class="result-card-title">{{t "debug_gallery.ip_lookup_result"}}</h3><dl class="result-data"><dt>{{t "debug_gallery.country"}}</dt><dd>United States</dd></dl><div class="airport-item"><a class="airport-codes" href="{{path "/airports/KJFK"}}">KJFK</a><span class="airport-dist">12 km</span></div></article></section>
-        <div class="stats-grid"><article class="stat-card"><span class="stat-number">48,069</span><span class="stat-label">{{t "debug_gallery.airports"}}</span></article></div>
-        <section class="countries-section"><h3 class="countries-section-title">{{t "debug_gallery.countries"}}</h3><div class="countries-grid"><a class="country-item" href="{{path "/airports/search"}}?q=United%20States"><span class="country-code">US</span><span class="country-count">5,000</span></a></div></section>
-        <section class="stack" id="gallery-home-discovery"><h3>{{t "debug_gallery.api_endpoints"}}</h3><form class="form-group" method="get" action="{{path "/airports/search"}}"><label class="form-group-label" for="gallery-quick-search">{{t "debug_gallery.search_airports"}}</label><input class="input" type="search" id="gallery-quick-search" name="q" value="JFK"><button class="btn btn-primary" type="submit">{{t "common.search"}}</button></form><div class="quick-results"><a class="quick-result-item" href="{{path "/airports/KJFK"}}"><span>KJFK</span><span class="result-location">New York, United States</span></a></div><ul class="node-list"><li class="node-item"><span class="badge badge-info">GET</span><div class="code-block"><code class="code-content">{{.APIBase}}/airports</code><button class="copy-btn" type="button" data-js-copy data-copy="{{.APIBase}}/airports" aria-label="{{t "common.copy_to_clipboard"}}" aria-live="polite">{{t "common.copy"}}</button></div><span class="text-muted">{{t "debug_gallery.list_airports"}}</span></li></ul></section>
-        <div class="health-stats-grid"><div class="stat-card"><span class="stat-number">99.9%</span><span class="stat-label">{{t "debug_gallery.availability"}}</span></div></div><p class="health-footer">{{t "debug_gallery.last_checked_now"}}</p><p class="auto-refresh">{{t "debug_gallery.updates_automatically"}}</p>
+        <section class="stack" aria-labelledby="gallery-ip-result"><h3 class="text-center" id="gallery-ip-result">{{t "debug_gallery.ip_lookup_result"}}</h3><dl class="info-list"><dt>{{t "debug_gallery.country"}}</dt><dd>United States</dd></dl><ol class="result-list"><li class="result-item"><a class="result-title" href="{{path "/airports/KJFK"}}">KJFK</a><p class="result-meta">12 km</p></li></ol></section>
+        <dl class="stats-grid grid"><div class="stat"><dt class="stat-label">{{t "debug_gallery.airports"}}</dt><dd class="stat-value">{{.AirportCount}}</dd></div></dl>
+        <section class="countries-section"><h3 class="countries-section-title">{{t "debug_gallery.countries"}}</h3><ul class="tag-list"><li class="tag"><a class="tag-link" href="{{path "/airports/search"}}?q=United%20States">US · {{.USAirportCount}}</a></li></ul></section>
+        <section class="stack" id="gallery-home-discovery"><h3>{{t "debug_gallery.api_endpoints"}}</h3><ul class="node-list"><li class="node-item"><span class="badge badge-info">GET</span><div class="code-block"><code class="code-content">{{.APIBase}}/airports</code><button class="copy-btn" type="button" data-js-copy data-copy="{{.APIBase}}/airports" aria-label="{{t "common.copy_to_clipboard"}}" aria-live="polite">{{t "common.copy"}}</button></div><span class="text-muted">{{t "debug_gallery.list_airports"}}</span></li></ul></section>
+        <dl class="health-stats-grid"><div class="stat"><dt class="stat-label">{{t "debug_gallery.availability"}}</dt><dd class="stat-value">{{t "debug_gallery.available"}}</dd></div></dl><p class="health-footer">{{t "debug_gallery.last_checked_now"}}</p><p class="auto-refresh">{{t "debug_gallery.updates_automatically"}}</p>
         <article class="offline-page"><div class="offline-card"><span class="offline-icon" aria-hidden="true">⌁</span><h3 class="offline-title">{{t "debug_gallery.offline"}}</h3><p class="offline-message">{{t "debug_gallery.saved_airport_information"}}</p></div></article>
         <section class="owner-token-page"><div class="owner-token-layout"><div class="section-card"><article class="owner-token-card"><h3>{{t "debug_gallery.primary_token"}}</h3><code class="api-token">adm_example-token</code><div class="owner-token-actions"><button class="btn btn-secondary" type="button">{{t "debug_gallery.reveal_token"}}</button><button class="btn btn-primary" type="button">{{t "debug_gallery.rotate_token"}}</button></div></article></div><aside class="owner-token-linked"><ul class="owner-linked-token-list"><li class="owner-linked-token"><span>{{t "debug_gallery.read_only_browser_client"}}</span><span class="owner-token-custom-expiry">{{t "debug_gallery.never_expires"}}</span><div class="owner-token-reveal"><button class="btn btn-ghost" type="button">{{t "debug_gallery.show_value"}}</button></div></li></ul></aside></div></section>
         <p class="status-ok">✓ {{t "debug_gallery.available"}}</p><p class="status-warning">! {{t "debug_gallery.starting"}}</p><p class="status-error">× {{t "debug_gallery.unavailable"}}</p><div class="status-banner status-warning" role="status"><span class="status-text">{{t "debug_gallery.refresh_pending"}}</span><span class="spinner" aria-hidden="true"></span></div>
     </section>
+    <section class="section-card" aria-labelledby="gallery-search-results">
+        <h2 id="gallery-search-results">{{t "debug_gallery.search_airports"}}</h2>
+        <form class="search-form" role="search" method="get" action="{{path "/airports/search"}}">
+            <div class="search-form-row"><label class="visually-hidden" for="gallery-shared-search">{{t "search.title"}}</label><input class="input" id="gallery-shared-search" type="search" name="q" value="JFK"><button class="btn btn-primary" type="submit">{{t "common.search"}}</button></div>
+            <div class="filter-bar"><div class="filter-bar-field"><label class="form-group-label" for="gallery-shared-filter">{{t "search.results_per_page"}}</label><select class="input input-sm" id="gallery-shared-filter" name="limit"><option>10</option><option selected>25</option></select></div></div>
+        </form>
+        <div class="form-group"><label class="form-group-label" for="gallery-shared-invalid">{{t "debug_gallery.invalid_input"}}</label><input class="input" id="gallery-shared-invalid" aria-invalid="true" aria-describedby="gallery-shared-error" value="invalid"><span class="form-group-error" id="gallery-shared-error">{{t "debug_gallery.invalid_airport_code"}}</span></div>
+        <p class="text-muted" role="status">{{t "debug_gallery.one_result"}}</p>
+        <ol class="result-list result-list--grid"><li class="result-item"><a class="result-title" href="{{path "/airports/KJFK"}}">KJFK · John F. Kennedy International</a><p class="result-meta">New York · United States</p><p class="result-desc">{{t "debug_gallery.featured_airport"}}</p></li><li class="result-item"><a class="result-title break-anywhere" href="{{path "/airports/search"}}?q=John%20F.%20Kennedy%20International%20Airport">KJFK · John F. Kennedy International</a><p class="result-meta text-mono break-anywhere">{{path "/airports/search"}}?q=John%20F.%20Kennedy%20International%20Airport</p><p class="result-desc">{{t "debug_gallery.large_airport"}}</p></li></ol>
+        <div class="empty-state empty-state-lg"><span class="empty-state-icon" aria-hidden="true">&#128269;</span><h3 class="empty-state-title">{{t "search.no_results_title"}}</h3><p class="empty-state-message">{{t "search.no_results_body"}}</p></div>
+        <ul class="tag-list"><li class="tag"><a class="tag-link" href="{{path "/airports/search"}}?q=JFK">JFK</a></li><li class="tag tag--removable"><a class="tag-link" href="{{path "/airports/search"}}?q=KJFK">KJFK</a><button class="tag-remove" type="button" aria-label="{{t "debug_gallery.dismiss"}}">×</button></li></ul>
+        <dl class="stats-grid grid"><div class="stat"><dt class="stat-label">{{t "debug_gallery.airports"}}</dt><dd class="stat-value">{{.AirportCount}}</dd></div><div class="stat"><dt class="stat-label">{{t "debug_gallery.api_endpoints"}}</dt><dd class="stat-value break-anywhere">{{.APIBase}}/airports/nearby</dd></div></dl>
+        <progress class="progress progress-sm" aria-label="{{t "common.loading"}}" value="40" max="100">40%</progress><progress class="progress progress-lg" aria-label="{{t "common.loading"}}" max="100">{{t "common.loading"}}</progress>
+    </section>
     <section class="section-card" aria-labelledby="gallery-pagination">
         <h2 id="gallery-pagination">{{t "airport_list.title"}}</h2>
         <nav class="pagination" aria-label="{{t "airport_list.title"}}">
-            <a class="btn btn-secondary" href="{{path "/airports"}}?page=1">{{t "airport_list.previous"}}</a>
-            <span>{{tf "airport_list.page" "page" 2 "pages" 5}}</span>
-            <a class="btn btn-secondary" href="{{path "/airports"}}?page=3">{{t "airport_list.next"}}</a>
+            <span class="pagination-link" aria-disabled="true">{{t "airport_list.previous"}}</span>
+            <a class="pagination-link" href="{{path "/airports"}}?page=1" aria-current="page">1</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=2">2</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=3" rel="next">{{t "airport_list.next"}}</a>
+            <p class="pagination-info text-muted">{{tf "airport_list.page" "page" 1 "pages" 5}}</p>
+        </nav>
+        <nav class="pagination" aria-label="{{t "airport_list.title"}}">
+            <a class="pagination-link" href="{{path "/airports"}}?page=3" rel="prev">{{t "airport_list.previous"}}</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=1">1</a>
+            <span class="pagination-ellipsis" aria-hidden="true">…</span>
+            <a class="pagination-link" href="{{path "/airports"}}?page=3">3</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=4" aria-current="page">4</a>
+            <span class="pagination-ellipsis" aria-hidden="true">…</span>
+            <a class="pagination-link" href="{{path "/airports"}}?page=5">5</a>
+            <span class="pagination-ellipsis" aria-hidden="true">…</span>
+            <a class="pagination-link" href="{{path "/airports"}}?page=10">10</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=5" rel="next">{{t "airport_list.next"}}</a>
+            <p class="pagination-info text-muted">{{tf "airport_list.page" "page" 4 "pages" 10}}</p>
+        </nav>
+        <nav class="pagination" aria-label="{{t "airport_list.title"}}">
+            <a class="pagination-link" href="{{path "/airports"}}?page=4" rel="prev">{{t "airport_list.previous"}}</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=3">3</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=4">4</a>
+            <a class="pagination-link" href="{{path "/airports"}}?page=5" aria-current="page">5</a>
+            <span class="pagination-link" aria-disabled="true">{{t "airport_list.next"}}</span>
+            <p class="pagination-info text-muted">{{tf "airport_list.page" "page" 5 "pages" 5}}</p>
         </nav>
     </section>
     <section class="section-card" aria-labelledby="gallery-modal">

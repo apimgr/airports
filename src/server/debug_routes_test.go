@@ -19,7 +19,7 @@ func TestDebugRoutesRequireOperatorTokenAndHaveNoAPIAliases(t *testing.T) {
 	t.Cleanup(func() { mode.SetDebugEnabled(wasEnabled) })
 
 	server := contactTestServer(t)
-	server.config.Server.Token = "adm_test-token"
+	setTestOperatorToken(server, "adm_test-token")
 	server.config.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
 	server.config.Server.Debug.Pprof = false
 	server.config.Server.Debug.RuntimeEndpoints = false
@@ -63,7 +63,7 @@ func TestDebugRoutesRequireOperatorTokenAndHaveNoAPIAliases(t *testing.T) {
 				t.Fatalf("authenticated status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
 			}
 			if path == "/debug/components" {
-				for _, component := range []string{"btn-primary", "input", "toggle-track", "badge-warning", "alert-error", "toast-success", "data-table", "airport-card", "map-canvas", "dialog"} {
+				for _, component := range []string{"btn-primary", "input", "select-medium-invalid", "textarea-medium-invalid", "textarea-medium-read-only", "toggle-track", "badge-warning", "alert-error", "toast-success", "data-table", "airport-card", "map-canvas", "dialog"} {
 					if !strings.Contains(response.Body.String(), component) {
 						t.Errorf("component gallery is missing %q", component)
 					}
@@ -116,7 +116,7 @@ func TestDebugPprofIndexUsesSlashFreeCanonicalRoute(t *testing.T) {
 	t.Cleanup(func() { mode.SetDebugEnabled(wasEnabled) })
 
 	server := contactTestServer(t)
-	server.config.Server.Token = "adm_test-token"
+	setTestOperatorToken(server, "adm_test-token")
 	server.config.Server.Debug.Pprof = true
 	server.setupRouter()
 
@@ -137,7 +137,7 @@ func TestDebugSensitiveEndpointsSanitizeAndRender(t *testing.T) {
 	t.Cleanup(func() { mode.SetDebugEnabled(wasEnabled) })
 
 	server := contactTestServer(t)
-	server.config.Server.Token = "adm_test-token"
+	setTestOperatorToken(server, "adm_test-token")
 	server.config.Server.Debug.Pprof = true
 	server.config.Server.Debug.RuntimeEndpoints = true
 	server.setupRouter()

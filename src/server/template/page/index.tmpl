@@ -1,8 +1,21 @@
 {{define "content"}}
 <div class="container stack">
-    <header class="page-header text-center">
+    <header class="page-header page-header--hero text-center stack">
+        {{with .Homepage.Badge}}
+        <p><span class="badge badge-{{.Status}}">{{.Label}}</span></p>
+        {{end}}
         <h1 class="page-title">{{.Homepage.Title}}</h1>
         <p class="page-lead">{{.Homepage.Description}}</p>
+        {{with .LeadComponent}}{{if eq . "Airport search"}}
+        <form class="search-form search-form--lead" role="search" method="get" action="{{path "/airports/search"}}" data-js-action="submit-search">
+            <div class="search-form-row">
+                <label class="visually-hidden" for="homepage-search-q">{{t "search.title"}}</label>
+                <input class="input input-lg" id="homepage-search-q" name="q" type="search" placeholder="{{t "search.placeholder"}}" autocomplete="off" data-js-action="quick-search">
+                <button class="btn btn-primary btn-lg" type="submit">{{t "common.search"}}</button>
+            </div>
+        </form>
+        <div id="quick-results" class="quick-results" aria-live="polite" aria-atomic="false"></div>
+        {{end}}{{end}}
         {{if .Homepage.Actions}}
         <div class="cluster">
             {{range .Homepage.Actions}}
@@ -11,20 +24,24 @@
         </div>
         {{end}}
     </header>
+    {{if .Homepage.Stats}}
+    <dl class="stats-grid grid">
+        {{range .Homepage.Stats}}
+        <div class="stat"><dt class="stat-label">{{.Label}}</dt><dd class="stat-value">{{.Value}}</dd></div>
+        {{end}}
+    </dl>
+    {{end}}
     {{range .Homepage.Sections}}
     {{$sectionID := .ID}}
-    <section class="section-card stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
-        <h2 id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
-        <p class="text-muted">{{.Description}}</p>
+    {{if .Component}}
+    {{if .Title}}
+    <section class="stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
+        <h2 class="text-center" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+    {{else}}
+    <div class="stack" id="homepage-section-{{.ID}}">
+    {{end}}
+        {{if .Description}}<p class="text-muted text-center">{{.Description}}</p>{{end}}
         {{if eq .Component "Home discovery"}}
-        <h3>{{t "nav.search"}}</h3>
-        <form class="form-group" method="get" action="{{path "/airports/search"}}">
-            <label class="form-group-label" for="quick-search">{{t "home.search_placeholder"}}</label>
-            <input class="input" type="search" id="quick-search" name="q" placeholder="{{t "home.search_placeholder"}}" autocomplete="off" data-js-action="quick-search">
-            <button class="btn btn-primary" type="submit">{{t "common.search"}}</button>
-        </form>
-        <div id="quick-results" class="quick-results" aria-live="polite" aria-atomic="false"></div>
-        <h3>{{t "home.api_endpoints_heading"}}</h3>
         <ul class="node-list">
             <li class="node-item"><span class="badge badge-info">GET</span><div class="code-block"><code class="code-content">{{$.APIBase}}/airports</code><button class="copy-btn" type="button" data-js-copy data-copy="{{$.APIBase}}/airports" aria-label="{{t "common.copy_to_clipboard"}}" aria-live="polite">{{t "common.copy"}}</button></div><span class="text-muted">{{t "home.endpoint_list_desc"}}</span></li>
             <li class="node-item"><span class="badge badge-info">GET</span><div class="code-block"><code class="code-content">{{$.APIBase}}/airports/{ident}</code><button class="copy-btn" type="button" data-js-copy data-copy="{{$.APIBase}}/airports/{ident}" aria-label="{{t "common.copy_to_clipboard"}}" aria-live="polite">{{t "common.copy"}}</button></div><span class="text-muted">{{t "home.endpoint_get_desc"}}</span></li>
@@ -32,19 +49,33 @@
             <li class="node-item"><span class="badge badge-info">GET</span><div class="code-block"><code class="code-content">{{$.APIBase}}/airports/nearby</code><button class="copy-btn" type="button" data-js-copy data-copy="{{$.APIBase}}/airports/nearby" aria-label="{{t "common.copy_to_clipboard"}}" aria-live="polite">{{t "common.copy"}}</button></div><span class="text-muted">{{t "home.endpoint_nearby_desc"}}</span></li>
             <li class="node-item"><span class="badge badge-info">GET</span><div class="code-block"><code class="code-content">{{$.APIBase}}/geoip/airports/nearby</code><button class="copy-btn" type="button" data-js-copy data-copy="{{$.APIBase}}/geoip/airports/nearby" aria-label="{{t "common.copy_to_clipboard"}}" aria-live="polite">{{t "common.copy"}}</button></div><span class="text-muted">{{t "home.endpoint_geoip_nearby_desc"}}</span></li>
         </ul>
+        {{end}}
+    {{if .Title}}</section>{{else}}</div>{{end}}
+    {{else}}
+    <section class="stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
+        <h2 class="text-center" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+        {{if .Description}}<p class="text-muted text-center">{{.Description}}</p>{{end}}
+        {{if .Commands}}
+        <div class="stack">
+            {{range .Commands}}
+            <div class="code-block" id="homepage-command-{{$sectionID}}-{{.ID}}">
+                <div class="code-header"><span class="code-lang">{{.Lang}}</span><button class="copy-btn" type="button" data-js-copy data-copy="{{.Command}}" aria-label="{{t "common.copy_to_clipboard"}}" aria-live="polite">{{t "common.copy"}}</button></div>
+                <pre class="code-content"><code>{{.Command}}</code></pre>
+            </div>
+            {{end}}
+        </div>
         {{else}}
         <ul class="hub-list grid">
             {{range .Items}}
             <li class="hub-item">
-                <a class="hub-link" id="homepage-item-{{$sectionID}}-{{.ID}}" href="{{path .URL}}">
-                    <span class="hub-title">{{.Label}}</span>
-                    <span class="hub-desc">{{.Description}}</span>
-                </a>
+                {{if .URL}}<a class="hub-link" id="homepage-item-{{$sectionID}}-{{.ID}}" href="{{path .URL}}"><span class="hub-title">{{.Label}}</span><span class="hub-desc">{{.Description}}</span></a>
+                {{else}}<div class="hub-link" id="homepage-item-{{$sectionID}}-{{.ID}}"><span class="hub-title">{{.Label}}</span><span class="hub-desc">{{.Description}}</span></div>{{end}}
             </li>
             {{end}}
         </ul>
         {{end}}
     </section>
+    {{end}}
     {{end}}
 </div>
 {{end}}

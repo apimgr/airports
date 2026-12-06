@@ -407,7 +407,7 @@ func contactFieldsHash(values map[string]string) string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		switch key {
-		case "csrf_token", "submit_id", "captcha_id", "captcha_answer", "captcha", "captcha_response", "g-recaptcha-response", "h-captcha-response", "form_token", "step", "review_token", "confirmed":
+		case "csrf_token", "captcha_id", "captcha_answer", "captcha", "captcha_response", "g-recaptcha-response", "h-captcha-response", "form_token", "step", "review_token", "confirmed":
 			continue
 		}
 		keys = append(keys, key)
@@ -1102,7 +1102,7 @@ func contactValuesFromRequest(r *http.Request) (map[string]string, error) {
 
 func contactShapeValid(values map[string]string) bool {
 	allowed := map[string]bool{}
-	for _, key := range strings.Fields("csrf_token submit_id name email type reported_url reason copyrighted_work good_faith accuracy signature request_kind subject message captcha_id captcha_answer captcha captcha_response g-recaptcha-response h-captcha-response website form_token step review_token confirmed security_id component endpoint severity summary steps_to_reproduce impact suggested_fix cve_requested timeline_days credit_preference credit_handle researcher_gpg disclosure_agreement") {
+	for _, key := range strings.Fields("csrf_token name email type reported_url reason copyrighted_work good_faith accuracy signature request_kind subject message captcha_id captcha_answer captcha captcha_response g-recaptcha-response h-captcha-response website form_token step review_token confirmed security_id component endpoint severity summary steps_to_reproduce impact suggested_fix cve_requested timeline_days credit_preference credit_handle researcher_gpg disclosure_agreement") {
 		allowed[key] = true
 	}
 	for key := range values {

@@ -22,15 +22,28 @@ COMPOSE_START_ATTEMPTED=0
 CLEANED_UP=0
 KEEP_TEMP=0
 
-random_suffix() {
+__random_suffix() {
   head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8
+}
+
+__pick_free_host_port() {
+  local start offset candidate
+  start=$((16#$(__random_suffix) % 1000))
+  for ((offset = 0; offset < 1000; offset++)); do
+    candidate=$((64000 + (start + offset) % 1000))
+    if ! (exec 9<>"/dev/tcp/${HOST_BIND_ADDRESS}/${candidate}") 2>/dev/null; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
 }
 
 __cleanup() {
   [[ $CLEANED_UP -eq 1 ]] && return
   CLEANED_UP=1
   if [[ $COMPOSE_START_ATTEMPTED -eq 1 && -n "$TEMP_DIR" && -d "$TEMP_DIR" ]]; then
-    (cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml down --rmi local --volumes --remove-orphans) >/dev/null 2>&1 || true
+    (cd "$TEMP_DIR" && docker compose -f docker-compose.yml -f docker-compose.local.yml down --rmi local -v --remove-orphans) >/dev/null 2>&1 || true
     if [[ $KEEP_TEMP -eq 0 ]]; then
       rm -rf -- "$TEMP_DIR"
     fi
@@ -59,22 +72,26 @@ COMPOSE_SRC="$REPO_ROOT/docker/docker-compose.test.yml"
   echo "ERROR: $COMPOSE_SRC not found" >&2
   exit 1
 }
-port_seed="$(random_suffix)"
-TEST_PORT="$((64000 + 16#${port_seed:0:3} % 1000))"
 HOST_BIND_ADDRESS="172.17.0.1"
-export HOST_BIND_ADDRESS TEST_PORT
-for container_name in airports-app airports-cache; do
+TEST_RUN_NAME="${PROJECT_NAME}-$(__random_suffix)"
+TEST_HOST_PORT="$(__pick_free_host_port)" || {
+  echo 'ERROR: no free host port is available in 64000-64999' >&2
+  exit 1
+}
+export HOST_BIND_ADDRESS TEST_RUN_NAME TEST_HOST_PORT
+for container_name in "${TEST_RUN_NAME}-app" "${TEST_RUN_NAME}-cache" "${TEST_RUN_NAME}-runner"; do
   if docker container inspect "$container_name" >/dev/null 2>&1; then
     echo "ERROR: refusing to run the E2E stack because container $container_name already exists" >&2
     exit 1
   fi
 done
-if docker network inspect airports >/dev/null 2>&1; then
-  echo 'ERROR: refusing to run the E2E stack because network airports already exists' >&2
+if docker network inspect "$TEST_RUN_NAME" >/dev/null 2>&1; then
+  echo "ERROR: refusing to run the E2E stack because network $TEST_RUN_NAME already exists" >&2
   exit 1
 fi
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")"
+TEMP_ROOT="${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+mkdir -p "$TEMP_ROOT"
+TEMP_DIR="$(mktemp -d "$TEMP_ROOT/${INTERNAL_NAME}-XXXXXX")"
 chmod 0700 "$TEMP_DIR"
 TEMP_NAME="$(basename "$TEMP_DIR")"
 mkdir -p "$TEMP_DIR/volumes/config/airports" "$TEMP_DIR/volumes/data"
@@ -91,7 +108,7 @@ server:
 EOF
 chmod 600 "$TEMP_DIR/volumes/config/airports/server.yml"
 chown 1000:1000 "$TEMP_DIR/volumes/config/airports/server.yml"
-E2E_OPERATOR_TOKEN="adm_$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+E2E_OPERATOR_TOKEN="adm_$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 cat >"$TEMP_DIR/volumes/config/airports/secrets.yml" <<EOF
 server:
   token: "$E2E_OPERATOR_TOKEN"
@@ -132,7 +149,7 @@ chown 1000:1000 "$TEMP_DIR/volumes/config/airports/yaml.d/security.yml"
 cat >"$TEMP_DIR/docker-compose.local.yml" <<EOF
 services:
   airports:
-    image: airports-e2e-local
+    image: ${TEST_RUN_NAME}-local
     pull_policy: build
     environment:
       DATA_DIR: /tmp/${PROJECT_ORG}/${TEMP_NAME}/data
@@ -198,12 +215,12 @@ if [[ -n "${E2E_TEST_RUN:-}" ]]; then
 fi
 mkdir -p "$TEMP_DIR/artifacts"
 chmod 700 "$TEMP_DIR/artifacts"
-RUNNER_IMAGE="airports-e2e-$(random_suffix)"
+RUNNER_IMAGE="airports-e2e-$(__random_suffix)"
 docker build --progress=plain --tag "$RUNNER_IMAGE" --file "$TEMP_DIR/Dockerfile.e2e" "$TEMP_DIR/runner"
 # The single-quoted body intentionally defers variable expansion to Docker's shell.
 # shellcheck disable=SC2016
 if timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
-  --name "airports-$(random_suffix)" --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
+  --name "${TEST_RUN_NAME}-runner" --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
   --network "$E2E_NETWORK" \
   -e "E2E_BASE_URL=http://${E2E_SERVER_IP}" \
   -e "E2E_OPERATOR_TOKEN=$E2E_OPERATOR_TOKEN" \
@@ -212,7 +229,7 @@ if timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
   -e E2E_ARTIFACT_DIR=/artifacts -v "$TEMP_DIR/artifacts:/artifacts" \
   --entrypoint sh "$RUNNER_IMAGE" -c '
     set -eu
-    temp_parent="${TMPDIR:-/tmp}/${E2E_TEMP_ORG}"
+    temp_parent="${TMPDIR:-/tmp}/${E2E_TEMP_ORG}/${E2E_TEMP_NAME}/runs"
     mkdir -p "$temp_parent"
     temp_dir="$(mktemp -d "$temp_parent/${E2E_TEMP_NAME}-XXXXXX")"
     chmod 0700 "$temp_dir"

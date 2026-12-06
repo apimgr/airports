@@ -1,15 +1,31 @@
 package server
 
 import (
+	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
+func TestOperatorTokenMatchesCachedSHA256(t *testing.T) {
+	server := newTestServer(t)
+	setTestOperatorToken(server, "adm_test-token")
+	if !server.operatorTokenMatches("adm_test-token") || server.operatorTokenMatches("adm_test-tokeN") {
+		t.Fatal("operator token hash accepted the wrong credential or rejected the configured credential")
+	}
+	server.configMu.Lock()
+	server.config.Server.Token = "adm_rotated-token"
+	server.operatorTokenHash = sha256.Sum256([]byte("adm_rotated-token"))
+	server.configMu.Unlock()
+	if server.operatorTokenMatches("adm_test-token") || !server.operatorTokenMatches("adm_rotated-token") {
+		t.Fatal("operator token hash did not follow the rotated configuration")
+	}
+}
+
 func TestAPITokenCheckOperator(t *testing.T) {
 	server := contactTestServer(t)
-	server.config.Server.Token = "adm_test-token"
+	setTestOperatorToken(server, "adm_test-token")
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/auth/check", nil)
 	request.Header.Set("Authorization", "Bearer adm_test-token")
 	recorder := httptest.NewRecorder()
@@ -27,7 +43,7 @@ func TestAPITokenCheckOperator(t *testing.T) {
 
 func TestAPITokenCheckRejectsInvalidToken(t *testing.T) {
 	server := contactTestServer(t)
-	server.config.Server.Token = "adm_test-token"
+	setTestOperatorToken(server, "adm_test-token")
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/auth/check", nil)
 	request.Header.Set("Authorization", "Bearer invalid")
 	recorder := httptest.NewRecorder()
@@ -42,7 +58,7 @@ func TestAPITokenCheckRejectsInvalidToken(t *testing.T) {
 
 func TestAPITokenCheckRejectsMalformedConfiguredOperatorToken(t *testing.T) {
 	server := contactTestServer(t)
-	server.config.Server.Token = "malformed-operator-token"
+	setTestOperatorToken(server, "malformed-operator-token")
 	server.config.Server.OperatorTokenInvalid = true
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/auth/check", nil)
 	request.Header.Set("Authorization", "Bearer malformed-operator-token")

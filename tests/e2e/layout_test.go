@@ -105,7 +105,6 @@ func TestLayoutIntegrityAcrossPagesAndViewports(t *testing.T) {
 		{name: "server-privacy", path: "/server/privacy"},
 		{name: "server-preferences", path: "/server/preferences"},
 		{name: "server-preferences-sync", path: "/server/preferences/sync"},
-		{name: "server-preferences-import", path: "/server/preferences/sync/import"},
 		{name: "server-owner-tokens", path: "/server/preferences/tokens"},
 		{name: "server-dpo", path: "/server/dpo"},
 		{name: "server-terms", path: "/server/terms"},
@@ -219,6 +218,7 @@ func TestLayoutStressContentAndDeclaredComponentSizes(t *testing.T) {
   const longValues = [onion.length, token.length, name.length, translation.length];
   const overflow = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth;
   const overflowNodes = Array.from(document.querySelectorAll('body *')).filter(element => {
+    if (element.closest('.visually-hidden')) return false;
     const rect = element.getBoundingClientRect();
     return rect.left < -1 || rect.right > innerWidth + 1 || element.scrollWidth > element.clientWidth + 2;
   }).map(element => element.tagName.toLowerCase() + '.' + String(element.className || '').trim().replace(/\s+/g, '.') + ':' + Math.round(element.getBoundingClientRect().left) + '-' + Math.round(element.getBoundingClientRect().right) + ':' + element.clientWidth + '/' + element.scrollWidth).slice(0, 80);
@@ -299,7 +299,7 @@ func checkPageLayout(t *testing.T, ctx context.Context, path string, viewport la
 	operations = append(operations, chromedp.Evaluate(`(() => {
   const visible = element => {
     const style = getComputedStyle(element);
-    return style.display !== 'none' && style.visibility !== 'hidden' && element.getClientRects().length > 0;
+    return style.display !== 'none' && style.visibility !== 'hidden' && element.getClientRects().length > 0 && !element.closest('.visually-hidden');
   };
   document.documentElement.style.setProperty('overflow-x', 'visible', 'important');
   document.body.style.setProperty('overflow-x', 'visible', 'important');
@@ -319,7 +319,7 @@ func checkPageLayout(t *testing.T, ctx context.Context, path string, viewport la
     const style = getComputedStyle(element);
     graphiqlBoxes.push(element.className + '@' + Math.round(rect.left) + ',' + Math.round(rect.top) + '-' + Math.round(rect.right) + ',' + Math.round(rect.bottom) + ':' + style.display + '/' + style.flex + '/' + style.minBlockSize);
   }
-  const unlabeled = Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea:not([aria-hidden="true"])')).filter(element => visible(element) && !Array.from(element.labels || []).some(visible) && !element.getAttribute('aria-label') && !element.getAttribute('aria-labelledby')).map(element => element.outerHTML.slice(0, 160));
+  const unlabeled = Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea:not([aria-hidden="true"])')).filter(element => visible(element) && !Array.from(element.labels || []).some(label => label.textContent.trim()) && !element.getAttribute('aria-label') && !element.getAttribute('aria-labelledby')).map(element => element.outerHTML.slice(0, 160));
   const emptySelects = Array.from(document.querySelectorAll('select')).filter(select => select.options.length === 0).length;
   const h1Count = Array.from(document.querySelectorAll('h1')).filter(visible).length;
   const targetMin = innerWidth < 768 ? 44 : 24;

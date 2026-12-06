@@ -373,11 +373,11 @@
     "homepage_description": "Dati della pagina iniziale"
   },
   "homepage": {
-    "title": "Benvenuto su {project_name}",
+    "title": "Scopri gli aeroporti",
     "description": "Dati di riferimento sugli aeroporti di tutto il mondo.",
     "sections.explore.title": "Esplora gli aeroporti",
     "sections.explore.description": "Consulta i dati aeroportuali e gli strumenti di localizzazione.",
-    "sections.discovery.title": "Esplora gli aeroporti",
+    "sections.discovery.title": "API pubblica degli aeroporti",
     "sections.discovery.description": "Cerca aeroporti e usa l’API pubblica.",
     "sections.explore.items.search.label": "Cerca aeroporti",
     "sections.explore.items.search.description": "Cerca per codice, nome, città o paese.",
@@ -957,6 +957,7 @@
     "restore": "Ripristinare l'identità",
     "shown_once": "Mostrato una volta, su questa pagina viene caricata.",
     "notice_created": "Gettone creato. Salvalo in un posto sicuro.",
+    "notice_restored": "Il token del proprietario del sistema è attivo in questo browser.",
     "notice_rotated": "Il gettone è stato ruotato. Il valore precedente non è più valido.",
     "notice_revealed": "Token rivelato.",
     "notice_updated": "Gettone aggiornato.",

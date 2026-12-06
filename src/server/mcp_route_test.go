@@ -13,7 +13,7 @@ import (
 
 func TestMCPRouteAliasesMatchVersionedHeadersAndBody(t *testing.T) {
 	server := contactTestServer(t)
-	server.config.Server.Token = "adm_test-token"
+	setTestOperatorToken(server, "adm_test-token")
 	server.setupRouter()
 	paths := []string{"/api/v1/server/mcp", "/api/mcp", "/mcp"}
 	responses := make([]*httptest.ResponseRecorder, 0, len(paths))

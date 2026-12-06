@@ -2,9 +2,7 @@ package server
 
 import (
 	"bytes"
-	"crypto/rand"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -1032,12 +1030,6 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		}
 		body = []byte(noJS)
 	}
-	if strings.HasPrefix(contentType, "text/html") {
-		body, err = injectSubmitIDs(body)
-		if err != nil {
-			return fmt.Errorf("issue form submission identifiers: %w", err)
-		}
-	}
 	w.Header().Set("Content-Type", contentType)
 	applyBuildStampResponse(w, r, status, contentType)
 	csrfCookieName := "csrf_token"
@@ -1076,31 +1068,6 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		log.Printf("executeTemplateStatus: writing %q failed after headers sent: %v", page, err)
 	}
 	return nil
-}
-
-var postFormOpenTagPattern = regexp.MustCompile(`(?i)<form\b[^>]*\bmethod\s*=\s*(?:"post"|'post'|post)[^>]*>`)
-
-func injectSubmitIDs(body []byte) ([]byte, error) {
-	matches := postFormOpenTagPattern.FindAllIndex(body, -1)
-	if len(matches) == 0 {
-		return body, nil
-	}
-	var output bytes.Buffer
-	output.Grow(len(body) + len(matches)*110)
-	last := 0
-	for _, match := range matches {
-		output.Write(body[last:match[1]])
-		var token [32]byte
-		if _, err := rand.Read(token[:]); err != nil {
-			return nil, err
-		}
-		output.WriteString(`<input type="hidden" name="submit_id" value="`)
-		output.WriteString(base64.RawURLEncoding.EncodeToString(token[:]))
-		output.WriteString(`">`)
-		last = match[1]
-	}
-	output.Write(body[last:])
-	return output.Bytes(), nil
 }
 
 func templateURLSuffix(parsed *url.URL) string {

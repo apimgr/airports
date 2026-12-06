@@ -373,11 +373,11 @@
     "homepage_description": "Données de la page d’accueil"
   },
   "homepage": {
-    "title": "Bienvenue sur {project_name}",
+    "title": "Découvrir les aéroports",
     "description": "Référentiel mondial des aéroports.",
     "sections.explore.title": "Découvrir les aéroports",
     "sections.explore.description": "Parcourez les données et les outils de localisation des aéroports.",
-    "sections.discovery.title": "Découvrir les aéroports",
+    "sections.discovery.title": "API publique des aéroports",
     "sections.discovery.description": "Recherchez des aéroports et utilisez l’API publique.",
     "sections.explore.items.search.label": "Rechercher des aéroports",
     "sections.explore.items.search.description": "Recherchez par code, nom, ville ou pays.",
@@ -957,6 +957,7 @@
     "restore": "Restaurer l’identité",
     "shown_once": "Affiché une seule fois sur cette page.",
     "notice_created": "Jeton créé. Conservez-le dans un endroit sûr.",
+    "notice_restored": "Le jeton du propriétaire du système est actif dans ce navigateur.",
     "notice_rotated": "Jeton renouvelé. L’ancienne valeur n’est plus valide.",
     "notice_revealed": "Jeton révélé.",
     "notice_updated": "Jeton mis à jour.",

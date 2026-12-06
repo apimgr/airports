@@ -19,9 +19,9 @@
             </strong>
             <span class="badge badge-{{$h.Mode}}">{{$h.Mode}}</span>
             {{if $h.DegradedReasons}}
-            <ul class="info-list">
+            <ul class="feature-list">
                 {{range $h.DegradedReasons}}
-                <li>{{if eq . "server_token_invalid"}}{{t "health.degraded_reason_server_token_invalid"}}{{else if eq . "secrets_unreadable"}}{{t "health.degraded_reason_secrets_unreadable"}}{{end}}</li>
+                <li class="feature-list-item">{{if eq . "server_token_invalid"}}{{t "health.degraded_reason_server_token_invalid"}}{{else if eq . "secrets_unreadable"}}{{t "health.degraded_reason_secrets_unreadable"}}{{end}}</li>
                 {{end}}
             </ul>
             {{end}}
@@ -109,9 +109,9 @@
     <section class="section-card" aria-labelledby="health-statistics-heading">
         <h2 id="health-statistics-heading">{{t "health.server_statistics"}}</h2>
         <dl class="health-stats-grid">
-            <div class="stat-card"><dt class="stat-label">{{t "health.total_requests"}}</dt><dd class="stat-number">{{.Requests}}</dd></div>
-            <div class="stat-card"><dt class="stat-label">{{t "health.requests_24h"}}</dt><dd class="stat-number">{{.Req24h}}</dd></div>
-            <div class="stat-card"><dt class="stat-label">{{t "health.active_connections"}}</dt><dd class="stat-number">{{.ActiveConnections}}</dd></div>
+            <div class="stat"><dt class="stat-label">{{t "health.total_requests"}}</dt><dd class="stat-value">{{.Requests}}</dd></div>
+            <div class="stat"><dt class="stat-label">{{t "health.requests_24h"}}</dt><dd class="stat-value">{{.Req24h}}</dd></div>
+            <div class="stat"><dt class="stat-label">{{t "health.active_connections"}}</dt><dd class="stat-value">{{.ActiveConnections}}</dd></div>
         </dl>
     </section>
 

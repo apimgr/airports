@@ -532,7 +532,7 @@ func TestPreferencesPageAndSave(t *testing.T) {
 
 func TestMCPRequestFlow(t *testing.T) {
 	s := newTestServer(t)
-	s.config.Server.Token = "adm_test-token"
+	setTestOperatorToken(s, "adm_test-token")
 	tools := s.mcpTools()
 	if len(tools) == 0 {
 		t.Fatal("MCP tool registry is empty")

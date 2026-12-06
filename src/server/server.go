@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -44,23 +46,25 @@ var (
 
 // Server holds application dependencies
 type Server struct {
-	airports       *airports.AirportDataService
-	geoip          *geoip.GeoIPService
-	config         *config.ApplicationConfig
-	configDir      string
-	configMu       sync.RWMutex // guards config hot-reload
-	proxyCIDRs     *trustedProxyCIDRCache
-	router         *chi.Mux
-	routeRegistry  *routeRegistry
-	rateLimiter    *RateLimiter
-	metrics        *appMetrics
-	scheduler      *scheduler.Scheduler
-	cache          cachepkg.Cache
-	blockStore     *BlockStore
-	allowlist      *AllowlistLookup
-	urlResolver    *urlvars.URLResolverManager
-	brandingAssets *BrandingAssetResolver
-	submitOnce     *submitOnceStore
+	submitOnceMu      sync.Mutex
+	submitOnce        map[string]*submitOnceEntry
+	operatorTokenHash [sha256.Size]byte
+	airports          *airports.AirportDataService
+	geoip             *geoip.GeoIPService
+	config            *config.ApplicationConfig
+	configDir         string
+	configMu          sync.RWMutex // guards config hot-reload
+	proxyCIDRs        *trustedProxyCIDRCache
+	router            *chi.Mux
+	routeRegistry     *routeRegistry
+	rateLimiter       *RateLimiter
+	metrics           *appMetrics
+	scheduler         *scheduler.Scheduler
+	cache             cachepkg.Cache
+	blockStore        *BlockStore
+	allowlist         *AllowlistLookup
+	urlResolver       *urlvars.URLResolverManager
+	brandingAssets    *BrandingAssetResolver
 
 	// db, dataDir, and tor back /server/healthz component checks (AI.md
 	// PART 13). db and tor may be nil (e.g. in unit tests that don't wire
@@ -155,22 +159,22 @@ func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPSer
 	startTime := time.Now()
 
 	s := &Server{
-		airports:    airportSvc,
-		geoip:       geoipSvc,
-		config:      cfg,
-		configDir:   configDir,
-		rateLimiter: NewConfiguredRateLimiter(cfg, configDir, blockStore),
-		metrics:     newMetrics(cfg.Server.Metrics, buildInfo{version: Version, commit: CommitID, buildDate: BuildDate}, startTime, dataDir),
-		scheduler:   sched,
-		cache:       cache,
-		blockStore:  blockStore,
-		allowlist:   NewAllowlistLookup(cfg.Server.Security.Allowlist),
-		db:          db,
-		dataDir:     dataDir,
-		tor:         torMgr,
-		stats:       newStatsCollector(),
-		startTime:   startTime,
-		submitOnce:  newSubmitOnceStore(),
+		operatorTokenHash: sha256.Sum256([]byte(cfg.Server.Token)),
+		airports:          airportSvc,
+		geoip:             geoipSvc,
+		config:            cfg,
+		configDir:         configDir,
+		rateLimiter:       NewConfiguredRateLimiter(cfg, configDir, blockStore),
+		metrics:           newMetrics(cfg.Server.Metrics, buildInfo{version: Version, commit: CommitID, buildDate: BuildDate}, startTime, dataDir),
+		scheduler:         sched,
+		cache:             cache,
+		blockStore:        blockStore,
+		allowlist:         NewAllowlistLookup(cfg.Server.Security.Allowlist),
+		db:                db,
+		dataDir:           dataDir,
+		tor:               torMgr,
+		stats:             newStatsCollector(),
+		startTime:         startTime,
 	}
 	if err := RegisterHealthCheck("data_airports", true, func() string {
 		if s.airports == nil || len(s.airports.GetRawData()) == 0 {
@@ -310,6 +314,7 @@ func (s *Server) ReloadConfig(cfg *config.ApplicationConfig) {
 	dbmetrics.SetQueryLoggingEnabled(cfg.Server.Debug.LogQueries)
 	s.configMu.Lock()
 	s.config = cfg
+	s.operatorTokenHash = sha256.Sum256([]byte(cfg.Server.Token))
 	s.configMu.Unlock()
 	s.blockStore.ConfigureBlocklists(cfg.Server.Security.Blocklists)
 	for _, source := range cfg.Server.Security.Blocklists.ExtraSources {
@@ -329,6 +334,23 @@ func (s *Server) ReloadConfig(cfg *config.ApplicationConfig) {
 		}
 	}
 	s.configureURLResolver(cfg)
+}
+
+func (s *Server) operatorTokenMatches(raw string) bool {
+	if s == nil || raw == "" {
+		return false
+	}
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	if s.config == nil || s.config.Server.OperatorTokenInvalid || s.config.Server.Token == "" {
+		return false
+	}
+	expected := s.operatorTokenHash
+	if expected == ([sha256.Size]byte{}) {
+		expected = sha256.Sum256([]byte(s.config.Server.Token))
+	}
+	provided := sha256.Sum256([]byte(raw))
+	return subtle.ConstantTimeCompare(provided[:], expected[:]) == 1
 }
 
 func (s *Server) configureURLResolver(cfg *config.ApplicationConfig) {

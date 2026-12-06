@@ -1,42 +1,24 @@
 {{define "content"}}
-<div class="container container-lg">
+<div class="container container-lg stack">
 <div class="page-header">
-    <h1 class="page-title">📊 {{t "stats.title"}}</h1>
+    <h1 class="page-title">{{t "stats.title"}}</h1>
     <p>{{t "stats.subtitle"}}</p>
 </div>
 
-<div class="stats-grid">
-    <div class="stat-card">
-        <div class="stat-number">{{.Stats.TotalAirports}}</div>
-        <div class="stat-label">{{t "stats.total_airports"}}</div>
-    </div>
-
-    <div class="stat-card">
-        <div class="stat-number">{{.Stats.Countries}}</div>
-        <div class="stat-label">{{t "stats.countries"}}</div>
-    </div>
-
-    <div class="stat-card">
-        <div class="stat-number">{{.Stats.Cities}}</div>
-        <div class="stat-label">{{t "stats.cities"}}</div>
-    </div>
-
-    <div class="stat-card">
-        <div class="stat-number">{{.Stats.WithIATA}}</div>
-        <div class="stat-label">{{t "stats.with_iata"}}</div>
-    </div>
-</div>
+<dl class="stats-grid grid">
+    <div class="stat"><dt class="stat-label">{{t "stats.total_airports"}}</dt><dd class="stat-value">{{.Stats.TotalAirports}}</dd></div>
+    <div class="stat"><dt class="stat-label">{{t "stats.countries"}}</dt><dd class="stat-value">{{.Stats.Countries}}</dd></div>
+    <div class="stat"><dt class="stat-label">{{t "stats.cities"}}</dt><dd class="stat-value">{{.Stats.Cities}}</dd></div>
+    <div class="stat"><dt class="stat-label">{{t "stats.with_iata"}}</dt><dd class="stat-value">{{.Stats.WithIATA}}</dd></div>
+</dl>
 
 <div class="countries-section">
     <h2 class="countries-section-title">{{t "stats.by_country_heading"}}</h2>
-    <div class="countries-grid">
+    <ul class="tag-list">
         {{range $country, $count := .Countries}}
-        <a class="country-item" href="{{path "/airports/search"}}?q={{urlquery $country}}">
-            <span class="country-code">{{$country}}</span>
-            <span class="country-count">{{tf "stats.airports_count" "count" $count}}</span>
-        </a>
+        <li class="tag"><a class="tag-link" href="{{path "/airports/search"}}?q={{urlquery $country}}">{{$country}} · {{tf "stats.airports_count" "count" $count}}</a></li>
         {{end}}
-    </div>
+    </ul>
 </div>
 
 </div>
