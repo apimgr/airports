@@ -162,10 +162,11 @@ enabled and without JavaScript; a successful lookup shows nearby airports.
 | `explore` | Explore airports | Browse airport data and location tools. | `geoip` | Airports near your location | `/geoip` | Use your approximate IP location to find nearby airports. |
 | `explore` | Explore airports | Browse airport data and location tools. | `stats` | Airport statistics | `/stats` | Explore dataset coverage and counts. |
 
-The homepage also contains the functional section `discovery`, titled
-`Airport discovery`, with the description `Search airports and use the public
-API.` It uses the `Home discovery` component declared under `### UI components`.
-Its search form and API endpoint list are rendered inside that section card.
+The homepage places airport search in its lead block using the `Airport search`
+component declared under `### UI components`. The `explore` section follows it.
+A separate `api` functional section uses the `Home discovery` component to list
+the public airport API endpoints. Both functional blocks render directly on
+the homepage without cards; the API section has a heading and description.
 
 ### API routes
 
@@ -238,11 +239,11 @@ The public airport UI uses the following project feature components. Their CSS b
 | Airport result | `.airport-result-card`, `.airport-result-header`, `.airport-result-details` | none | hover, focus-visible |
 | Airport detail | `.airport-detail-header`, `.airport-detail-title`, `.airport-detail-subtitle`, `.detail-card`, `.detail-card-title`, `.detail-grid`, `.detail-item`, `.detail-label`, `.detail-value`, `.action-buttons`, `.json-section`, `.json-content` | none | none |
 | Airport map | `.airport-map`, `.map-toolbar`, `.map-heading`, `.map-zoom-controls`, `.map-control`, `.map-canvas`, `.map-canvas-content`, `.map-marker-layer`, `.map-marker`, `.map-attribution`, `.map-error` | none | hidden, active, error |
-| Airport search | `.search-container`, `.search-box`, `.search-box-input`, `.search-box-submit`, `.search-filters`, `.search-filter-input`, `.results-info`, `.results-grid`, `.results-list`, `.search-help` | none | empty, results |
-| GeoIP lookup | `.search-input-group`, `.search-input`, `.result-container`, `.result-card`, `.result-card-title`, `.result-data`, `.airport-item`, `.airport-codes`, `.airport-dist`, `.error-container` | none | hidden, error, results |
-| Dataset statistics | `.stats-grid`, `.stat-card`, `.stat-number`, `.stat-label`, `.countries-section`, `.countries-section-title`, `.countries-grid`, `.country-item`, `.country-code`, `.country-count` | none | hover |
-| Home discovery | `.form-group`, `.form-group-label`, `.input`, `.btn`, `.quick-results`, `.quick-result-item`, `.result-location`, `.node-list`, `.node-item`, `.badge`, `.code-block`, `.code-content`, `.copy-btn` | none | empty, results, hover, focus-visible |
-| Airport pagination | `.pagination` | previous, next | first, middle, last page |
+| Airport search | `.search-form`, `.search-form-row`, `.filter-bar`, `.filter-bar-field`, `.input`, `.btn`, `.result-list`, `.result-item`, `.result-title`, `.result-meta`, `.result-desc`, `.result-actions`, `.pagination`, `.pagination-link`, `.empty-state` | lead, grid, small/large input | empty, results, first/middle/last page, no results |
+| GeoIP lookup | `.search-form`, `.search-form-row`, `.input`, `.btn`, `.result-list`, `.result-item`, `.result-title`, `.result-meta`, `.empty-state`, `.alert-error` | none | hidden, error, results, empty |
+| Dataset statistics | `.stats-grid`, `.stat`, `.stat-label`, `.stat-value`, `.countries-section`, `.countries-section-title`, `.tag-list`, `.tag` | none | empty, populated, wrapping |
+| Home discovery | `.quick-results`, `.quick-result-item`, `.result-location`, `.node-list`, `.node-item`, `.badge`, `.code-block`, `.code-content`, `.copy-btn` | endpoint list | empty, results, hover, focus-visible |
+| Airport pagination | `.pagination`, `.pagination-link`, `.pagination-ellipsis`, `.pagination-info` | previous, next, numbered | first, middle, last page, gap |
 | Server page shell | `.page-header`, `.page-title`, `.page-lead`, `.section-card`, `.breadcrumb`, `.breadcrumb-link`, `.hub-list`, `.hub-item`, `.hub-link`, `.hub-title`, `.hub-desc` | `container-sm`, `container-md`, `container-lg` | current link, focus-visible, empty |
 | Server information and help | `.info-list`, `.info-label`, `.info-value`, `.feature-list`, `.feature-list-item`, `.feature-enabled`, `.feature-disabled`, `.code-block`, `.code-content`, `.copy-btn` | none | loading, success, error, empty |
 | PWA install help | `.install-card`, `.install-steps` | install action | browser instructions, installed app |
