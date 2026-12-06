@@ -23,16 +23,20 @@ alias is disabled unless `server.healthz.root.enabled` is true.
 
 ## Homepage data
 
-`GET /api/{api_version}/homepage` returns the same localized data rendered by
-`/`, inside the standard success envelope. The `data` object always contains
-`title`, `description`, `actions`, and `sections`; `actions` is an array even
-when empty. At most two actions are allowed, and only the first may be primary.
+`GET /api/{api_version}/homepage` returns the localized homepage content in the
+standard success envelope. The `data` object contains `title`, `description`,
+`actions`, and ordered `sections`; `actions` is an array even when empty. The
+optional `badge`, `lead_component`, and `stats` describe the lead block and real
+deployment facts. At most two actions are allowed, and only the first may be
+primary.
 
-Each section is either an item section with an `items` array or a functional
-section with a `component` name declared in `IDEA.md` and no `items` field.
-Item and section IDs are stable lowercase slugs; links are same-origin absolute
-paths or HTTPS URLs. When `IDEA.md` does not define homepage content, the
-localized title and description are used with empty action and section arrays.
+Each section contains exactly one of `items`, `commands`, or `component`. Item
+and command sections require a title; component sections may omit it. A
+component name must appear in `IDEA.md` under `### UI components`. Item and
+section IDs are stable lowercase slugs; item URLs are optional, and supplied
+links are same-origin absolute paths or HTTPS URLs. The homepage renders the
+airport search form in its lead, followed by the Explore links and the public
+API endpoint component.
 
 ## Browser reporting
 
@@ -53,7 +57,8 @@ bodies with a supported media type are silently discarded with `204`.
 ## Public web pages
 
 - **Airport directory**: `GET /airports` renders a server-side paginated directory; use `?page=N` to move between pages.
-- **Search**: `GET /airports/search?q=...`
+- **Search**: `GET /airports/search?q=...&page=...&limit=...`; the server renders
+  paginated results and preserves query parameters in page links.
 - **Nearby airports**: `GET /airports/nearby?lat=...&lon=...`
 - **Airport details**: `GET /airports/{ident}`
 - **Statistics**: `GET /stats`

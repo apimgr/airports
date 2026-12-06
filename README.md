@@ -17,8 +17,8 @@ Airports is a full-stack Go web application providing comprehensive global airpo
 ## Features
 
 - **48,069 airports** with immutable UUIDv7 identifiers, ICAO/IATA codes, names, city, country, coordinates, elevation, and type
-- **GeoIP integration** — nearby airports surfaced on the home page based on caller location
-- **Fast search** — by ICAO/IATA code, name, city, country, or coordinates
+- **GeoIP integration** — caller location and nearby airports on the GeoIP page
+- **Fast search** — by ICAO/IATA code, name, city, country, or coordinates, with server-rendered pagination
 - **Geographic queries** — airports within radius, bounding box, or nearest N
 - **Multiple formats** — JSON, CSV, GeoJSON via `Accept` header or `?format=` parameter
 - **REST API** with OpenAPI/Swagger documentation
@@ -163,7 +163,7 @@ Base URL: `http://YOUR_SERVER/api/{api_version}` (`{api_version}` defaults to `v
 |------|-------------|
 | `GET /airports` | Server-rendered, paginated airport directory |
 | `GET /airports/{ident}` | Airport detail page |
-| `GET /airports/search?q=...` | Airport search page |
+| `GET /airports/search?q=...&page=...&limit=...` | Server-rendered airport search with paginated results |
 | `GET /airports/nearby` | Nearby and bounding-box results |
 | `GET /stats` | Airport dataset statistics |
 | `GET /geoip` | Caller location and nearby airports when available |
@@ -214,7 +214,7 @@ API health `.txt` routes and `Accept: text/plain` responses use machine-readable
 | `GET /debug/*` | Operator-token-protected diagnostics when debug mode is enabled; internal diagnostics outside the API surface |
 | `GET /server/docs/graphql` | GraphiQL UI |
 | `POST /api/{api_version}/server/graphql` | GraphQL endpoint |
-| `GET /api/{api_version}/homepage` | Localized homepage actions and sections rendered by `/` |
+| `GET /api/{api_version}/homepage` | Localized homepage lead, actions, stats, and ordered sections rendered by `/` |
 | `GET /api/{api_version}/server/graphql` | Read-only GraphQL query using URL parameters |
 | `POST /api/graphql` | Direct alias for the current-version GraphQL endpoint |
 | `GET /api/graphql` | Read-only GraphQL query alias |

@@ -36,6 +36,7 @@ Airports is a public, read-only airport reference API. There are **no login acco
 - Search strings are size-capped (≤ 256 chars) and stripped of control characters.
 - ICAO/IATA codes are validated against `[A-Z0-9]{3,4}` before any lookup.
 - All inputs trimmed of whitespace before processing.
+- State-changing browser forms carry a 24-hour HMAC-signed `submit_id` bound to the browser session. The database records each request as in flight, then stores an encrypted response so a duplicate submission can replay its result without repeating the action. Invalid or expired IDs are redirected to a fresh form with a notice; `token_cleanup` removes expired records. Contact review and edit steps omit IDs because they only render the next step.
 
 ## Rate Limiting
 
