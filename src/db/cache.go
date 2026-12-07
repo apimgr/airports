@@ -44,18 +44,20 @@ var cacheTableReference = regexp.MustCompile("(?i)\\b(?:FROM|JOIN)\\s+([\"`]?[a-
 
 // standardCacheTables lists only application tables declared by the schema.
 var standardCacheTables = map[string]struct{}{
-	"api_tokens":           {},
-	"app_secrets":          {},
-	"compliance_events":    {},
-	"backups":              {},
-	"captcha_challenges":   {},
-	"owners":               {},
-	"pgp_metadata":         {},
-	"pgp_rotation_journal": {},
-	"scheduler_history":    {},
-	"scheduler_tasks":      {},
-	"security_reports":     {},
-	"security_thanks":      {},
+	"api_tokens":              {},
+	"app_secrets":             {},
+	"compliance_events":       {},
+	"backups":                 {},
+	"captcha_challenges":      {},
+	"owners":                  {},
+	"owner_cookie_migrations": {},
+	"pgp_metadata":            {},
+	"pgp_rotation_journal":    {},
+	"scheduler_history":       {},
+	"scheduler_tasks":         {},
+	"server_state":            {},
+	"security_reports":        {},
+	"security_thanks":         {},
 }
 
 type cacheColumn struct {

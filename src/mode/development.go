@@ -6,7 +6,7 @@ func GetErrorDetail(err error) string {
 	if err == nil {
 		return ""
 	}
-	if IsAppModeDev() || GetAppMode() == Debug {
+	if IsAppModeDev() {
 		return err.Error()
 	}
 	return "An internal error occurred. Please contact support if the problem persists."
@@ -15,13 +15,13 @@ func GetErrorDetail(err error) string {
 // ShouldEnableAutoReload reports whether development behavior should reload
 // templates and static assets automatically.
 func ShouldEnableAutoReload() bool {
-	return IsAppModeDev() || GetAppMode() == Debug
+	return IsAppModeDev()
 }
 
 // GetPanicRecoveryMode returns verbose recovery for development and graceful
 // recovery for production.
 func GetPanicRecoveryMode() string {
-	if IsAppModeDev() || GetAppMode() == Debug {
+	if IsAppModeDev() {
 		return "verbose"
 	}
 	return "graceful"

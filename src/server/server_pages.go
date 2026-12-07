@@ -722,12 +722,6 @@ func (s *Server) securityContactEmail(r *http.Request) string {
 		return strings.TrimSpace(s.config.Server.Tor.ContactEmail)
 	}
 	value := strings.TrimSpace(s.config.Server.Contact.Security.Email)
-	if value == "" || value == "security@{fqdn}" {
-		value = s.config.Web.Security.Admin
-	}
-	if value == "" {
-		value = "security@{fqdn}"
-	}
 	host := s.resolvedFQDN(r)
 	return resolveFQDNPlaceholder(value, host)
 }

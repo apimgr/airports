@@ -419,11 +419,11 @@ func TestLibSQLURLAddsSeparateTokenWithoutOverwritingURLToken(t *testing.T) {
 }
 
 func TestRewriteTableNamesOnlyForRemoteDatabase(t *testing.T) {
-	query := `CREATE INDEX IF NOT EXISTS idx_security_reports_status ON security_reports(status); SELECT name FROM sqlite_master WHERE name = 'security_reports'`
+	query := `CREATE INDEX IF NOT EXISTS idx_security_reports_status ON security_reports(status); CREATE TABLE owner_cookie_migrations(id INTEGER); CREATE TABLE server_state(key TEXT); SELECT name FROM sqlite_master WHERE name = 'security_reports'`
 	if got := rewriteTableNames(query, false); got != query {
 		t.Fatalf("SQLite query was rewritten: %s", got)
 	}
-	want := `CREATE INDEX IF NOT EXISTS srv_idx_security_reports_status ON srv_security_reports(status); SELECT name FROM sqlite_master WHERE name = 'srv_security_reports'`
+	want := `CREATE INDEX IF NOT EXISTS srv_idx_security_reports_status ON srv_security_reports(status); CREATE TABLE srv_owner_cookie_migrations(id INTEGER); CREATE TABLE srv_server_state(key TEXT); SELECT name FROM sqlite_master WHERE name = 'srv_security_reports'`
 	if got := rewriteTableNames(query, true); got != want {
 		t.Fatalf("remote query = %q, want %q", got, want)
 	}
@@ -436,10 +436,20 @@ func TestDatabaseObjectName(t *testing.T) {
 	}{
 		{false, "rate_limits", "rate_limits"},
 		{true, "rate_limits", "srv_rate_limits"},
+		{true, "owner_cookie_migrations", "srv_owner_cookie_migrations"},
+		{true, "server_state", "srv_server_state"},
 		{true, "srv_rate_limits", "srv_rate_limits"},
 	} {
 		if got := DatabaseObjectName(test.remote, test.name); got != test.want {
 			t.Errorf("DatabaseObjectName(%v, %q) = %q, want %q", test.remote, test.name, got, test.want)
+		}
+	}
+}
+
+func TestPersistentRemoteStateTablesAreCached(t *testing.T) {
+	for _, name := range []string{"owner_cookie_migrations", "server_state"} {
+		if _, ok := standardCacheTables[name]; !ok {
+			t.Errorf("standardCacheTables does not include %q", name)
 		}
 	}
 }

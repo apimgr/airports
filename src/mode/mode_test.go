@@ -11,11 +11,13 @@ import (
 // state into one another (Get/Set/SetDebugEnabled are backed by shared globals).
 func resetState(t *testing.T) {
 	t.Helper()
-	currentMode = Production
+	currentMode = AppModeProduction
 	debugEnabled = false
+	debugExplicit = false
 	t.Cleanup(func() {
-		currentMode = Production
+		currentMode = AppModeProduction
 		debugEnabled = false
+		debugExplicit = false
 	})
 }
 
@@ -26,18 +28,18 @@ func TestParseMode(t *testing.T) {
 		want    AppMode
 		wantErr bool
 	}{
-		{"development", "development", Development, false},
-		{"dev", "dev", Development, false},
-		{"devel", "devel", Development, false},
-		{"debug", "debug", Debug, false},
-		{"production", "production", Production, false},
-		{"prod", "prod", Production, false},
-		{"uppercase", "PRODUCTION", Production, false},
-		{"mixed-case", "DeVeLoPmEnT", Development, false},
-		{"whitespace", "  production  ", Production, false},
-		{"empty", "", Production, true},
-		{"invalid", "bogus", Production, true},
-		{"invalid-with-spaces", "  bogus  ", Production, true},
+		{"development", "development", AppModeDevelopment, false},
+		{"dev", "dev", AppModeDevelopment, false},
+		{"devel", "devel", AppModeDevelopment, false},
+		{"debug", "debug", AppModeDebug, false},
+		{"production", "production", AppModeProduction, false},
+		{"prod", "prod", AppModeProduction, false},
+		{"uppercase", "PRODUCTION", AppModeProduction, false},
+		{"mixed-case", "DeVeLoPmEnT", AppModeDevelopment, false},
+		{"whitespace", "  production  ", AppModeProduction, false},
+		{"empty", "", AppModeProduction, true},
+		{"invalid", "bogus", AppModeProduction, true},
+		{"invalid-with-spaces", "  bogus  ", AppModeProduction, true},
 	}
 
 	for _, tt := range tests {
@@ -65,23 +67,23 @@ func TestSet(t *testing.T) {
 	if err := SetAppMode("development"); err != nil {
 		t.Fatalf("SetAppMode(development): unexpected error: %v", err)
 	}
-	if GetAppMode() != Development {
-		t.Errorf("GetAppMode() = %q, want %q", GetAppMode(), Development)
+	if GetAppMode() != AppModeDevelopment {
+		t.Errorf("GetAppMode() = %q, want %q", GetAppMode(), AppModeDevelopment)
 	}
 
 	if err := SetAppMode("production"); err != nil {
 		t.Fatalf("SetAppMode(production): unexpected error: %v", err)
 	}
-	if GetAppMode() != Production {
-		t.Errorf("GetAppMode() = %q, want %q", GetAppMode(), Production)
+	if GetAppMode() != AppModeProduction {
+		t.Errorf("GetAppMode() = %q, want %q", GetAppMode(), AppModeProduction)
 	}
 
 	// Invalid input must not change the previously set mode.
 	if err := SetAppMode("bogus"); err == nil {
 		t.Fatal("SetAppMode(bogus): expected error, got nil")
 	}
-	if GetAppMode() != Production {
-		t.Errorf("GetAppMode() after failed SetAppMode = %q, want unchanged %q", GetAppMode(), Production)
+	if GetAppMode() != AppModeProduction {
+		t.Errorf("GetAppMode() after failed SetAppMode = %q, want unchanged %q", GetAppMode(), AppModeProduction)
 	}
 }
 
@@ -91,8 +93,8 @@ func TestSetFromValue(t *testing.T) {
 		if err := SetAppModeFromValue("debug"); err != nil {
 			t.Fatalf("SetAppModeFromValue(debug): unexpected error: %v", err)
 		}
-		if GetAppMode() != Debug {
-			t.Errorf("GetAppMode() = %v, want %v", GetAppMode(), Debug)
+		if GetAppMode() != AppModeDebug {
+			t.Errorf("GetAppMode() = %v, want %v", GetAppMode(), AppModeDebug)
 		}
 		if !IsDebugEnabled() {
 			t.Error("IsDebugEnabled() = false, want true after SetAppModeFromValue(\"debug\")")
@@ -175,8 +177,8 @@ func TestInitialize(t *testing.T) {
 		if err := Initialize("development"); err != nil {
 			t.Fatalf("Initialize: unexpected error: %v", err)
 		}
-		if GetAppMode() != Development {
-			t.Errorf("GetAppMode() = %q, want %q (CLI flag must win over env)", GetAppMode(), Development)
+		if GetAppMode() != AppModeDevelopment {
+			t.Errorf("GetAppMode() = %q, want %q (CLI flag must win over env)", GetAppMode(), AppModeDevelopment)
 		}
 	})
 
@@ -186,8 +188,8 @@ func TestInitialize(t *testing.T) {
 		if err := Initialize(""); err != nil {
 			t.Fatalf("Initialize: unexpected error: %v", err)
 		}
-		if GetAppMode() != Development {
-			t.Errorf("GetAppMode() = %v, want %v", GetAppMode(), Development)
+		if GetAppMode() != AppModeDevelopment {
+			t.Errorf("GetAppMode() = %v, want %v", GetAppMode(), AppModeDevelopment)
 		}
 	})
 
@@ -197,8 +199,8 @@ func TestInitialize(t *testing.T) {
 		if err := Initialize(""); err != nil {
 			t.Fatalf("Initialize: unexpected error: %v", err)
 		}
-		if GetAppMode() != Production {
-			t.Errorf("GetAppMode() = %q, want default %q", GetAppMode(), Production)
+		if GetAppMode() != AppModeProduction {
+			t.Errorf("GetAppMode() = %q, want default %q", GetAppMode(), AppModeProduction)
 		}
 	})
 
@@ -223,8 +225,8 @@ func TestInitialize(t *testing.T) {
 		if err := Initialize(""); err != nil {
 			t.Fatalf("Initialize: unexpected error: %v", err)
 		}
-		if GetAppMode() != Debug {
-			t.Errorf("GetAppMode() = %v, want %v", GetAppMode(), Debug)
+		if GetAppMode() != AppModeDebug {
+			t.Errorf("GetAppMode() = %v, want %v", GetAppMode(), AppModeDebug)
 		}
 		if !IsDebugEnabled() {
 			t.Error("IsDebugEnabled() = false, want true (MODE=debug alias)")
@@ -363,7 +365,7 @@ func TestShouldShowDebugEndpoints(t *testing.T) {
 		t.Fatalf("Set: %v", err)
 	}
 	if !ShouldShowDebugEndpoints() {
-		t.Error("ShouldShowDebugEndpoints() = false in production with debug on, want true (Production+Debug must be reachable)")
+		t.Error("ShouldShowDebugEndpoints() = false in production with debug on, want true (AppModeProduction+AppModeDebug must be reachable)")
 	}
 	SetDebugEnabled(false)
 }
@@ -474,7 +476,7 @@ func TestShouldEnableProfiling(t *testing.T) {
 		t.Fatalf("Set: %v", err)
 	}
 	if !ShouldEnableProfiling() {
-		t.Error("ShouldEnableProfiling() = false in production with debug on, want true (Production+Debug must be reachable)")
+		t.Error("ShouldEnableProfiling() = false in production with debug on, want true (AppModeProduction+AppModeDebug must be reachable)")
 	}
 	SetDebugEnabled(false)
 }
@@ -512,14 +514,14 @@ func TestGetPanicRecoveryMode(t *testing.T) {
 }
 
 func TestModeString(t *testing.T) {
-	if Development.String() != "development" {
-		t.Errorf("Development.String() = %q, want development", Development.String())
+	if AppModeDevelopment.String() != "development" {
+		t.Errorf("AppModeDevelopment.String() = %q, want development", AppModeDevelopment.String())
 	}
-	if Production.String() != "production" {
-		t.Errorf("Production.String() = %q, want production", Production.String())
+	if AppModeProduction.String() != "production" {
+		t.Errorf("AppModeProduction.String() = %q, want production", AppModeProduction.String())
 	}
-	if Debug.String() != "debug" {
-		t.Errorf("Debug.String() = %q, want debug", Debug.String())
+	if AppModeDebug.String() != "debug" {
+		t.Errorf("AppModeDebug.String() = %q, want debug", AppModeDebug.String())
 	}
 }
 
@@ -538,17 +540,31 @@ func TestGetAppModeString(t *testing.T) {
 	if err := SetAppMode("debug"); err != nil {
 		t.Fatal(err)
 	}
-	if got := GetAppModeString(); got != "development [debugging]" {
-		t.Errorf("GetAppModeString() for debug mode = %q, want development [debugging]", got)
+	if got := GetAppModeString(); got != "debug [debugging]" {
+		t.Errorf("GetAppModeString() for debug mode = %q, want debug [debugging]", got)
+	}
+}
+
+func TestInitializeDebugFlagExplicitFalseOverridesModeDefault(t *testing.T) {
+	resetState(t)
+	if err := SetAppMode("debug"); err != nil {
+		t.Fatal(err)
+	}
+	InitializeDebugFlag(false, true)
+	if IsDebugEnabled() {
+		t.Fatal("explicit --debug=false did not override the debug-mode default")
+	}
+	if GetAppModeString() != "debug" {
+		t.Fatalf("GetAppModeString() = %q, want debug", GetAppModeString())
 	}
 }
 
 func TestModeValidate(t *testing.T) {
-	if err := Production.ValidateAppMode(); err != nil {
-		t.Errorf("Production.ValidateAppMode() = %v, want nil", err)
+	if err := AppModeProduction.ValidateAppMode(); err != nil {
+		t.Errorf("AppModeProduction.ValidateAppMode() = %v, want nil", err)
 	}
-	if err := Development.ValidateAppMode(); err != nil {
-		t.Errorf("Development.ValidateAppMode() = %v, want nil", err)
+	if err := AppModeDevelopment.ValidateAppMode(); err != nil {
+		t.Errorf("AppModeDevelopment.ValidateAppMode() = %v, want nil", err)
 	}
 	if err := AppMode(-1).ValidateAppMode(); err == nil {
 		t.Error("AppMode(-1).ValidateAppMode(): expected error, got nil")

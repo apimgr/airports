@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -43,11 +44,13 @@ type BackupArchiveOptions struct {
 	ConfigDir          string
 	DataDir            string
 	DatabaseSnapshot   func(context.Context, string) error
+	AppSecrets         func(context.Context) ([]byte, error)
 	IncludeSSL         bool
 	IncludeData        bool
 	EncryptionPassword string
 	ComplianceEnabled  bool
 	AppVersion         string
+	SourceDriver       string
 	CreatedBy          string
 	BackupType         string
 	SnapshotAt         time.Time
@@ -71,6 +74,9 @@ const diskThresholdPercent = 90
 // entirely in memory, optionally AES-256-GCM/Argon2id encrypted, and only
 // then written to disk atomically (tmp file + rename).
 func CreateBackupArchive(destPath string, opts BackupArchiveOptions) error {
+	if !validSourceDriver(sourceDriver(opts.SourceDriver)) {
+		return fmt.Errorf("backup: invalid source driver %q", opts.SourceDriver)
+	}
 	if opts.ComplianceEnabled && opts.EncryptionPassword == "" {
 		return ErrEncryptionRequired
 	}
@@ -138,19 +144,20 @@ func CreateBackupArchive(destPath string, opts BackupArchiveOptions) error {
 	}
 
 	manifest := &Manifest{
-		Version:    ManifestVersion,
-		CreatedAt:  snapshot.Format(time.RFC3339),
-		CreatedBy:  opts.CreatedBy,
-		AppVersion: opts.AppVersion,
-		Contents:   contents,
-		Encrypted:  opts.EncryptionPassword != "",
-		Type:       backupType,
-		SnapshotAt: snapshot.Format(time.RFC3339),
-		Files:      files,
-		BaseBackup: opts.BaseBackup,
-		BaseSHA256: opts.BaseSHA256,
-		Deleted:    opts.Deleted,
-		Checksum:   checksum,
+		Version:      ManifestVersion,
+		CreatedAt:    snapshot.Format(time.RFC3339),
+		CreatedBy:    opts.CreatedBy,
+		AppVersion:   opts.AppVersion,
+		Contents:     contents,
+		SourceDriver: sourceDriver(opts.SourceDriver),
+		Encrypted:    opts.EncryptionPassword != "",
+		Type:         backupType,
+		SnapshotAt:   snapshot.Format(time.RFC3339),
+		Files:        files,
+		BaseBackup:   opts.BaseBackup,
+		BaseSHA256:   opts.BaseSHA256,
+		Deleted:      opts.Deleted,
+		Checksum:     checksum,
 	}
 	if manifest.CreatedBy == "" {
 		manifest.CreatedBy = "operator"
@@ -606,7 +613,8 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 	}
 
 	dbPath := findServerDB(opts.DataDir, opts.ConfigDir)
-	if dbPath != "" || opts.DatabaseSnapshot != nil {
+	remoteSource := opts.SourceDriver == "libsql" || opts.SourceDriver == "turso"
+	if !remoteSource && (dbPath != "" || opts.DatabaseSnapshot != nil) {
 		snapshotDir, err := paths.CreateTempDir()
 		if err != nil {
 			return nil, nil, fmt.Errorf("create snapshot temp directory: %w", err)
@@ -632,6 +640,23 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 			return nil, nil, err
 		}
 		addEntry("server.db")
+	}
+	if opts.AppSecrets != nil {
+		secrets, err := opts.AppSecrets(context.Background())
+		if err != nil {
+			return nil, nil, fmt.Errorf("export app secrets: %w", err)
+		}
+		if len(secrets) == 0 || !json.Valid(secrets) {
+			return nil, nil, errors.New("export app secrets: expected a non-empty JSON document")
+		}
+		header := &tar.Header{Name: "data/db/app_secrets.json", Mode: 0o600, Size: int64(len(secrets)), ModTime: time.Now().UTC(), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(header); err != nil {
+			return nil, nil, err
+		}
+		if _, err := tw.Write(secrets); err != nil {
+			return nil, nil, err
+		}
+		addEntry("app_secrets.json")
 	}
 
 	if err := addDir(filepath.Join(opts.ConfigDir, "template"), "config/template"); err != nil {

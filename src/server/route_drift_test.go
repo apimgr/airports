@@ -120,6 +120,103 @@ func TestAPIRouteDrift(t *testing.T) {
 	assertRouteSet(t, "OpenAPI mounted public routes", expectedDocs, documented)
 }
 
+func TestPageRouteDrift(t *testing.T) {
+	server := contactTestServer(t)
+	server.setupRouter()
+
+	expected := make(map[string]struct{})
+	for _, route := range readIDEAAPageRoutes(t) {
+		expected[route] = struct{}{}
+	}
+
+	registered := make(map[string]struct{})
+	_ = chi.Walk(server.router, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if strings.HasPrefix(path, "/api/") || path == "/mcp" || isInternalRoutePath(path) {
+			return nil
+		}
+		registered[strings.ToUpper(method)+" "+path] = struct{}{}
+		return nil
+	})
+	assertRouteSubset(t, "IDEA.md project page routes", expected, registered)
+}
+
+func assertRouteSubset(t *testing.T, name string, expected, actual map[string]struct{}) {
+	t.Helper()
+	expected = normalizeRepresentationRoutes(expected)
+	actual = normalizeRepresentationRoutes(actual)
+	var missing []string
+	for route := range expected {
+		if _, ok := actual[route]; !ok {
+			missing = append(missing, route)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Errorf("%s are not registered: %v", name, missing)
+	}
+}
+
+func readIDEAAPageRoutes(t *testing.T) []string {
+	t.Helper()
+	contents, err := os.ReadFile(filepath.Join("..", "..", "IDEA.md"))
+	if err != nil {
+		t.Fatalf("read IDEA.md page route inventory: %v", err)
+	}
+	var routes []string
+	inInventory := false
+	methodColumn, pathColumn := -1, -1
+	for _, line := range strings.Split(string(contents), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "### Page routes" {
+			inInventory = true
+			continue
+		}
+		if inInventory && strings.HasPrefix(trimmed, "### ") {
+			break
+		}
+		if !inInventory {
+			continue
+		}
+		cells := splitMarkdownTableRow(line)
+		if len(cells) == 0 {
+			continue
+		}
+		if methodColumn < 0 || pathColumn < 0 {
+			for index, cell := range cells {
+				switch strings.ToLower(strings.TrimSpace(cell)) {
+				case "method", "methods":
+					methodColumn = index
+				case "path", "endpoint", "route":
+					pathColumn = index
+				}
+			}
+			continue
+		}
+		if methodColumn >= len(cells) || pathColumn >= len(cells) {
+			continue
+		}
+		match := regexp.MustCompile("^`(/[^`]*)`$").FindStringSubmatch(strings.TrimSpace(cells[pathColumn]))
+		if len(match) != 2 {
+			continue
+		}
+		for _, method := range regexp.MustCompile("[/,]").Split(strings.ToUpper(strings.TrimSpace(cells[methodColumn])), -1) {
+			method = strings.TrimSpace(method)
+			if method != "" {
+				routes = append(routes, method+" "+match[1])
+			}
+		}
+	}
+	if !inInventory {
+		t.Fatal("IDEA.md has no ### Page routes inventory")
+	}
+	return routes
+}
+
+func isInternalRoutePath(path string) bool {
+	return strings.HasPrefix(path, "/debug/") || strings.HasPrefix(path, "/server/tor/") ||
+		strings.HasPrefix(path, "/server/metrics") || strings.HasPrefix(path, "/metrics")
+}
+
 func TestGraphQLPublicReadDrift(t *testing.T) {
 	server := contactTestServer(t)
 	routes := server.openAPIRouteSuperset()

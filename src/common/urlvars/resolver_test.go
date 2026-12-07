@@ -271,3 +271,38 @@ func TestAutomaticFallbackUsesHostnameWhenDomainIsUnset(t *testing.T) {
 		t.Fatalf("automatic fallback host = %q, want api.example.net", host)
 	}
 }
+
+func TestNormalizeDomainEntry(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{" HTTPS://MyApp.COM.:8443/path?q=1#part ", "myapp.com"},
+		{"myapp.com:8443/path?q=1", "myapp.com"},
+		{"ftp://myapp.com/path", ""},
+		{"https://user@myapp.com/path", ""},
+	}
+	for _, test := range tests {
+		if got := NormalizeDomainEntry(test.input); got != test.want {
+			t.Errorf("NormalizeDomainEntry(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestBuildStartupURLUsesConfiguredListenerSchemeAndPort(t *testing.T) {
+	options := testOptions()
+	options.DomainEnv = "https://api.example.net:8443/path"
+	options.ListenPort = "8080,8443"
+	manager := NewURLResolverManager(options)
+	if got, ok := manager.BuildStartupURL("/server/healthz"); !ok || got != "https://api.example.net:8443/server/healthz" {
+		t.Fatalf("BuildStartupURL() = (%q,%t), want (https://api.example.net:8443/server/healthz,true)", got, ok)
+	}
+}
+
+func TestBuildURLWithoutResolvedHostReturnsRelativePath(t *testing.T) {
+	options := URLResolverOptions{Hostname: "localhost", HostEnv: "localhost", ListenPort: "8080"}
+	manager := NewURLResolverManager(options)
+	if got := manager.BuildURL(nil, "/server/healthz"); got != "/server/healthz" {
+		t.Fatalf("BuildURL() without host = %q, want relative path", got)
+	}
+}

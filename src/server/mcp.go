@@ -53,7 +53,6 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeMCPHTTPError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "MCP accepts POST requests only.")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var request mcpRequest
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.JSONRPC != "2.0" || request.Method == "" {
 		writeMCPHTTPError(w, http.StatusBadRequest, "INVALID_JSON_RPC", "The request is not a valid JSON-RPC message.")
@@ -61,8 +60,16 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	version := strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))
 	meta := mcpProtocolVersion(request)
-	if (request.Method == "initialize" && meta == "" && version == "") || (version != "" && !supportedMCPVersion(version)) {
+	if request.Method == "initialize" || (version != "" && !supportedMCPVersion(version)) {
 		writeMCPRPCError(w, http.StatusBadRequest, request.ID, -32002, "Unsupported protocol version. Supported protocol version: 2026-07-28.")
+		return
+	}
+	if isMCPNotification(request) {
+		if version == "" || (meta != "" && !supportedMCPVersion(meta)) {
+			writeMCPRPCError(w, http.StatusBadRequest, request.ID, -32002, "Unsupported protocol version. Supported protocol version: 2026-07-28.")
+			return
+		}
+		writeMCPRPCError(w, http.StatusBadRequest, nil, -32600, "Invalid Request")
 		return
 	}
 	if err := s.validateMCPHeaders(r, request); err != nil {
@@ -79,11 +86,11 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeMCPRPCError(w, status, request.ID, rpcCode, rpcMessage)
 		return
 	}
-	if len(request.ID) == 0 || string(request.ID) == "null" {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
 	writeMCPResult(w, request.ID, result)
+}
+
+func isMCPNotification(request mcpRequest) bool {
+	return len(request.ID) == 0 || string(request.ID) == "null"
 }
 
 func (s *Server) validateMCPHeaders(r *http.Request, request mcpRequest) error {

@@ -609,7 +609,8 @@ func TestHandleSecurityTxtCircuitIDAloneDoesNotUseTorContact(t *testing.T) {
 	s := newTestServer(t)
 	s.config.Server.Tor.OnionAddress = "exampleexampleexampleexampleexampleexampleexampleexample.onion"
 	s.config.Server.Tor.ContactEmail = "onion@example.onion"
-	s.config.Web.Security.Admin = "clearnet@example.com"
+	s.config.Server.Contact.Security.Email = "clearnet@example.com"
+	s.config.Web.Security.Admin = "admin@example.com"
 	r := httptest.NewRequest(http.MethodGet, "http://exampleexampleexampleexampleexampleexampleexampleexample.onion/.well-known/security.txt", nil)
 	r = r.WithContext(context.WithValue(r.Context(), torCircuitContextKey{}, "fc00::1234"))
 	w := httptest.NewRecorder()
@@ -621,6 +622,9 @@ func TestHandleSecurityTxtCircuitIDAloneDoesNotUseTorContact(t *testing.T) {
 	}
 	if !strings.Contains(body, "clearnet@example.com") || !strings.Contains(body, "Preferred-Languages:") {
 		t.Errorf("clearnet security.txt omitted configured contact or language preference: %q", body)
+	}
+	if strings.Contains(body, "admin@example.com") {
+		t.Errorf("clearnet security.txt exposed the admin address: %q", body)
 	}
 }
 

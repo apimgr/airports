@@ -171,6 +171,33 @@ func TestDefaultApplicationConfig(t *testing.T) {
 	}
 }
 
+func TestActiveRequestLimitDefaultsAndInvalidOverrides(t *testing.T) {
+	defaults := DefaultApplicationConfig().Server.Limits
+	if defaults.ActiveRequestLimit() < 32 || defaults.ActiveRequestLimit() > 4096 {
+		t.Fatalf("CPU-scaled active request default = %d, outside documented bounds", defaults.ActiveRequestLimit())
+	}
+	for _, input := range []string{
+		"max_active_requests: 0\n",
+		"max_active_requests: -1\n",
+		"max_active_requests: 65537\n",
+		"max_active_requests: many\n",
+	} {
+		var limits LimitsConfig
+		if err := yaml.Unmarshal([]byte(input), &limits); err != nil {
+			t.Fatalf("unmarshal %q: %v", input, err)
+		}
+		validateServerLimits(&limits, defaults)
+		if limits.MaxActiveRequests != nil || limits.ActiveRequestLimit() != defaults.ActiveRequestLimit() {
+			t.Errorf("invalid override %q produced %+v, effective limit %d", input, limits.MaxActiveRequests, limits.ActiveRequestLimit())
+		}
+	}
+	valid := &OptionalInt{Value: 128, Raw: "128", Valid: true}
+	limits := LimitsConfig{MaxActiveRequests: valid}
+	if got := limits.ActiveRequestLimit(); got != 128 {
+		t.Fatalf("explicit active request limit = %d, want 128", got)
+	}
+}
+
 func TestValidateGeoIPContentRestrictions(t *testing.T) {
 	validID := "airport:01a21a4d-4000-76ad-8874-ae2b0b8d0b9d"
 	got := validateGeoIPContentRestrictions(map[string][]string{

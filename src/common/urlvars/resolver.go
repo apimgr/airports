@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -43,6 +44,7 @@ type URLResolverOptions struct {
 	Hostname     string
 	HostEnv      string
 	ListenPort   string
+	TLSEnabled   bool
 	OnionAddress string
 	I2PAddress   string
 	ProjectName  string
@@ -73,6 +75,7 @@ type URLResolverManager struct {
 
 // NewManager creates a resolver with the configured URL-detection policy.
 func NewURLResolverManager(options URLResolverOptions) *URLResolverManager {
+	options.DomainEnv = normalizeDomainEntries(options.DomainEnv)
 	if options.Hostname == "" {
 		options.Hostname, _ = os.Hostname()
 	}
@@ -106,6 +109,7 @@ func (m *URLResolverManager) UpdateOptions(options URLResolverOptions) {
 	if options.DomainEnv == "" {
 		options.DomainEnv = m.options.DomainEnv
 	}
+	options.DomainEnv = normalizeDomainEntries(options.DomainEnv)
 	if options.Detection.MinSamples <= 0 {
 		options.Detection.MinSamples = 3
 	}
@@ -148,7 +152,11 @@ func configuredDomains(options URLResolverOptions) []string {
 	seen := make(map[string]bool)
 	var result []string
 	for _, value := range values {
-		host, _, ok := parseHostPort(strings.TrimSpace(value))
+		host := NormalizeDomainEntry(value)
+		if host == "" {
+			continue
+		}
+		_, _, ok := parseHostPort(host)
 		if !ok || !IsValidHost(host, options.Development, options.ProjectName) || isOverlayHost(host) {
 			continue
 		}
@@ -176,7 +184,12 @@ func (m *URLResolverManager) GetRequestURLVariables(r *http.Request) (proto, fqd
 		if primary == "" {
 			primary = automaticFallbackHost(options)
 		}
-		return "http", primary, ""
+		proto := configuredProto(options)
+		port := listenPort(options.ListenPort, proto)
+		if port == "80" || port == "443" {
+			port = ""
+		}
+		return proto, primary, port
 	}
 	requestHost, requestPort, _ := parseHostPort(r.Host)
 	originalHost, _, _ := parseHostPort(OriginalRequestHost(r))
@@ -288,7 +301,24 @@ func (m *URLResolverManager) BuildURL(r *http.Request, path string) string {
 	} else if ip := net.ParseIP(fqdn); ip != nil && ip.To4() == nil {
 		host = "[" + fqdn + "]"
 	}
+	if fqdn == "" {
+		return base + path
+	}
 	return proto + "://" + host + base + path
+}
+
+// BuildAbsoluteURL returns a URL only when a host can be resolved safely.
+func (m *URLResolverManager) BuildAbsoluteURL(r *http.Request, path string) (string, bool) {
+	_, fqdn, _ := m.GetRequestURLVariables(r)
+	if fqdn == "" {
+		return "", false
+	}
+	return m.BuildURL(r, path), true
+}
+
+// BuildStartupURL builds an absolute URL without request-derived values.
+func (m *URLResolverManager) BuildStartupURL(path string) (string, bool) {
+	return m.BuildAbsoluteURL(nil, path)
 }
 
 // GetBaseDomain returns the configured or inferred registrable domain.
@@ -493,7 +523,8 @@ func (m *URLResolverManager) observeResolution(proto, host string) {
 
 func configuredPrimary(options URLResolverOptions) string {
 	for _, candidate := range strings.Split(options.DomainEnv, ",") {
-		host, _, ok := parseHostPort(strings.TrimSpace(candidate))
+		host := NormalizeDomainEntry(candidate)
+		_, _, ok := parseHostPort(host)
 		if ok && IsValidHost(host, options.Development, options.ProjectName) && !isOverlayHost(host) {
 			return strings.ToLower(host)
 		}
@@ -509,11 +540,86 @@ func automaticFallbackHost(options URLResolverOptions) string {
 		}
 	}
 	for _, wantIPv6 := range []bool{true, false} {
-		if host := publicInterfaceIP(wantIPv6); host != "" {
+		if host := DiscoveredPublicIP(wantIPv6); host != "" {
 			return host
 		}
 	}
-	return "localhost"
+	return ""
+}
+
+func configuredProto(options URLResolverOptions) string {
+	if options.TLSEnabled {
+		return "https"
+	}
+	ports := strings.Split(options.ListenPort, ",")
+	for _, value := range ports {
+		if strings.TrimSpace(value) == "443" {
+			return "https"
+		}
+	}
+	if len(ports) > 1 && strings.TrimSpace(ports[1]) != "" {
+		return "https"
+	}
+	return "http"
+}
+
+// NormalizeDomainEntry strips URL components and normalizes a DOMAIN value.
+// It rejects unsupported schemes, userinfo, and entries without a host.
+func NormalizeDomainEntry(entry string) string {
+	value := strings.TrimSpace(entry)
+	if value == "" {
+		return ""
+	}
+	if strings.Contains(value, "://") {
+		if !strings.HasPrefix(strings.ToLower(value), "http://") && !strings.HasPrefix(strings.ToLower(value), "https://") {
+			return ""
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.User != nil || parsed.Host == "" {
+			return ""
+		}
+		value = parsed.Host
+	} else {
+		if strings.Contains(value, "\\") || strings.Contains(value, "@") {
+			return ""
+		}
+		if index := strings.IndexAny(value, "/?#"); index >= 0 {
+			value = value[:index]
+		}
+	}
+	if strings.Contains(value, "@") {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(value); err == nil {
+		value = host
+	} else if strings.Contains(value, ":") {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+}
+
+func normalizeDomainEntries(value string) string {
+	seen := make(map[string]struct{})
+	entries := strings.Split(value, ",")
+	clean := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		host := NormalizeDomainEntry(entry)
+		if host == "" {
+			if strings.TrimSpace(entry) != "" {
+				log.Printf("Warning: invalid DOMAIN entry %q", strings.TrimSpace(entry))
+			}
+			continue
+		}
+		if host != strings.TrimSpace(entry) {
+			log.Printf("Info: normalized DOMAIN entry %q to %q", strings.TrimSpace(entry), host)
+		}
+		if _, exists := seen[host]; exists {
+			continue
+		}
+		seen[host] = struct{}{}
+		clean = append(clean, host)
+	}
+	return strings.Join(clean, ",")
 }
 
 func isLoopbackHost(host string) bool {
@@ -706,6 +812,22 @@ func BuildURL(r *http.Request, path string) string {
 	manager := defaultManager
 	defaultMu.RUnlock()
 	return manager.BuildURL(r, path)
+}
+
+// BuildAbsoluteURL returns an absolute URL only when a safe host is available.
+func BuildAbsoluteURL(r *http.Request, path string) (string, bool) {
+	defaultMu.RLock()
+	manager := defaultManager
+	defaultMu.RUnlock()
+	return manager.BuildAbsoluteURL(r, path)
+}
+
+// BuildStartupURL builds an absolute URL using configured sources only.
+func BuildStartupURL(path string) (string, bool) {
+	defaultMu.RLock()
+	manager := defaultManager
+	defaultMu.RUnlock()
+	return manager.BuildStartupURL(path)
 }
 
 // GetBaseDomain returns the current process resolver's inferred base domain.

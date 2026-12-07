@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 const maxOperatorContentBytes = 256 * 1024
 
 var invalidOperatorContentWarnings sync.Map
+var operatorHeadingPattern = regexp.MustCompile(`(?i)</?h([1-6])\b[^>]*>`)
 
 func (s *Server) operatorHTML(r *http.Request, name string) template.HTML {
 	s.configMu.RLock()
@@ -113,6 +115,7 @@ func renderOperatorContent(r *http.Request, name, language string, content confi
 	case "txt":
 		body = renderOperatorText(body)
 	}
+	body = relevelOperatorHeadings(body)
 	if torRequest {
 		body = stripTorExternalLinks(body, r.Host)
 	}
@@ -260,6 +263,44 @@ func renderOperatorMarkdown(body string) string {
 	if err := markdown.Convert([]byte(body), &rendered); err != nil {
 		return "<p>" + html.EscapeString(body) + "</p>"
 	}
+	return rendered.String()
+}
+
+func relevelOperatorHeadings(source string) string {
+	matches := operatorHeadingPattern.FindAllStringSubmatchIndex(source, -1)
+	if len(matches) == 0 {
+		return source
+	}
+	shallowest := 6
+	for _, match := range matches {
+		level := int(source[match[2]] - '0')
+		if level < shallowest {
+			shallowest = level
+		}
+	}
+	var rendered strings.Builder
+	previous := 2
+	last := 0
+	for _, match := range matches {
+		rendered.WriteString(source[last:match[0]])
+		level := int(source[match[2]] - '0')
+		target := 3 + level - shallowest
+		if target > 6 {
+			target = 6
+		}
+		if target > previous+1 {
+			target = previous + 1
+		}
+		tag := source[match[0]:match[1]]
+		rendered.WriteString(tag[:match[2]-match[0]])
+		rendered.WriteByte(byte('0' + target))
+		rendered.WriteString(tag[match[3]-match[0]:])
+		if !strings.HasPrefix(tag, "</") {
+			previous = target
+		}
+		last = match[1]
+	}
+	rendered.WriteString(source[last:])
 	return rendered.String()
 }
 

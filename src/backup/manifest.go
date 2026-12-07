@@ -16,6 +16,7 @@ type Manifest struct {
 	CreatedBy        string       `json:"created_by"`
 	AppVersion       string       `json:"app_version"`
 	Contents         []string     `json:"contents"`
+	SourceDriver     string       `json:"source_driver,omitempty"`
 	Encrypted        bool         `json:"encrypted"`
 	EncryptionMethod string       `json:"encryption_method,omitempty"`
 	Type             string       `json:"type"`
@@ -64,11 +65,20 @@ func UnmarshalManifest(data []byte) (*Manifest, error) {
 		m.Type = "full"
 		m.SnapshotAt = m.CreatedAt
 		m.Checksum = legacy.Checksum
+		if containsContent(m.Contents, "server.db") {
+			m.SourceDriver = "sqlite"
+		}
 		m.legacy = true
 		return &m, nil
 	}
 	if m.Type != "full" && m.Type != "incremental" {
 		return nil, fmt.Errorf("backup: invalid manifest type %q", m.Type)
+	}
+	if m.SourceDriver != "" && !validSourceDriver(m.SourceDriver) {
+		return nil, fmt.Errorf("backup: invalid source driver %q", m.SourceDriver)
+	}
+	if m.SourceDriver == "" && containsContent(m.Contents, "server.db") {
+		m.SourceDriver = "sqlite"
 	}
 	if m.SnapshotAt == "" || m.Checksum == "" {
 		return nil, fmt.Errorf("backup: manifest is missing snapshot_at or sha256")
@@ -77,4 +87,29 @@ func UnmarshalManifest(data []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("backup: incremental manifest is missing base metadata")
 	}
 	return &m, nil
+}
+
+func validSourceDriver(driver string) bool {
+	switch driver {
+	case "sqlite", "postgres", "mysql", "mariadb", "libsql", "mssql":
+		return true
+	default:
+		return false
+	}
+}
+
+func containsContent(contents []string, want string) bool {
+	for _, content := range contents {
+		if content == want {
+			return true
+		}
+	}
+	return false
+}
+
+func sourceDriver(driver string) string {
+	if driver == "" {
+		return "sqlite"
+	}
+	return driver
 }

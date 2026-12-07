@@ -44,6 +44,52 @@ func TestFormatStartupDatetimeDoesNotZeroPadDay(t *testing.T) {
 	}
 }
 
+func TestRemoteDatabaseIsEmptyIgnoresFirstRunSecretsOnly(t *testing.T) {
+	databasePath := filepath.Join(newMainTestDir(t), "remote.db")
+	store, err := db.OpenSQLite(databasePath, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	empty, err := remoteDatabaseIsEmpty(context.Background(), store)
+	if err != nil || !empty {
+		t.Fatalf("first-run database empty = %t, err = %v; want true", empty, err)
+	}
+	if _, err := store.Exec(`CREATE TABLE owners (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Exec(`INSERT INTO owners(id) VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	empty, err = remoteDatabaseIsEmpty(context.Background(), store)
+	if err != nil || empty {
+		t.Fatalf("populated database empty = %t, err = %v; want false", empty, err)
+	}
+	if _, err := store.Exec(`DELETE FROM owners`); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []struct {
+		name, schema, insert string
+	}{
+		{"owner_cookie_migrations", `id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL`, `INSERT INTO owner_cookie_migrations(id, started_at) VALUES (1, 1)`},
+		{"server_state", `key TEXT PRIMARY KEY, value TEXT NOT NULL`, `INSERT INTO server_state(key, value) VALUES ('owner_cookie_legacy_window', '{}')`},
+	} {
+		if _, err := store.Exec(`CREATE TABLE ` + table.name + ` (` + table.schema + `)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Exec(table.insert); err != nil {
+			t.Fatal(err)
+		}
+		empty, err = remoteDatabaseIsEmpty(context.Background(), store)
+		if err != nil || empty {
+			t.Fatalf("database with %s data empty = %t, err = %v; want false", table.name, empty, err)
+		}
+		if _, err := store.Exec(`DROP TABLE ` + table.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestDatabaseConnectionCheckTracksFailureAndRecovery(t *testing.T) {
 	databaseErrorState.Lock()
 	databaseErrorState.failures = 0
@@ -548,14 +594,6 @@ func TestFindRandomPort(t *testing.T) {
 	}
 }
 
-// getOutboundIP dials 8.8.8.8:80 via UDP, which never actually sends a
-// packet (connectionless), so this is safe to call in any environment; it
-// simply asserts the function returns without panicking.
-func TestGetOutboundIP(t *testing.T) {
-	ip := getOutboundIP()
-	t.Logf("getOutboundIP() = %q", ip)
-}
-
 func TestParsePortSpec(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -675,14 +713,7 @@ func TestRedirectHTTPToHTTPS(t *testing.T) {
 	}
 }
 
-func TestGetAccessibleURL(t *testing.T) {
-	url := getAccessibleURL("64123")
-	if !strings.Contains(url, "64123") {
-		t.Errorf("getAccessibleURL(64123) = %q, want it to contain the port", url)
-	}
-	if !strings.HasPrefix(url, "http://") {
-		t.Errorf("getAccessibleURL(64123) = %q, want http:// prefix", url)
-	}
+func TestGetServerAccessibleURL(t *testing.T) {
 	tests := []struct {
 		name, port string
 		secure     bool
@@ -740,7 +771,7 @@ func TestResolveFQDN(t *testing.T) {
 		},
 		{
 			name:   "internal hostname is rejected in production",
-			domain: "dev.local", want: "localhost",
+			domain: "dev.local", want: "",
 		},
 		{
 			name:   "DOMAIN overlay address is skipped",
@@ -751,8 +782,8 @@ func TestResolveFQDN(t *testing.T) {
 			system: "localhost", hostEnv: "host.example.com", want: "host.example.com",
 		},
 		{
-			name: "localhost is the final fallback",
-			want: "localhost",
+			name: "no safe origin resolves without a configured host",
+			want: "",
 		},
 	}
 	for _, test := range tests {

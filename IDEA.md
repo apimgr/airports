@@ -199,35 +199,17 @@ Each public read is listed with its operation-derived GraphQL field. The `.txt` 
 
 ### Page routes
 
-These routes render public, server-side HTML pages. Search and location forms submit with GET to their paired pages. Server page forms follow AI.md CSRF and progressive-enhancement requirements.
+These project-defined routes render public, server-side HTML pages. Search and location forms submit with GET to their paired pages; the paired API route identifies the equivalent data request.
 
-| Path | Method | Description |
-|------|--------|-------------|
-| `/` | GET | Airport discovery homepage. |
-| `/airports` | GET | Paginated airport directory. |
-| `/airports/search` | GET | Airport search page and GET search form action. |
-| `/airports/nearby` | GET | Nearby-airport page and GET coordinate form action. |
-| `/airports/{ident}` | GET | Airport detail page. |
-| `/stats` | GET | Dataset statistics page. |
-| `/geoip` | GET | Caller or requested-IP GeoIP page and GET lookup form action. |
-| `/server/about` | GET | Server and project information. |
-| `/server/help` | GET | Help hub with project, API, and registered help pages. |
-| `/server/help/mcp` | GET | MCP setup and usage guide. |
-| `/server/healthz` | GET | Health page with HTML, JSON, or text content negotiation. |
-| `/server/privacy` | GET | Privacy notice and visitor privacy controls. |
-| `/server/preferences` | GET, POST | Guest preferences hub and save form. |
-| `/server/preferences/sync` | GET, POST | Export and import cross-device preferences. |
-| `/server/preferences/sync/import` | GET | Import preferences from a shared code or URL. |
-| `/server/preferences/tokens` | GET | Owner-token page; creation and restore forms are always available, while management requires an owner cookie or the restored operator token. |
-| `/server/dpo` | GET | Data protection officer information and rights request options. |
-| `/server/terms` | GET | Terms of service. |
-| `/server/contact` | GET, POST | Contact form and submission result. |
-| `/server/security` | GET | Security contact and disclosure overview. |
-| `/server/security/policy` | GET | Security disclosure policy. |
-| `/server/security/thanks` | GET | Security acknowledgments. |
-| `/server/security/report/{tracking_id}` | GET | Security report status page. |
-| `/server/docs/swagger` | GET | Interactive API reference; plain OpenAPI endpoint remains usable without JavaScript. |
-| `/server/docs/graphql` | GET | Interactive GraphQL explorer; plain GraphQL endpoint remains usable without JavaScript. |
+| Path | Method | Page or action | Auth | Purpose, form fields, and paired API route |
+|------|--------|---------------|------|--------------------------------------------|
+| `/` | GET | Page | Public | Airport discovery homepage; search form fields `q`; API `GET /api/{api_version}/homepage` and `GET /api/{api_version}/airports/search`. |
+| `/airports` | GET | Page | Public | Paginated airport directory; API `GET /api/{api_version}/airports`. |
+| `/airports/search` | GET | Page and form action | Public | Airport search; query fields `q`, `limit`; API `GET /api/{api_version}/airports/search`. |
+| `/airports/nearby` | GET | Page and form action | Public | Nearby airport search; query fields `lat`, `lon`, `radius`, `units`, `limit`; API `GET /api/{api_version}/airports/nearby`. |
+| `/airports/{ident}` | GET | Page | Public | Airport detail; API `GET /api/{api_version}/airports/{ident}`. |
+| `/stats` | GET | Page | Public | Dataset statistics; API `GET /api/{api_version}/stats`. |
+| `/geoip` | GET | Page and form action | Public | GeoIP lookup; query field `ip`; API `GET /api/{api_version}/geoip` or `GET /api/{api_version}/geoip/{ip}`. |
 
 The optional `/healthz` alias and pages under `/debug/*` are enabled only by their documented configuration or debug flag and are not part of the default public page set.
 

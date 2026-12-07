@@ -28,6 +28,8 @@ func TestParseSecurityMaintenanceArgs(t *testing.T) {
 		{name: "list all", input: "list", want: []string{"list", ""}},
 		{name: "list filtered", input: "list\x00--status\x00triaged", want: []string{"list", "triaged"}},
 		{name: "show", input: "show\x00sec_0123456789abcdef", want: []string{"show", "sec_0123456789abcdef"}},
+		{name: "export default path", input: "export\x00sec_0123456789abcdef", want: []string{"export", "sec_0123456789abcdef", "sec_0123456789abcdef.asc"}},
+		{name: "export explicit path", input: "export\x00sec_0123456789abcdef\x00--output\x00/tmp/report.asc", want: []string{"export", "sec_0123456789abcdef", "/tmp/report.asc"}},
 		{name: "update keeps comment spaces", input: "update\x00sec_0123456789abcdef\x00--comment\x00Needs coordinated disclosure", want: []string{"update", "sec_0123456789abcdef"}},
 		{name: "reject invalid list status", input: "list\x00--status\x00unknown", wantErr: true},
 	}
@@ -47,6 +49,17 @@ func TestParseSecurityMaintenanceArgs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestValidSecurityTrackingID(t *testing.T) {
+	if !validSecurityTrackingID("sec_0123456789abcdef") {
+		t.Fatal("expected valid tracking ID")
+	}
+	for _, value := range []string{"../sec_0123456789abcdef", "sec_0123456789abcdeg", "sec_short"} {
+		if validSecurityTrackingID(value) {
+			t.Errorf("validSecurityTrackingID(%q) = true, want false", value)
+		}
 	}
 }
 

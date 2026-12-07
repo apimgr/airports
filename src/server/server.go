@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/apimgr/airports/src/airports"
@@ -54,6 +55,7 @@ type Server struct {
 	config            *config.ApplicationConfig
 	configDir         string
 	configMu          sync.RWMutex // guards config hot-reload
+	activeRequests    atomic.Int64
 	proxyCIDRs        *trustedProxyCIDRCache
 	router            *chi.Mux
 	routeRegistry     *routeRegistry
@@ -363,8 +365,9 @@ func (s *Server) configureURLResolver(cfg *config.ApplicationConfig) {
 	}
 	options := urlvars.URLResolverOptions{
 		DomainEnv: os.Getenv("DOMAIN"), ListenPort: cfg.Server.Port,
+		TLSEnabled:   serverServesHTTPS(cfg),
 		OnionAddress: onionAddress, ProjectName: "airports",
-		Development: strings.EqualFold(cfg.Server.Mode, "development"), Detection: cfg.Server.URLDetection,
+		Development: strings.EqualFold(cfg.Server.Mode, "development") || strings.EqualFold(cfg.Server.Mode, "debug"), Detection: cfg.Server.URLDetection,
 		TrustedPeer: s.IsTrustedProxyRequest, BaseURL: RequestBaseURL,
 	}
 	if s.i2p != nil {
@@ -378,6 +381,17 @@ func (s *Server) configureURLResolver(cfg *config.ApplicationConfig) {
 		s.urlResolver.UpdateOptions(options)
 	}
 	urlvars.SetDefaultURLResolverManager(s.urlResolver)
+}
+
+func serverServesHTTPS(cfg *config.ApplicationConfig) bool {
+	if cfg.Server.SSL.Enabled {
+		return true
+	}
+	ports := strings.Split(cfg.Server.Port, ",")
+	if len(ports) == 1 {
+		return strings.TrimSpace(ports[0]) == "443"
+	}
+	return len(ports) == 2 && strings.TrimSpace(ports[1]) == "443"
 }
 
 // SetI2PManager attaches the optional eepsite lifecycle to request handling.
@@ -571,6 +585,7 @@ func (s *Server) renderErrorPage(w http.ResponseWriter, r *http.Request, status 
 		data := map[string]interface{}{
 			"Title":      i18n.TranslateFormattedText(lang, "errors.status_title", "code", status),
 			"StatusCode": status,
+			"StatusText": i18n.TranslateFormattedText(lang, "errors.status_title", "code", status),
 			"Message":    message,
 		}
 		// On a pre-write template failure, fall back to a bare (unthemed)
@@ -809,7 +824,7 @@ func (s *Server) resolvedFQDN(r *http.Request) string {
 
 func resolveFQDNPlaceholder(value, host string) string {
 	value = strings.TrimSpace(value)
-	if strings.Contains(value, "{fqdn}") && host == "localhost" {
+	if strings.Contains(value, "{fqdn}") && (host == "" || strings.EqualFold(host, "localhost")) {
 		return ""
 	}
 	return strings.ReplaceAll(value, "{fqdn}", host)
@@ -1427,11 +1442,13 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 
 		// Reporting API (AI.md PART 11 §"Reporting API (Modern + Legacy)"):
 		// NEL has its own report group; all other reports use default.
-		reportURL := s.publicBaseURL(r) + s.APIBasePath() + "/server/reports/default"
-		nelURL := s.publicBaseURL(r) + s.APIBasePath() + "/server/reports/nel"
-		h.Set("Reporting-Endpoints", `default="`+reportURL+`", nel="`+nelURL+`"`)
-		h.Set("Report-To", `{"group":"default","max_age":10886400,"endpoints":[{"url":"`+reportURL+`"}]}, {"group":"nel","max_age":10886400,"endpoints":[{"url":"`+nelURL+`"}]}`)
-		h.Set("NEL", `{"report_to":"nel","max_age":2592000,"include_subdomains":true}`)
+		if baseURL := s.publicBaseURL(r); baseURL != "" {
+			reportURL := baseURL + s.APIBasePath() + "/server/reports/default"
+			nelURL := baseURL + s.APIBasePath() + "/server/reports/nel"
+			h.Set("Reporting-Endpoints", `default="`+reportURL+`", nel="`+nelURL+`"`)
+			h.Set("Report-To", `{"group":"default","max_age":10886400,"endpoints":[{"url":"`+reportURL+`"}]}, {"group":"nel","max_age":10886400,"endpoints":[{"url":"`+nelURL+`"}]}`)
+			h.Set("NEL", `{"report_to":"nel","max_age":2592000,"include_subdomains":true}`)
+		}
 
 		// Content-Security-Policy (AI.md PART 11 §"Content Security Policy",
 		// default per-directive policy). script-src is 'self' except for the

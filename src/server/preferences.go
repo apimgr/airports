@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/common/urlvars"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 const preferenceCookieAge = 365 * 24 * 60 * 60
@@ -75,7 +77,11 @@ func safePreferenceRedirect(raw string) string {
 }
 
 func (s *Server) sameRequestOrigin(r *http.Request, parsed *url.URL) bool {
-	base, err := url.Parse(strings.TrimSuffix(s.publicBaseURL(r), "/"))
+	baseURL := strings.TrimSuffix(s.publicBaseURL(r), "/")
+	if baseURL == "" && strings.TrimSpace(r.Host) != "" {
+		baseURL = urlvars.ResolveProto(r, middleware.GetClientIP(r.Context()) != "") + "://" + r.Host
+	}
+	base, err := url.Parse(baseURL)
 	return err == nil && strings.EqualFold(base.Scheme, parsed.Scheme) && strings.EqualFold(base.Host, parsed.Host)
 }
 

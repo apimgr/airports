@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -69,6 +71,8 @@ func AuthorizeRestore(dbIsEmpty, runningAsRoot bool, providedToken, configuredTo
 // "password_required" error condition.
 var ErrPasswordRequired = errors.New("backup: encrypted backup requires a password")
 
+var ErrMissingAppSecrets = errors.New("backup: required app_secrets.json is missing")
+
 var (
 	ErrBaseMissing = errors.New("backup: incremental base backup is missing")
 	ErrBaseCorrupt = errors.New("backup: incremental base backup checksum mismatch")
@@ -91,11 +95,22 @@ func (w *VersionMismatchWarning) Error() string {
 
 // BackupRestoreOptions configures Restore.
 type BackupRestoreOptions struct {
-	ConfigDir  string
-	DataDir    string
-	Password   string
-	AppVersion string
-	Limits     RestoreLimits
+	ConfigDir          string
+	DataDir            string
+	Password           string
+	AppVersion         string
+	Limits             RestoreLimits
+	RestoreAppSecrets  func(context.Context, []byte) error
+	PrepareRestore     func(context.Context, *Manifest, func(string) ([]byte, error)) (RestorePlan, error)
+	SeedSQLiteToRemote func(context.Context, []byte) error
+}
+
+// RestorePlan lets a configured database decide key handling before archive
+// files are installed.
+type RestorePlan struct {
+	ApplyAppSecrets bool
+	SkipPaths       []string
+	SeedSQLite      bool
 }
 
 // RestoreLimits bounds compressed input and expanded archive contents.
@@ -212,9 +227,43 @@ func RestoreBackupArchive(archivePath string, opts BackupRestoreOptions) error {
 	if err := os.MkdirAll(opts.DataDir, 0o755); err != nil {
 		return fmt.Errorf("restore: prepare data dir: %w", err)
 	}
+	appSecrets, err := readAppSecretsArchive(plaintext)
+	if err != nil {
+		return fmt.Errorf("restore: app secrets: %w", err)
+	}
+	plan := RestorePlan{ApplyAppSecrets: true}
+	if opts.PrepareRestore != nil {
+		plan, err = opts.PrepareRestore(context.Background(), manifest, func(name string) ([]byte, error) {
+			return readArchiveFile(plaintext, name)
+		})
+		if err != nil {
+			return fmt.Errorf("restore: prepare: %w", err)
+		}
+	}
 
-	if err := extractRestoreArchive(plaintext, opts.ConfigDir, opts.DataDir); err != nil {
+	if plan.SeedSQLite && opts.SeedSQLiteToRemote == nil {
+		return errors.New("restore: remote SQLite seed handler is required")
+	}
+	skipPaths := plan.SkipPaths
+	if plan.SeedSQLite {
+		skipPaths = append(append([]string(nil), plan.SkipPaths...), "data/db/sqlite/server.db")
+	}
+	if err := extractRestoreArchive(plaintext, opts.ConfigDir, opts.DataDir, skipPaths); err != nil {
 		return fmt.Errorf("restore: extraction: %w", err)
+	}
+	if plan.SeedSQLite {
+		sqliteSnapshot, err := readArchiveFile(plaintext, "data/db/sqlite/server.db")
+		if err != nil {
+			return fmt.Errorf("restore: read SQLite seed: %w", err)
+		}
+		if err := opts.SeedSQLiteToRemote(context.Background(), sqliteSnapshot); err != nil {
+			return fmt.Errorf("restore: seed remote database: %w", err)
+		}
+	}
+	if plan.ApplyAppSecrets && len(appSecrets) > 0 && opts.RestoreAppSecrets != nil {
+		if err := opts.RestoreAppSecrets(context.Background(), appSecrets); err != nil {
+			return fmt.Errorf("restore: apply app secrets: %w", err)
+		}
 	}
 
 	if opts.AppVersion != "" && manifest.AppVersion != "" && manifest.AppVersion != opts.AppVersion {
@@ -351,9 +400,16 @@ func verifyChecksum(manifest *Manifest, plaintext []byte) error {
 // zip-slip guard pattern from the previous main.go restoreBackup
 // implementation: any entry that would resolve outside its target root is
 // rejected outright.
-func extractRestoreArchive(archive []byte, configDir, dataDir string) error {
+func extractRestoreArchive(archive []byte, configDir, dataDir string, skipPaths []string) error {
 	_, err := extractTarGzTo(archive, func(name string) (destPath, root string, ok bool) {
+		for _, prefix := range skipPaths {
+			if name == prefix || strings.HasPrefix(name, prefix) {
+				return "", "", false
+			}
+		}
 		switch {
+		case name == "data/db/app_secrets.json":
+			return "", "", false
 		case name == "config" || strings.HasPrefix(name, "config/"):
 			rel := strings.TrimPrefix(name, "config")
 			rel = strings.TrimPrefix(rel, "/")
@@ -367,6 +423,58 @@ func extractRestoreArchive(archive []byte, configDir, dataDir string) error {
 		}
 	})
 	return err
+}
+
+func readArchiveFile(archive []byte, name string) ([]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	tr := tar.NewReader(gz)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			return nil, os.ErrNotExist
+		}
+		if err != nil {
+			return nil, err
+		}
+		if header.Name != name {
+			continue
+		}
+		return io.ReadAll(tr)
+	}
+}
+
+func readAppSecretsArchive(archive []byte) ([]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	tr := tar.NewReader(gz)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			return nil, ErrMissingAppSecrets
+		}
+		if err != nil {
+			return nil, err
+		}
+		if header.Name != "data/db/app_secrets.json" {
+			continue
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, err
+		}
+		var secrets map[string]string
+		if err := json.Unmarshal(data, &secrets); err != nil || len(secrets) == 0 {
+			return nil, errors.New("invalid app_secrets.json")
+		}
+		return data, nil
+	}
 }
 
 type archiveEntry struct {

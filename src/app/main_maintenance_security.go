@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,13 +90,18 @@ func runMaintenanceSecurity(configDir, rawArgs string) error {
 			return errors.New("usage: --maintenance security show TRACKING_ID")
 		}
 		return showSecurityReport(database, args[1])
+	case "export":
+		if len(args) != 3 {
+			return errors.New("usage: --maintenance security export TRACKING_ID [--output FILE]")
+		}
+		return exportSecurityReport(database, args[1], args[2], cfg)
 	case "update":
 		if len(args) < 2 {
 			return errors.New("usage: --maintenance security update TRACKING_ID [--status STATUS] [--comment TEXT] [--disclosure-date YYYY-MM-DD] [--severity LEVEL]")
 		}
 		return updateSecurityReport(database, args[1], args[2], cfg, configDir)
 	default:
-		return errors.New("usage: --maintenance security {list [--status STATUS]|show TRACKING_ID|update TRACKING_ID [options]}")
+		return errors.New("usage: --maintenance security {list [--status STATUS]|show TRACKING_ID|export TRACKING_ID [--output FILE]|update TRACKING_ID [options]}")
 	}
 }
 
@@ -106,10 +112,10 @@ func parseSecurityMaintenanceArgs(raw string) ([]string, error) {
 	}
 	fields = expandSecurityMaintenanceEquals(fields)
 	if len(fields) == 0 {
-		return nil, errors.New("usage: --maintenance security {list [--status STATUS]|show TRACKING_ID|update TRACKING_ID [options]}")
+		return nil, errors.New("usage: --maintenance security {list [--status STATUS]|show TRACKING_ID|export TRACKING_ID [--output FILE]|update TRACKING_ID [options]}")
 	}
 	command := fields[0]
-	if command != "list" && command != "show" && command != "update" {
+	if command != "list" && command != "show" && command != "export" && command != "update" {
 		return nil, fmt.Errorf("unknown security maintenance action %q", command)
 	}
 	if command == "list" {
@@ -123,6 +129,15 @@ func parseSecurityMaintenanceArgs(raw string) ([]string, error) {
 	}
 	if len(fields) < 2 {
 		return nil, fmt.Errorf("usage: --maintenance security %s TRACKING_ID", command)
+	}
+	if command == "export" {
+		if len(fields) == 2 {
+			return []string{command, fields[1], fields[1] + ".asc"}, nil
+		}
+		if len(fields) != 4 || fields[2] != "--output" || strings.TrimSpace(fields[3]) == "" {
+			return nil, errors.New("usage: --maintenance security export TRACKING_ID [--output FILE]")
+		}
+		return []string{command, fields[1], fields[3]}, nil
 	}
 	options := securityMaintenanceOptions{}
 	for i := 2; i < len(fields); i++ {
@@ -152,6 +167,69 @@ func parseSecurityMaintenanceArgs(raw string) ([]string, error) {
 		return []string{command, fields[1]}, nil
 	}
 	return []string{command, fields[1], encodeSecurityMaintenanceOptions(options)}, nil
+}
+
+func exportSecurityReport(database db.Handle, trackingID, outputPath string, cfg *config.ApplicationConfig) error {
+	if !validSecurityTrackingID(trackingID) {
+		return errors.New("invalid security report tracking ID")
+	}
+	var algorithm string
+	var ciphertext []byte
+	if err := database.QueryRow(`SELECT body_alg, body_enc FROM security_reports WHERE tracking_id = ?`, trackingID).Scan(&algorithm, &ciphertext); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("security report not found")
+		}
+		return fmt.Errorf("read encrypted security report: %w", err)
+	}
+	message, err := notify.BuildEncryptedSecurityReportMessage(cfg, cfg.Server.Contact.ResolveEmail("security"), algorithm, ciphertext)
+	if err != nil {
+		return fmt.Errorf("build encrypted security report notification: %w", err)
+	}
+	if outputPath == "-" {
+		if _, err := os.Stdout.Write(message); err != nil {
+			return fmt.Errorf("write encrypted security report notification: %w", err)
+		}
+	} else {
+		file, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return fmt.Errorf("create encrypted security report notification: %w", err)
+		}
+		if _, err := file.Write(message); err != nil {
+			_ = file.Close()
+			_ = os.Remove(outputPath)
+			return fmt.Errorf("write encrypted security report notification: %w", err)
+		}
+		if err := file.Sync(); err != nil {
+			_ = file.Close()
+			_ = os.Remove(outputPath)
+			return fmt.Errorf("sync encrypted security report notification: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			_ = os.Remove(outputPath)
+			return fmt.Errorf("close encrypted security report notification: %w", err)
+		}
+	}
+	_, _, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
+	logs := logging.NewLogManager(firstNonEmpty(os.Getenv("LOG_DIR"), defaultLogsDir), toLoggingConfig(cfg.Server.Logging))
+	defer func() { _ = logs.Close() }()
+	if err := logs.WriteAudit(logging.AuditCategorySecurity, "security.report_exported tracking_id="+strconv.Quote(trackingID)); err != nil {
+		return fmt.Errorf("log security report export: %w", err)
+	}
+	return nil
+}
+
+func validSecurityTrackingID(value string) bool {
+	if len(value) != 20 || !strings.HasPrefix(value, "sec_") {
+		return false
+	}
+	for _, char := range value[4:] {
+		if char < '0' || char > '9' {
+			if char < 'a' || char > 'f' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func expandSecurityMaintenanceEquals(fields []string) []string {

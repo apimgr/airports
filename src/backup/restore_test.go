@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -13,6 +14,10 @@ import (
 	"strings"
 	"testing"
 )
+
+func testAppSecrets(context.Context) ([]byte, error) {
+	return []byte(`{"installation_secret":"test-secret"}`), nil
+}
 
 func TestAuthorizeRestore_EmptyDB(t *testing.T) {
 	auth, err := AuthorizeRestore(true, false, "", "")
@@ -83,6 +88,7 @@ func TestRestore_RoundTrip(t *testing.T) {
 		ConfigDir:  configDir,
 		DataDir:    dataDir,
 		AppVersion: "1.2.3",
+		AppSecrets: testAppSecrets,
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -108,6 +114,130 @@ func TestRestore_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestRestore_RequiresAppSecretsExport(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	archive := filepath.Join(testTempDir(t), "missing-secrets.tar.gz")
+	if err := CreateBackupArchive(archive, BackupArchiveOptions{ConfigDir: configDir, DataDir: dataDir}); err != nil {
+		t.Fatal(err)
+	}
+	err := RestoreBackupArchive(archive, BackupRestoreOptions{
+		ConfigDir: filepath.Join(testTempDir(t), "config"),
+		DataDir:   filepath.Join(testTempDir(t), "data"),
+	})
+	if !errors.Is(err, ErrMissingAppSecrets) {
+		t.Fatalf("RestoreBackupArchive() error = %v, want %v", err, ErrMissingAppSecrets)
+	}
+}
+
+func TestRestore_AppSecretsUsesCallbackAndIsNotExtracted(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	archive := filepath.Join(testTempDir(t), "secrets.tar.gz")
+	secretJSON := `{"installation_secret":"encoded-secret"}`
+	if err := CreateBackupArchive(archive, BackupArchiveOptions{
+		ConfigDir: configDir,
+		DataDir:   dataDir,
+		AppSecrets: func(context.Context) ([]byte, error) {
+			return []byte(secretJSON), nil
+		},
+	}); err != nil {
+		t.Fatalf("CreateBackupArchive() error = %v", err)
+	}
+
+	restoreRoot := testTempDir(t)
+	called := false
+	err := RestoreBackupArchive(archive, BackupRestoreOptions{
+		ConfigDir: filepath.Join(restoreRoot, "config"),
+		DataDir:   filepath.Join(restoreRoot, "data"),
+		RestoreAppSecrets: func(_ context.Context, got []byte) error {
+			called = true
+			if string(got) != secretJSON {
+				t.Fatalf("restored app secrets = %s, want %s", got, secretJSON)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RestoreBackupArchive() error = %v", err)
+	}
+	if !called {
+		t.Fatal("RestoreAppSecrets callback was not called")
+	}
+	if _, err := os.Stat(filepath.Join(restoreRoot, "data", "db", "app_secrets.json")); !os.IsNotExist(err) {
+		t.Fatalf("app_secrets.json was extracted to runtime data, stat err = %v", err)
+	}
+}
+
+func TestRestorePlanPreservesLiveKeyFiles(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	keyDir := filepath.Join(configDir, "security")
+	if err := os.MkdirAll(keyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keyDir, "pgp.pub.asc"), []byte("archived-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(testTempDir(t), "key-material.tar.gz")
+	if err := CreateBackupArchive(archive, BackupArchiveOptions{ConfigDir: configDir, DataDir: dataDir, AppSecrets: testAppSecrets}); err != nil {
+		t.Fatal(err)
+	}
+	restoreRoot := testTempDir(t)
+	err := RestoreBackupArchive(archive, BackupRestoreOptions{
+		ConfigDir: filepath.Join(restoreRoot, "config"),
+		DataDir:   filepath.Join(restoreRoot, "data"),
+		PrepareRestore: func(_ context.Context, _ *Manifest, read func(string) ([]byte, error)) (RestorePlan, error) {
+			got, err := read("config/security/pgp.pub.asc")
+			if err != nil || string(got) != "archived-key" {
+				return RestorePlan{}, errors.New("restore preparation did not read the archived key")
+			}
+			return RestorePlan{SkipPaths: []string{"config/security/pgp."}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RestoreBackupArchive() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(restoreRoot, "config", "security", "pgp.pub.asc")); !os.IsNotExist(err) {
+		t.Fatalf("archived key was installed despite restore plan, stat err = %v", err)
+	}
+}
+
+func TestRestoreSQLiteSeedDoesNotWriteLiveDatabase(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	archive := filepath.Join(testTempDir(t), "sqlite-seed.tar.gz")
+	if err := CreateBackupArchive(archive, BackupArchiveOptions{
+		ConfigDir:    configDir,
+		DataDir:      dataDir,
+		SourceDriver: "sqlite",
+		AppSecrets:   testAppSecrets,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restoreRoot := testTempDir(t)
+	seeded := false
+	err := RestoreBackupArchive(archive, BackupRestoreOptions{
+		ConfigDir: filepath.Join(restoreRoot, "config"),
+		DataDir:   filepath.Join(restoreRoot, "data"),
+		PrepareRestore: func(context.Context, *Manifest, func(string) ([]byte, error)) (RestorePlan, error) {
+			return RestorePlan{SeedSQLite: true}, nil
+		},
+		SeedSQLiteToRemote: func(_ context.Context, snapshot []byte) error {
+			seeded = true
+			if !strings.HasPrefix(string(snapshot), "SQLite format 3") {
+				return errors.New("seed callback received invalid SQLite bytes")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RestoreBackupArchive() error = %v", err)
+	}
+	if !seeded {
+		t.Fatal("SQLite seed callback was not called")
+	}
+	if _, err := os.Stat(filepath.Join(restoreRoot, "data", "db", "sqlite", "server.db")); !os.IsNotExist(err) {
+		t.Fatalf("remote restore left a local server.db, stat err = %v", err)
+	}
+}
+
 func TestRestore_VersionMismatchWarning(t *testing.T) {
 	configDir, dataDir := newFakeSourceTree(t)
 	destDir := testTempDir(t)
@@ -117,6 +247,7 @@ func TestRestore_VersionMismatchWarning(t *testing.T) {
 		ConfigDir:  configDir,
 		DataDir:    dataDir,
 		AppVersion: "1.0.0",
+		AppSecrets: testAppSecrets,
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -190,6 +321,13 @@ func buildMaliciousContainer(t *testing.T, path string) {
 	if _, err := tw.Write(evil); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
+	secrets := []byte(`{"installation_secret":"test-secret"}`)
+	if err := tw.WriteHeader(&tar.Header{Name: "data/db/app_secrets.json", Mode: 0o600, Size: int64(len(secrets)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatalf("WriteHeader app_secrets.json: %v", err)
+	}
+	if _, err := tw.Write(secrets); err != nil {
+		t.Fatalf("Write app_secrets.json: %v", err)
+	}
 	if err := tw.Close(); err != nil {
 		t.Fatalf("tar Close: %v", err)
 	}
@@ -199,14 +337,18 @@ func buildMaliciousContainer(t *testing.T, path string) {
 
 	payload := tarBuf.Bytes()
 	fileDigest := sha256.Sum256(evil)
-	file := BackupFile{Path: "config/../../../../etc/passwd", Size: int64(len(evil)), SHA256: hex.EncodeToString(fileDigest[:])}
-	checksum := sha256.Sum256([]byte(file.SHA256 + "  " + file.Path + "\n"))
+	secretDigest := sha256.Sum256(secrets)
+	files := []BackupFile{
+		{Path: "config/../../../../etc/passwd", Size: int64(len(evil)), SHA256: hex.EncodeToString(fileDigest[:])},
+		{Path: "data/db/app_secrets.json", Size: int64(len(secrets)), SHA256: hex.EncodeToString(secretDigest[:])},
+	}
+	checksum := sha256.Sum256([]byte(files[0].SHA256 + "  " + files[0].Path + "\n" + files[1].SHA256 + "  " + files[1].Path + "\n"))
 	manifest := &Manifest{
 		Version:    ManifestVersion,
 		CreatedBy:  "test",
 		Type:       "full",
 		SnapshotAt: "2025-01-15T10:30:00Z",
-		Files:      []BackupFile{file},
+		Files:      files,
 		Checksum:   hex.EncodeToString(checksum[:]),
 	}
 	manifestJSON, err := manifest.Marshal()

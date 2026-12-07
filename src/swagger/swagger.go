@@ -24,7 +24,11 @@ func SpecHandler(version, apiVersion string, baseURLResolver ...func(*http.Reque
 	if len(baseURLResolver) > 0 {
 		return func(w http.ResponseWriter, r *http.Request) {
 			lang := i18n.FromContext(r.Context())
-			spec := BuildSpec(version, apiVersion, lang, baseURLResolver[0](r))
+			baseURL := baseURLResolver[0](r)
+			spec := BuildSpec(version, apiVersion, lang, baseURL)
+			if baseURL == "" {
+				delete(spec, "servers")
+			}
 			body, err := json.MarshalIndent(spec, "", "  ")
 			if err != nil {
 				http.Error(w, i18n.TranslateText(lang, "errors.internal"), http.StatusInternalServerError)
@@ -61,14 +65,19 @@ func SpecHandlerWithRoutes(version, apiVersion string, routes func() []OpenAPIRo
 	return func(w http.ResponseWriter, r *http.Request) {
 		lang := i18n.FromContext(r.Context())
 		var baseURL []string
+		resolvedBaseURL := ""
 		if len(baseURLResolver) > 0 && baseURLResolver[0] != nil {
-			baseURL = append(baseURL, baseURLResolver[0](r))
+			resolvedBaseURL = baseURLResolver[0](r)
+			baseURL = append(baseURL, resolvedBaseURL)
 		}
 		var mounted []OpenAPIRoute
 		if routes != nil {
 			mounted = routes()
 		}
 		spec := BuildEmbeddedSpecWithRoutes(version, apiVersion, lang, mounted, baseURL...)
+		if resolvedBaseURL == "" {
+			delete(spec, "servers")
+		}
 		FilterMountedRoutes(spec, mounted)
 		body, err := json.MarshalIndent(spec, "", "  ")
 		if err != nil {

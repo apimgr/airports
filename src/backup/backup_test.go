@@ -44,6 +44,41 @@ func TestVerifyLegacyUnencryptedArchive(t *testing.T) {
 	}
 }
 
+func TestRemoteBackupExportsSecretsWithoutSQLiteMirror(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	archive := filepath.Join(testTempDir(t), "remote.tar.gz")
+	secretsCalls := 0
+	err := CreateBackupArchive(archive, BackupArchiveOptions{
+		ConfigDir:    configDir,
+		DataDir:      dataDir,
+		SourceDriver: "libsql",
+		AppSecrets: func(context.Context) ([]byte, error) {
+			secretsCalls++
+			return []byte(`{"installation_secret":"secret","csrf_token_secret":"csrf"}`), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateBackupArchive() error = %v", err)
+	}
+	if secretsCalls != 1 {
+		t.Fatalf("app secrets callback calls = %d, want 1", secretsCalls)
+	}
+	manifest, err := ReadManifest(archive, "")
+	if err != nil {
+		t.Fatalf("ReadManifest() error = %v", err)
+	}
+	paths := make(map[string]bool, len(manifest.Files))
+	for _, file := range manifest.Files {
+		paths[file.Path] = true
+	}
+	if !paths["data/db/app_secrets.json"] {
+		t.Fatal("archive does not include app_secrets.json")
+	}
+	if paths["data/db/sqlite/server.db"] {
+		t.Fatal("remote archive includes a local SQLite database")
+	}
+}
+
 func TestCreateBackupPairUsesOneCapturedSourceSnapshot(t *testing.T) {
 	configDir, dataDir := newFakeSourceTree(t)
 	dir := testTempDir(t)

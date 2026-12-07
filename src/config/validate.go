@@ -711,9 +711,13 @@ func validateCompression(compression *CompressionConfig, defaults CompressionCon
 }
 
 func validateServerLimits(limits *LimitsConfig, defaults LimitsConfig) {
-	if _, err := parseConfigByteSize(limits.MaxBodySize); err != nil {
+	if size, err := parseConfigByteSize(limits.MaxBodySize); err != nil || size <= 0 {
 		log.Printf("warning: invalid server.limits.max_body_size %q, using default %q", limits.MaxBodySize, defaults.MaxBodySize)
 		limits.MaxBodySize = defaults.MaxBodySize
+	}
+	if limits.MaxActiveRequests != nil && (!limits.MaxActiveRequests.Valid || limits.MaxActiveRequests.Value < 1 || limits.MaxActiveRequests.Value > 65536) {
+		log.Printf("warning: invalid server.limits.max_active_requests %q, using CPU-scaled default", limits.MaxActiveRequests.Raw)
+		limits.MaxActiveRequests = nil
 	}
 	for _, setting := range []struct {
 		name  string

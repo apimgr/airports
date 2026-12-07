@@ -101,7 +101,7 @@ func TestPreferenceSyncExportAndImport(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: "cookie_consent", Value: "not-exported"})
 	w := httptest.NewRecorder()
 	s.handleServerPreferencesSync(w, r)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "https://localhost/server/preferences/sync/import?lang=fr&amp;theme=dark") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "/server/preferences/sync/import?lang=fr&amp;theme=dark") || strings.Contains(w.Body.String(), "https://localhost") {
 		t.Fatalf("sync export status/body = %d %s", w.Code, w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "not-exported") {

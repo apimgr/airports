@@ -39,7 +39,7 @@ temp_root="${TMPDIR:-/tmp}/${PROJECT_ORG}"
 temp_dir=''
 runtime_data_dir=''
 __cleanup() {
-  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker rm -v -f "$container" >/dev/null 2>&1 || true
   if [[ $network_created -eq 1 ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
   if [[ -n "$temp_dir" && -d "$temp_dir" ]]; then
     timeout -k 5 30 docker run --rm --user 0:0 \

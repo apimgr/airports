@@ -733,9 +733,9 @@ func (s *Store) Snapshot(ctx context.Context, destination string) error {
 }
 
 var serverTableAndIndexNames = []string{
-	"api_tokens", "app_secrets", "captcha_challenges", "compliance_events", "owners",
+	"api_tokens", "app_secrets", "captcha_challenges", "compliance_events", "owner_cookie_migrations", "owners",
 	"pgp_metadata", "pgp_rotation_journal", "rate_limits", "scheduler_history", "scheduler_tasks",
-	"security_reports", "security_thanks", "idx_api_tokens_active", "idx_api_tokens_hash",
+	"security_reports", "security_thanks", "server_state", "idx_api_tokens_active", "idx_api_tokens_hash",
 	"idx_api_tokens_owner", "idx_api_tokens_prefix", "idx_rate_limits_window", "idx_scheduler_history_task", "idx_scheduler_history_started", "idx_scheduler_tasks_id",
 	"idx_security_reports_status",
 }

@@ -21,9 +21,6 @@ import (
 
 func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
 	args := strings.Fields(rawArgs)
-	if len(args) == 0 {
-		return errors.New("usage: --maintenance token {list|revoke <prefix> [--yes]}")
-	}
 	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
 	configDir = firstNonEmpty(configDir, os.Getenv("CONFIG_DIR"), defaultConfigDir)
 	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
@@ -31,6 +28,14 @@ func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
 	cfg, err := config.LoadApplicationConfig(filepath.Join(configDir, "server.yml"))
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
+	}
+	if len(args) == 0 {
+		if cfg.Server.Token == "" {
+			fmt.Println("server.token: not configured")
+		} else {
+			fmt.Printf("server.token: %s\n", maskOperatorToken(cfg.Server.Token))
+		}
+		return nil
 	}
 	if !svcmgr.IsElevated() {
 		provided, err := promptBackupPassword("Operator token (server.token): ")
@@ -62,6 +67,11 @@ func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
 		writer := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 		if _, err := fmt.Fprintln(writer, "PREFIX\tKIND\tOWNER\tNAME\tCREATED\tLAST USED\tSTATUS"); err != nil {
 			return err
+		}
+		if cfg.Server.Token != "" {
+			if _, err := fmt.Fprintf(writer, "%s\tprimary\tsystem\toperator\t-\t-\tactive\n", maskOperatorToken(cfg.Server.Token)); err != nil {
+				return err
+			}
 		}
 		for _, item := range items {
 			lastUsed := "never"
@@ -130,6 +140,13 @@ func runMaintenanceToken(configDir, logsDir, rawArgs string) (resultErr error) {
 	default:
 		return fmt.Errorf("unknown token action %q; use list or revoke", args[0])
 	}
+}
+
+func maskOperatorToken(token string) string {
+	if len(token) <= 4 {
+		return "adm_••••"
+	}
+	return "adm_••••••••••••••••••••••••" + token[len(token)-4:]
 }
 
 func confirmTokenRevocation(prefix string) error {

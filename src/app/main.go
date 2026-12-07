@@ -53,6 +53,7 @@ import (
 	"github.com/apimgr/airports/src/scheduler"
 	compliancerequirements "github.com/apimgr/airports/src/security/compliance"
 	"github.com/apimgr/airports/src/security/cve"
+	"github.com/apimgr/airports/src/security/pgp"
 	"github.com/apimgr/airports/src/security/trivy"
 	"github.com/apimgr/airports/src/server"
 	appbanner "github.com/apimgr/airports/src/server/banner"
@@ -128,7 +129,7 @@ func init() {
 
 type runConfig struct {
 	Port, Address, ConfigDir, DataDir, CacheDir, LogDir, PIDFile, BaseURL, Mode, BinaryName string
-	Debug, Daemon, EnableI2P, I2PFlagSet, Maintenance                                       bool
+	Debug, DebugFlagSet, Daemon, EnableI2P, I2PFlagSet, Maintenance                         bool
 	Color, Lang                                                                             string
 	ColorSet                                                                                bool
 	Version, CommitID, BuildEpoch, OfficialSite                                             string
@@ -253,6 +254,8 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 			return runMaintenanceSecret(launch.ConfigDir, launch.LogDir, launch.MaintenanceTarget)
 		case "token":
 			return runMaintenanceToken(launch.ConfigDir, launch.LogDir, launch.MaintenanceTarget)
+		case "scheduler":
+			return runMaintenanceScheduler(launch.ConfigDir, launch.DataDir, launch.LogDir, launch.MaintenanceTarget)
 		case "data":
 			return runMaintenanceData(launch.ConfigDir, launch.LogDir, launch.MaintenanceTarget)
 		}
@@ -282,7 +285,7 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 		Port: launch.Port, Address: launch.Address, ConfigDir: launch.ConfigDir, DataDir: launch.DataDir,
 		CacheDir: launch.CacheDir, LogDir: launch.LogDir, PIDFile: launch.PIDFile, BaseURL: launch.BaseURL,
 		Mode: launch.Mode, BinaryName: launch.BinaryName,
-		Debug: launch.Debug, Color: launch.Color, ColorSet: launch.ColorSet, Lang: launch.Lang,
+		Debug: launch.Debug, DebugFlagSet: launch.DebugFlagSet, Color: launch.Color, ColorSet: launch.ColorSet, Lang: launch.Lang,
 		Maintenance: launch.Maintenance, Daemon: launch.Daemon, EnableI2P: launch.EnableI2P, I2PFlagSet: launch.I2PFlagSet,
 		Version: Version, CommitID: CommitID, BuildEpoch: BuildEpoch, OfficialSite: OfficialSite,
 	})
@@ -298,12 +301,16 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 // persisted state — safe to run alongside an already-running server since
 // all reads/writes go through server.db.
 func handleSchedulerCLI(action, taskID string) int {
+	return handleSchedulerCLIWithDirs(action, taskID, "", "", "")
+}
+
+func handleSchedulerCLIWithDirs(action, taskID, configOverride, dataOverride, logsOverride string) int {
 	applyTZEnv()
 
 	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
-	configDir := firstNonEmpty(os.Getenv("CONFIG_DIR"), defaultConfigDir)
-	dataDir := firstNonEmpty(backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
-	logsDir := firstNonEmpty(os.Getenv("LOG_DIR"), defaultLogsDir)
+	configDir := firstNonEmpty(configOverride, os.Getenv("CONFIG_DIR"), defaultConfigDir)
+	dataDir := firstNonEmpty(dataOverride, backupDataDir, os.Getenv("DATA_DIR"), defaultDataDir)
+	logsDir := firstNonEmpty(logsOverride, os.Getenv("LOG_DIR"), defaultLogsDir)
 	configPath := filepath.Join(configDir, "server.yml")
 
 	cfg, err := config.LoadApplicationConfig(configPath)
@@ -405,6 +412,31 @@ func handleSchedulerCLI(action, taskID string) int {
 		return 1
 	}
 	return 0
+}
+
+func runMaintenanceScheduler(configDir, dataDir, logsDir, rawArgs string) error {
+	args := strings.Fields(rawArgs)
+	if len(args) != 2 || args[0] != "history" || strings.TrimSpace(args[1]) == "" {
+		return errors.New("usage: --maintenance scheduler history <task>")
+	}
+	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
+	configDir = firstNonEmpty(configDir, os.Getenv("CONFIG_DIR"), defaultConfigDir)
+	dataDir = firstNonEmpty(dataDir, os.Getenv("DATA_DIR"), defaultDataDir)
+	logsDir = firstNonEmpty(logsDir, os.Getenv("LOG_DIR"), defaultLogsDir)
+	cfg, err := config.LoadApplicationConfig(filepath.Join(configDir, "server.yml"))
+	if err != nil {
+		return fmt.Errorf("load server configuration: %w", err)
+	}
+	if !svcmgr.IsElevated() {
+		provided, err := promptBackupPassword("Operator token (server.token): ")
+		if err != nil {
+			return err
+		}
+		if cfg.Server.Token == "" || len(provided) != len(cfg.Server.Token) || subtle.ConstantTimeCompare([]byte(provided), []byte(cfg.Server.Token)) != 1 {
+			return errors.New("scheduler maintenance denied: invalid operator token")
+		}
+	}
+	return ExitError{Code: handleSchedulerCLIWithDirs(args[0], args[1], configDir, dataDir, logsDir)}
 }
 
 // notifyRecipient resolves the operator notification recipient per AI.md
@@ -801,7 +833,7 @@ func run(ctx context.Context, options runConfig) error {
 	}
 	portFlag, addressFlag, configDirFlag, dataDirFlag := options.Port, options.Address, options.ConfigDir, options.DataDir
 	cacheDirFlag, logDirFlag, pidFileFlag, baseURLFlag, modeFlag := options.CacheDir, options.LogDir, options.PIDFile, options.BaseURL, options.Mode
-	debug, color, lang, maintenance := options.Debug, options.Color, options.Lang, options.Maintenance
+	debug, debugFlagSet, color, lang, maintenance := options.Debug, options.DebugFlagSet, options.Color, options.Lang, options.Maintenance
 	daemon, enableI2P, i2PFlagSet := options.Daemon, options.EnableI2P, options.I2PFlagSet
 	version := firstNonEmpty(options.Version, Version)
 	commitID := firstNonEmpty(options.CommitID, CommitID)
@@ -981,7 +1013,11 @@ func run(ctx context.Context, options runConfig) error {
 
 	// Resolve the static FQDN using AI.md PART 8's fallback order. Per-request
 	// reverse-proxy headers are handled separately by server.publicBaseURL.
+	if cfg.Server.Scheduler.Tasks.PublicIPRefresh.Enabled {
+		urlvars.RefreshPublicIPs(ctx)
+	}
 	cfg.Server.FQDN = resolveFQDNWithMode(isDevelopmentMode(modeFlag))
+	notify.WarnMissingOrigin(cfg)
 	log.Printf("FQDN: %s", cfg.Server.FQDN)
 
 	refreshSMTPStatus(cfg, true)
@@ -995,7 +1031,7 @@ func run(ctx context.Context, options runConfig) error {
 	// Resolve application mode per AI.md PART 6 priority: --mode flag, MODE
 	// environment variable, then production. Mode is runtime-only and does not
 	// persist into server.yml.
-	if err := mode.Initialize(modeFlag); err != nil {
+	if err := mode.InitializeWithConfig(modeFlag, cfg.Server.Mode); err != nil {
 		log.Printf("Warning: invalid mode %q: %v", firstNonEmpty(modeFlag, os.Getenv("MODE")), err)
 	}
 	cfg.Server.Mode = mode.GetAppMode().String()
@@ -1003,7 +1039,7 @@ func run(ctx context.Context, options runConfig) error {
 	// Resolve debug flag per AI.md PART 6 priority: --debug flag > DEBUG env
 	// var > --mode debug/MODE=debug alias (already applied by Initialize
 	// above) > default false.
-	mode.InitializeDebug(debug)
+	mode.InitializeDebugFlag(debug, debugFlagSet)
 	if mode.IsDebugEnabled() {
 		log.Println("Debug mode enabled")
 	}
@@ -1363,7 +1399,9 @@ func run(ctx context.Context, options runConfig) error {
 	// Start one listener for each configured HTTP/HTTPS port.
 	urls := make([]string, 0, len(portBindings))
 	for _, binding := range portBindings {
-		urls = append(urls, getServerAccessibleURL(binding.Port, cfg.Server.FQDN, binding.TLS))
+		if serverURL := getServerAccessibleURL(binding.Port, cfg.Server.FQDN, binding.TLS); serverURL != "" {
+			urls = append(urls, serverURL)
+		}
 	}
 	for i, listener := range listeners {
 		if i < len(startupSwitchers) {
@@ -1417,6 +1455,16 @@ func run(ctx context.Context, options runConfig) error {
 		ForceColor: forceColorSetting, ConfigColor: cfg.Output.Color,
 		ConfigEmoji: outputEmojiSetting, Lang: lang,
 	})
+	for _, listener := range listeners {
+		log.Printf("Listening on %s", listener.Addr().String())
+	}
+	log.Printf("Mode: %s", mode.GetAppModeString())
+	if onionAddress != "" {
+		log.Printf("Tor: %s", onionAddress)
+	}
+	if i2pAddress != "" {
+		log.Printf("I2P: %s", i2pAddress)
+	}
 	if err := markUpdateCandidateReady(dataDir); err != nil {
 		return err
 	}
@@ -1823,7 +1871,7 @@ func printHelp(binaryName string) {
 	fmt.Println("  PID_FILE              PID file path")
 	fmt.Println("  PORT                  Server port")
 	fmt.Println("  LISTEN                Listen address")
-	fmt.Println("  MODE                  Application mode (production, development)")
+	fmt.Println("  MODE                  Application mode (production, development, debug)")
 	fmt.Println("  DOMAIN                FQDN override (comma-separated, first entry wins)")
 	fmt.Println("  TZ                    Server timezone (IANA name, e.g. America/New_York)")
 	fmt.Println()
@@ -1844,20 +1892,21 @@ func printMaintenanceHelp(binaryName string) {
 	fmt.Printf("%s maintenance operations\n", binaryName)
 	fmt.Println()
 	fmt.Println("Usage:")
-	fmt.Printf("  %s --maintenance {backup,restore,update,mode,setup,pgp,secret,token,data,compliance,--help} [arguments]\n", binaryName)
+	fmt.Printf("  %s --maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,--help} [arguments]\n", binaryName)
 	fmt.Println()
 	fmt.Println("Commands:")
 	fmt.Println("  backup [path]                  Create a backup")
 	fmt.Println("  restore <path>                 Restore a backup archive")
 	fmt.Println("  update                         Check for and install a server update")
-	fmt.Println("  mode {production|development|debug}  Rejected pending the PART 6/PART 8 mode conflict")
-	fmt.Println("  security {list|show|update}         Manage coordinated-disclosure reports")
-	fmt.Println("  setup                          Reset server configuration (first run or root)")
+	fmt.Println("  mode {production|development|debug}  Set the application mode")
+	fmt.Println("  security {list|show|export|update}  Manage coordinated-disclosure reports")
+	fmt.Println("  setup                          Initialize first-run state or perform privileged recovery")
 	fmt.Println("  pgp {generate|rotate|publish|export|import|delete} Manage the security keypair")
-	fmt.Println("  secret rotate {name}           Rotate a supported server secret")
-	fmt.Println("  token {list|revoke <prefix>}   List or revoke API tokens")
+	fmt.Println("  secret rotate {name}           Rotate installation_secret, encryption_key, or metrics.{prometheus|grafana|loki}")
+	fmt.Println("  token {list|revoke <prefix>}   List or revoke API tokens; list masks server.token")
 	fmt.Println("  data {export|delete}           Export or delete stored user data")
 	fmt.Println("  compliance report              Print the compliance summary")
+	fmt.Println("  scheduler history <task>       Show a task's execution history")
 	fmt.Println("  help                           Show this help")
 	fmt.Println()
 	fmt.Println("Sensitive commands require administrator authorization. Destructive operations may require typed confirmation.")
@@ -2583,6 +2632,13 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 			return updateErr
 		})
 
+	mustRegister("public_ip_refresh", "Public IP refresh", tasks.PublicIPRefresh.Schedule,
+		tasks.PublicIPRefresh.Enabled, tasks.PublicIPRefresh.RetryOnFail, tasks.PublicIPRefresh.RetryDelay,
+		func() error {
+			urlvars.RefreshPublicIPs(context.Background())
+			return nil
+		})
+
 	mustRegister("blocklist_update", "IP blocklist update", tasks.BlocklistUpdate.Schedule,
 		tasks.BlocklistUpdate.Enabled, tasks.BlocklistUpdate.RetryOnFail, tasks.BlocklistUpdate.RetryDelay,
 		func() error {
@@ -3255,6 +3311,269 @@ func snapshotDatabaseForBackup(ctx context.Context, cfg config.DatabaseConfig, d
 	return errors.Join(snapshotErr, closeErr)
 }
 
+func backupDatabaseSnapshot(cfg config.DatabaseConfig, dataDir string) func(context.Context, string) error {
+	if cfg.Driver == "libsql" || cfg.Driver == "turso" {
+		return nil
+	}
+	return func(ctx context.Context, destination string) error {
+		return snapshotDatabaseForBackup(ctx, cfg, dataDir, destination)
+	}
+}
+
+func exportAppSecretsForBackup(ctx context.Context, cfg config.DatabaseConfig, dataDir string) ([]byte, error) {
+	store, err := db.OpenStoreWithDataDir(cfg, ProjectName, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = store.Close() }()
+	rows, err := store.QueryContext(ctx, `SELECT name, value FROM app_secrets ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	secrets := make(map[string]string)
+	for rows.Next() {
+		var name string
+		var value []byte
+		if err := rows.Scan(&name, &value); err != nil {
+			return nil, err
+		}
+		secrets[name] = string(value)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(secrets) == 0 {
+		return nil, errors.New("app_secrets table is empty")
+	}
+	return json.Marshal(secrets)
+}
+
+func restoreAppSecrets(ctx context.Context, cfg config.DatabaseConfig, dataDir string, data []byte) error {
+	var secrets map[string]string
+	if err := json.Unmarshal(data, &secrets); err != nil || len(secrets) == 0 {
+		return errors.New("backup app_secrets.json is invalid")
+	}
+	store, err := db.OpenStoreWithDataDir(cfg, ProjectName, dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	return store.WriteMapped(ctx, func(tx *sql.Tx, table func(string) string) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table("app_secrets")); err != nil {
+			return err
+		}
+		for name, value := range secrets {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO `+table("app_secrets")+` (name, value) VALUES (?, ?)`, name, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func prepareRemoteRestore(ctx context.Context, cfg config.DatabaseConfig, dataDir string, manifest *backup.Manifest, readArchiveFile func(string) ([]byte, error)) (backup.RestorePlan, error) {
+	plan := backup.RestorePlan{ApplyAppSecrets: true}
+	if cfg.Driver != "libsql" && cfg.Driver != "turso" {
+		return plan, nil
+	}
+	store, err := db.OpenStoreWithDataDir(cfg, ProjectName, dataDir)
+	if err != nil {
+		return backup.RestorePlan{}, err
+	}
+	defer func() { _ = store.Close() }()
+	empty, err := remoteDatabaseIsEmpty(ctx, store)
+	if err != nil {
+		return backup.RestorePlan{}, err
+	}
+	plan.ApplyAppSecrets = empty
+
+	archivedSecretsBytes, err := readArchiveFile("data/db/app_secrets.json")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return backup.RestorePlan{}, err
+	}
+	var archivedSecrets map[string]string
+	if len(archivedSecretsBytes) > 0 {
+		if err := json.Unmarshal(archivedSecretsBytes, &archivedSecrets); err != nil {
+			return backup.RestorePlan{}, err
+		}
+	}
+	var liveInstallationSecret string
+	if err := store.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name = 'installation_secret'`).Scan(&liveInstallationSecret); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return backup.RestorePlan{}, err
+	}
+	archivedInstallationSecret := archivedSecrets["installation_secret"]
+	installationSecretMismatch := liveInstallationSecret != "" && archivedInstallationSecret != "" && subtle.ConstantTimeCompare([]byte(liveInstallationSecret), []byte(archivedInstallationSecret)) != 1
+
+	var liveFingerprint string
+	if err := store.QueryRowContext(ctx, `SELECT fingerprint FROM pgp_metadata WHERE id = 1`).Scan(&liveFingerprint); err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingDatabaseTableError(err) {
+		return backup.RestorePlan{}, err
+	}
+	var archivedFingerprint string
+	archivedPublic, err := readArchiveFile("config/security/pgp.pub.asc")
+	if err == nil {
+		archivedFingerprint, err = pgp.Fingerprint(archivedPublic)
+		if err != nil {
+			return backup.RestorePlan{}, fmt.Errorf("read archived PGP fingerprint: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return backup.RestorePlan{}, err
+	}
+	pgpFingerprintMismatch := liveFingerprint != "" && archivedFingerprint != "" && liveFingerprint != archivedFingerprint
+	if !empty && (installationSecretMismatch || pgpFingerprintMismatch) {
+		mismatch := "installation_secret"
+		if pgpFingerprintMismatch && !installationSecretMismatch {
+			mismatch = "pgp_fingerprint"
+		} else if pgpFingerprintMismatch {
+			mismatch = "installation_secret,pgp_fingerprint"
+		}
+		log.Printf("WARN restore.key_material_kept mismatch=%s", mismatch)
+		plan.ApplyAppSecrets = false
+		plan.SkipPaths = []string{"config/security/pgp."}
+	}
+	if empty && manifest.SourceDriver == "sqlite" {
+		if _, err := readArchiveFile("data/db/sqlite/server.db"); err == nil {
+			plan.SeedSQLite = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return backup.RestorePlan{}, err
+		}
+	}
+	return plan, nil
+}
+
+func remoteDatabaseIsEmpty(ctx context.Context, store *db.Store) (bool, error) {
+	for _, table := range []string{"api_tokens", "captcha_challenges", "compliance_events", "owner_cookie_migrations", "owners", "pgp_metadata", "pgp_rotation_journal", "rate_limits", "scheduler_history", "scheduler_tasks", "security_reports", "security_thanks", "server_state"} {
+		var hasRows bool
+		query := `SELECT EXISTS(SELECT 1 FROM ` + table + ` LIMIT 1)`
+		if err := store.QueryRowContext(ctx, query).Scan(&hasRows); err != nil {
+			if isMissingDatabaseTableError(err) {
+				continue
+			}
+			return false, fmt.Errorf("inspect remote database table %q: %w", table, err)
+		}
+		if hasRows {
+			return false, nil
+		}
+	}
+	var hasAdditionalSecrets bool
+	if err := store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_secrets WHERE name NOT IN ('installation_secret', 'cookie_signing_key', 'csrf_token_secret') LIMIT 1)`).Scan(&hasAdditionalSecrets); err != nil {
+		return false, err
+	}
+	return !hasAdditionalSecrets, nil
+}
+
+func isMissingDatabaseTableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "no such table") || strings.Contains(message, "does not exist") || strings.Contains(message, "unknown table")
+}
+
+func seedRemoteDatabaseFromSQLite(ctx context.Context, cfg config.DatabaseConfig, dataDir string, snapshot []byte) error {
+	tempDir, err := paths.CreateTempDir()
+	if err != nil {
+		return fmt.Errorf("prepare SQLite seed directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tempDir) }()
+	snapshotPath := filepath.Join(tempDir, "server.db")
+	if err := os.WriteFile(snapshotPath, snapshot, 0o600); err != nil {
+		return fmt.Errorf("write temporary SQLite seed: %w", err)
+	}
+	source, err := sql.Open("sqlite", snapshotPath)
+	if err != nil {
+		return fmt.Errorf("open SQLite backup: %w", err)
+	}
+	defer func() { _ = source.Close() }()
+	if err := source.PingContext(ctx); err != nil {
+		return fmt.Errorf("read SQLite backup: %w", err)
+	}
+	store, err := db.OpenStoreWithDataDir(cfg, ProjectName, dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	empty, err := remoteDatabaseIsEmpty(ctx, store)
+	if err != nil {
+		return err
+	}
+	if !empty {
+		return errors.New("remote database gained data during restore preparation; refusing SQLite seed")
+	}
+	rows, err := source.QueryContext(ctx, `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	if err != nil {
+		return err
+	}
+	type tableSchema struct{ name, statement string }
+	var schemas []tableSchema
+	for rows.Next() {
+		var schema tableSchema
+		if err := rows.Scan(&schema.name, &schema.statement); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		schemas = append(schemas, schema)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, schema := range schemas {
+		if schema.statement == "" {
+			continue
+		}
+		statement := strings.Replace(schema.statement, "CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+		if _, err := store.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("prepare remote table %q: %w", schema.name, err)
+		}
+		query := `SELECT * FROM ` + quoteSQLIdentifier(schema.name)
+		sourceRows, err := source.QueryContext(ctx, query)
+		if err != nil {
+			return fmt.Errorf("read SQLite table %q: %w", schema.name, err)
+		}
+		columns, err := sourceRows.Columns()
+		if err != nil {
+			_ = sourceRows.Close()
+			return err
+		}
+		quotedColumns := make([]string, len(columns))
+		placeholders := make([]string, len(columns))
+		for i, column := range columns {
+			quotedColumns[i] = quoteSQLIdentifier(column)
+			placeholders[i] = "?"
+		}
+		insert := `INSERT OR REPLACE INTO ` + quoteSQLIdentifier(schema.name) + ` (` + strings.Join(quotedColumns, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
+		err = store.WriteMapped(ctx, func(tx *sql.Tx, table func(string) string) error {
+			for sourceRows.Next() {
+				values := make([]any, len(columns))
+				valuePointers := make([]any, len(columns))
+				for i := range values {
+					valuePointers[i] = &values[i]
+				}
+				if err := sourceRows.Scan(valuePointers...); err != nil {
+					return err
+				}
+				mappedInsert := strings.Replace(insert, quoteSQLIdentifier(schema.name), quoteSQLIdentifier(table(schema.name)), 1)
+				if _, err := tx.ExecContext(ctx, mappedInsert, values...); err != nil {
+					return err
+				}
+			}
+			return sourceRows.Err()
+		})
+		closeErr := sourceRows.Close()
+		if err != nil {
+			return errors.Join(fmt.Errorf("seed remote table %q: %w", schema.name, err), closeErr)
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}
+
+func quoteSQLIdentifier(identifier string) string {
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+}
+
 // createBackup builds a backup archive via the src/backup package (AI.md
 // PART 21) and applies retention afterward. An empty fileLocation resolves
 // to {backup_dir}/{project}_backup_{date}.tar.gz[.enc], matching the
@@ -3314,17 +3633,22 @@ func createBackup(fileLocation string, interactive bool) error {
 	}
 
 	fmt.Printf("Creating backup: %s\n", fileLocation)
+	if backupDatabaseSnapshot(cfg.Server.Database, dataDir) == nil {
+		log.Printf("INFO backup.remote driver=%s database=provider-managed", cfg.Server.Database.Driver)
+	}
 	backupOpts := backup.BackupArchiveOptions{
-		ConfigDir: configDir,
-		DataDir:   dataDir,
-		DatabaseSnapshot: func(ctx context.Context, destination string) error {
-			return snapshotDatabaseForBackup(ctx, cfg.Server.Database, dataDir, destination)
+		ConfigDir:        configDir,
+		DataDir:          dataDir,
+		DatabaseSnapshot: backupDatabaseSnapshot(cfg.Server.Database, dataDir),
+		AppSecrets: func(ctx context.Context) ([]byte, error) {
+			return exportAppSecretsForBackup(ctx, cfg.Server.Database, dataDir)
 		},
 		IncludeSSL:         true,
 		IncludeData:        true,
 		EncryptionPassword: password,
 		ComplianceEnabled:  cfg.Server.Compliance.IsEnabled(),
 		AppVersion:         Version,
+		SourceDriver:       cfg.Server.Database.Driver,
 		CreatedBy:          ProjectName,
 		SnapshotAt:         snapshotAt,
 	}
@@ -3648,16 +3972,18 @@ func createIncrementalBackupAt(kind string, snapshotAt time.Time) error {
 	}
 
 	if err := backup.CreateBackupArchive(tempLocation, backup.BackupArchiveOptions{
-		ConfigDir: configDir,
-		DataDir:   dataDir,
-		DatabaseSnapshot: func(ctx context.Context, destination string) error {
-			return snapshotDatabaseForBackup(ctx, cfg.Server.Database, dataDir, destination)
+		ConfigDir:        configDir,
+		DataDir:          dataDir,
+		DatabaseSnapshot: backupDatabaseSnapshot(cfg.Server.Database, dataDir),
+		AppSecrets: func(ctx context.Context) ([]byte, error) {
+			return exportAppSecretsForBackup(ctx, cfg.Server.Database, dataDir)
 		},
 		IncludeSSL:         true,
 		IncludeData:        true,
 		EncryptionPassword: password,
 		ComplianceEnabled:  cfg.Server.Compliance.IsEnabled(),
 		AppVersion:         Version,
+		SourceDriver:       cfg.Server.Database.Driver,
 		CreatedBy:          ProjectName,
 		BackupType:         "incremental",
 		SnapshotAt:         snapshotAt,
@@ -3946,6 +4272,15 @@ func restoreBackupWithAuthorizer(fileLocation string, interactive bool, authoriz
 		Password:   password,
 		AppVersion: Version,
 		Limits:     configuredRestoreLimits(config.GetApplicationConfig()),
+		RestoreAppSecrets: func(ctx context.Context, data []byte) error {
+			return restoreAppSecrets(ctx, config.GetApplicationConfig().Server.Database, dataDir, data)
+		},
+		PrepareRestore: func(ctx context.Context, manifest *backup.Manifest, readArchiveFile func(string) ([]byte, error)) (backup.RestorePlan, error) {
+			return prepareRemoteRestore(ctx, config.GetApplicationConfig().Server.Database, dataDir, manifest, readArchiveFile)
+		},
+		SeedSQLiteToRemote: func(ctx context.Context, snapshot []byte) error {
+			return seedRemoteDatabaseFromSQLite(ctx, config.GetApplicationConfig().Server.Database, dataDir, snapshot)
+		},
 	})
 	var mismatch *backup.VersionMismatchWarning
 	if err != nil {
@@ -4695,21 +5030,13 @@ func isOverlayOrHealthRequest(r *http.Request) bool {
 	return strings.HasSuffix(host, ".onion") || strings.HasSuffix(host, ".b32.i2p")
 }
 
-func getAccessibleURL(port string) string {
-	return getServerAccessibleURL(port, "", false)
-}
-
 func getServerAccessibleURL(port, configuredHost string, secure bool) string {
 	host := configuredHost
 	if host == "" {
 		host = resolveFQDN()
 	}
-	if host == "localhost" {
-		if ip := getGlobalInterfaceIP(true); ip != "" {
-			host = ip
-		} else if ip := getGlobalInterfaceIP(false); ip != "" {
-			host = ip
-		}
+	if host == "" {
+		return ""
 	}
 	proto := "http"
 	if secure || port == "443" {
@@ -4726,17 +5053,6 @@ func getServerAccessibleURL(port, configuredHost string, secure bool) string {
 		return fmt.Sprintf("%s://%s", proto, urlHost)
 	}
 	return fmt.Sprintf("%s://%s:%s", proto, urlHost, port)
-}
-
-func getOutboundIP() string {
-	conn, err := net.DialTimeout("udp", "8.8.8.8:80", 2*time.Second)
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = conn.Close() }()
-
-	localAddr := conn.LocalAddr().(*net.UDPAddr)
-	return localAddr.IP.String()
 }
 
 // applyTZEnv sets process-wide time.Local from the TZ env var per AI.md
@@ -4772,7 +5088,7 @@ func isDevelopmentMode(modeValue string) bool {
 		modeValue = os.Getenv("MODE")
 	}
 	parsed, err := mode.ParseAppMode(modeValue)
-	return err == nil && parsed == mode.Development
+	return err == nil && (parsed == mode.AppModeDevelopment || parsed == mode.AppModeDebug)
 }
 
 func resolveFQDNWithMode(devMode bool) string {
@@ -4781,8 +5097,8 @@ func resolveFQDNWithMode(devMode bool) string {
 		os.Getenv("DOMAIN"),
 		hostname,
 		os.Getenv("HOSTNAME"),
-		getGlobalInterfaceIP(true),
-		getGlobalInterfaceIP(false),
+		urlvars.DiscoveredPublicIP(true),
+		urlvars.DiscoveredPublicIP(false),
 		devMode,
 	)
 }
@@ -4803,7 +5119,7 @@ func resolveFQDNFromSources(domainEnv, systemHostname, hostEnv, publicIPv6, publ
 			return candidate
 		}
 	}
-	return "localhost"
+	return ""
 }
 
 func isLoopbackHostname(host string) bool {
@@ -4815,45 +5131,6 @@ func isLoopbackHostname(host string) bool {
 		return ip.IsLoopback()
 	}
 	return false
-}
-
-// getGlobalInterfaceIP returns a globally routable interface address,
-// preferring IPv6 before IPv4 at the caller.
-func getGlobalInterfaceIP(wantIPv6 bool) string {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return ""
-	}
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addresses, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, address := range addresses {
-			var ip net.IP
-			switch value := address.(type) {
-			case *net.IPNet:
-				ip = value.IP
-			case *net.IPAddr:
-				ip = value.IP
-			}
-			if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || !ip.IsGlobalUnicast() {
-				continue
-			}
-			isIPv6 := ip.To4() == nil
-			if isIPv6 != wantIPv6 {
-				continue
-			}
-			if !isIPv6 && ip[0] == 100 && ip[1]&0xc0 == 64 {
-				continue
-			}
-			return ip.String()
-		}
-	}
-	return ""
 }
 
 // resolveSchedulerLocation parses server.scheduler.timezone (AI.md PART 18)

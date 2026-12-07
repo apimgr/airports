@@ -30,8 +30,8 @@ const encryptionPreviousPrefix = "airports-encryption-key-previous:v1:"
 
 func runMaintenanceSecret(configDir, logsDir, rawArgs string) error {
 	args := strings.Fields(rawArgs)
-	if len(args) != 2 || args[0] != "rotate" || args[1] != "installation_secret" && args[1] != "encryption_key" {
-		return errors.New("usage: --maintenance secret rotate {installation_secret|encryption_key}")
+	if len(args) != 2 || args[0] != "rotate" || !validRotatableSecret(args[1]) {
+		return errors.New("usage: --maintenance secret rotate {installation_secret|encryption_key|metrics.prometheus|metrics.grafana|metrics.loki}")
 	}
 	defaultConfigDir, defaultDataDir, defaultLogsDir := paths.GetDefaultDirs(ProjectName)
 	configDir = firstNonEmpty(configDir, os.Getenv("CONFIG_DIR"), defaultConfigDir)
@@ -49,6 +49,9 @@ func runMaintenanceSecret(configDir, logsDir, rawArgs string) error {
 		if cfg.Server.Token == "" || len(provided) != len(cfg.Server.Token) || subtle.ConstantTimeCompare([]byte(provided), []byte(cfg.Server.Token)) != 1 {
 			return errors.New("secret rotation denied: invalid operator token")
 		}
+	}
+	if service, ok := metricsServiceFromSecret(args[1]); ok {
+		return rotateMetricsServiceToken(cfg, configDir, logsDir, service)
 	}
 	if err := confirmPGPAction("ROTATE " + strings.ToUpper(args[1])); err != nil {
 		return err
@@ -70,6 +73,54 @@ func runMaintenanceSecret(configDir, logsDir, rawArgs string) error {
 		return rotateInstallationSecret(database, configDir, args[1], manager)
 	}
 	return rotateEncryptionKey(database, cfg, filepath.Join(configDir, "server.yml"), configDir, manager)
+}
+
+func validRotatableSecret(name string) bool {
+	if name == "installation_secret" || name == "encryption_key" {
+		return true
+	}
+	_, ok := metricsServiceFromSecret(name)
+	return ok
+}
+
+func metricsServiceFromSecret(name string) (string, bool) {
+	switch name {
+	case "metrics.prometheus":
+		return "prometheus", true
+	case "metrics.grafana":
+		return "grafana", true
+	case "metrics.loki":
+		return "loki", true
+	default:
+		return "", false
+	}
+}
+
+func rotateMetricsServiceToken(cfg *config.ApplicationConfig, configDir, logsDir, service string) error {
+	token, err := config.NewMetricsToken()
+	if err != nil {
+		return fmt.Errorf("generate %s metrics token: %w", service, err)
+	}
+	switch service {
+	case "prometheus":
+		cfg.Server.Metrics.Auth.Tokens.Prometheus = token
+	case "grafana":
+		cfg.Server.Metrics.Auth.Tokens.Grafana = token
+	case "loki":
+		cfg.Server.Metrics.Auth.Tokens.Loki = token
+	default:
+		return errors.New("unsupported metrics service")
+	}
+	if err := config.SaveSecrets(filepath.Join(configDir, "secrets.yml"), cfg); err != nil {
+		return fmt.Errorf("persist rotated metrics token: %w", err)
+	}
+	manager := logging.NewLogManager(logsDir, toLoggingConfig(cfg.Server.Logging))
+	defer func() { _ = manager.Close() }()
+	if err := manager.WriteAudit(logging.AuditCategorySecurity, "security.metrics_token_rotated service="+service); err != nil {
+		return fmt.Errorf("log metrics-token rotation: %w", err)
+	}
+	fmt.Printf("Rotated %s metrics token; the new value is stored in secrets.yml.\n", service)
+	return nil
 }
 
 func ensureAppSecretsSchema(database db.Handle) error {

@@ -176,14 +176,10 @@ func TestSecurityHeadersDoNotTreatCircuitIDAsTorWithoutActiveOnion(t *testing.T)
 	if got := w.Header().Get("Content-Security-Policy"); !strings.Contains(got, "upgrade-insecure-requests") {
 		t.Errorf("CSP = %q, want clearnet insecure-request upgrade", got)
 	}
-	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, "https://localhost") {
-		t.Errorf("Reporting-Endpoints = %q, want the configured clearnet origin", got)
-	}
-	if got := w.Header().Get("Reporting-Endpoints"); !strings.Contains(got, `nel="https://localhost`) {
-		t.Errorf("Reporting-Endpoints = %q, want a dedicated clearnet NEL endpoint", got)
-	}
-	if got := w.Header().Get("NEL"); !strings.Contains(got, `"report_to":"nel"`) {
-		t.Errorf("NEL = %q, want report_to=nel", got)
+	for _, name := range []string{"Reporting-Endpoints", "Report-To", "NEL"} {
+		if got := w.Header().Get(name); got != "" {
+			t.Errorf("%s = %q, want omitted when no public origin resolves", name, got)
+		}
 	}
 }
 

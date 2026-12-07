@@ -108,6 +108,7 @@ func (s *fakeSMTPServer) handle(conn net.Conn) {
 func testConfigWithSMTP(host string, port int) *config.ApplicationConfig {
 	cfg := &config.ApplicationConfig{}
 	cfg.Server.FQDN = "example.com"
+	cfg.Server.FQDN = "example.com"
 	cfg.Server.Notifications.Email.Enabled = true
 	cfg.Server.Notifications.Email.SMTP.Host = host
 	cfg.Server.Notifications.Email.SMTP.Port = port

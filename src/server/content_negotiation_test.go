@@ -1,10 +1,13 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/apimgr/airports/src/common/urlvars"
 )
 
 func TestRenderTemplateNegotiatesFrontendFormat(t *testing.T) {
@@ -87,6 +90,10 @@ func TestRenderTemplatePrefixesURLsForBaseURL(t *testing.T) {
 func TestGeneratedResourcesHonorBaseURL(t *testing.T) {
 	s := newTestServer(t)
 	s.config.Server.BaseURL = "/myproject"
+	s.urlResolver = urlvars.NewURLResolverManager(urlvars.URLResolverOptions{BaseURL: RequestBaseURL})
+	publicIPv4, publicIPv6 := urlvars.DiscoveredPublicIP(false), urlvars.DiscoveredPublicIP(true)
+	urlvars.SetDiscoveredPublicIPs("", "")
+	t.Cleanup(func() { urlvars.SetDiscoveredPublicIPs(publicIPv4, publicIPv6) })
 	tests := []struct {
 		name    string
 		handler http.HandlerFunc
@@ -116,11 +123,12 @@ func TestGeneratedResourcesHonorBaseURL(t *testing.T) {
 	}{
 		{path: "/server/docs/swagger", want: []string{`data-spec-url="/myproject/api/v1/server/swagger"`, `href="/myproject/static/css/common.css?v=`, `href="/myproject/server/docs/graphql"`}},
 		{path: "/server/docs/graphql", want: []string{`data-endpoint-url="/myproject/api/v1/server/graphql"`, `data-script-sources="/myproject/static/vendor/graphiql/react.production.min.js?v=`, `/myproject/static/vendor/graphiql/react-dom.production.min.js?v=`, `/myproject/static/vendor/graphiql/graphiql.min.js?v=`, `/myproject/static/js/docs-graphql.js?v=`, `src="/myproject/static/js/app.js?v=`, `href="/myproject/server/docs/swagger"`}},
-		{path: "/api/swagger", want: []string{`"url": "/myproject/api/v1"`}},
+		{path: "/api/swagger"},
 	}
 	for _, tc := range routes {
 		t.Run(tc.path, func(t *testing.T) {
 			request := httptest.NewRequest("GET", tc.path, nil)
+			request.Host = "localhost"
 			request.RemoteAddr = "10.0.0.5:443"
 			request.Header.Set("User-Agent", "Mozilla/5.0")
 			request.Header.Set("Accept", "text/html")
@@ -138,6 +146,15 @@ func TestGeneratedResourcesHonorBaseURL(t *testing.T) {
 						}
 					}
 					t.Errorf("response missing %q", want)
+				}
+			}
+			if tc.path == "/api/swagger" {
+				var spec map[string]interface{}
+				if err := json.Unmarshal(response.Body.Bytes(), &spec); err != nil {
+					t.Fatalf("decode OpenAPI response: %v", err)
+				}
+				if _, exists := spec["servers"]; exists {
+					t.Errorf("OpenAPI response included servers without a resolved origin")
 				}
 			}
 		})

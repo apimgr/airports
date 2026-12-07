@@ -2,6 +2,7 @@ package notify
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/apimgr/airports/src/config"
@@ -24,15 +25,17 @@ func GlobalVars(cfg *config.ApplicationConfig) map[string]string {
 	}
 
 	fqdn := cfg.Server.FQDN
-	if fqdn == "" {
-		fqdn = "localhost"
-	}
 
 	scheme := "http"
-	if cfg.Server.SSL.Enabled {
+	ports := strings.Split(cfg.Server.Port, ",")
+	servesHTTPS := cfg.Server.SSL.Enabled || len(ports) == 1 && strings.TrimSpace(ports[0]) == "443" || len(ports) == 2 && strings.TrimSpace(ports[1]) == "443"
+	if servesHTTPS {
 		scheme = "https"
 	}
-	appURL := fmt.Sprintf("%s://%s", scheme, fqdn)
+	appURL := ""
+	if fqdn != "" {
+		appURL = fmt.Sprintf("%s://%s", scheme, fqdn)
+	}
 
 	now := time.Now()
 

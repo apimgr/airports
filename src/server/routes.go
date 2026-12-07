@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/apimgr/airports/src/common/urlvars"
 	"github.com/apimgr/airports/src/config"
 	graphqlpkg "github.com/apimgr/airports/src/graphql"
 	"github.com/apimgr/airports/src/mode"
@@ -181,7 +182,7 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	registry.Add(Route{Method: http.MethodPost, Path: "/server/tor/vanity/start", Auth: "none", Internal: true, Handler: torLoopbackOnly(s.handleTorVanityStart)})
 	registry.Add(Route{Method: http.MethodPost, Path: "/server/tor/vanity/apply", Auth: "none", Internal: true, Handler: torLoopbackOnly(s.handleTorVanityApply)})
 	registry.Add(Route{Method: http.MethodPost, Path: "/server/tor/import-keys", Auth: "none", Internal: true, Handler: torLoopbackOnly(s.handleTorImportKeys)})
-	r.Post("/announcements/dismiss", s.handleAnnouncementDismiss)
+	r.Post("/server/announcements/dismiss", s.handleAnnouncementDismiss)
 	r.Get("/sitemap.xml", s.handleSitemap)
 	r.Get("/feed.xml", s.handleAtomFeed)
 	r.Head("/feed.xml", s.handleAtomFeed)
@@ -191,7 +192,18 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	// src/graphql. Their pinned UI assets use the server's embedded static
 	// tree under /static/vendor/ and load without a CDN.
 	requestBaseURL := func(r *http.Request) string {
-		return strings.TrimSuffix(RequestBaseURL(r), "/")
+		if s.urlResolver != nil {
+			baseURL, ok := s.urlResolver.BuildAbsoluteURL(r, "")
+			if !ok {
+				return ""
+			}
+			return strings.TrimSuffix(baseURL, "/")
+		}
+		baseURL, ok := urlvars.BuildAbsoluteURL(r, "")
+		if !ok {
+			return ""
+		}
+		return strings.TrimSuffix(baseURL, "/")
 	}
 	swaggerSpec := swaggerpkg.SpecHandlerWithRoutes(Version, s.config.Server.APIVersion, s.openAPIRouteSuperset, requestBaseURL)
 	graphqlQuery := graphqlpkg.QueryHandler(s.airports, s.geoip, graphqlpkg.QueryOptions{

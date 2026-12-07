@@ -55,13 +55,21 @@ Backups include:
 - `server.yml` and `secrets.yml`
 - Configuration area drop-ins under `yaml.d/` (including `branding.yml`)
 - Branding images in `assets/` and disclosure keys under `security/` when present
-- The SQLite operational DB (`server.db`)
+- The SQLite operational DB (`server.db`) when SQLite is configured; a remote
+  libSQL database is backed up by its provider and its local mirror is excluded
+- Every application secret row in `app_secrets.json`, including key-rotation
+  grace-period values needed to restore encrypted data
 - TLS certificates and keys
 - Tor hidden-service keys
 
 Backups **do not** include GeoIP, blocklist, or CVE data — these are re-downloadable.
 The fetched branding-image cache is also excluded because it is derived from
 the configured image URLs.
+
+When restoring to a remote database, existing database rows and their live
+secret material remain authoritative. A SQLite archive seeds an empty remote
+database; a remote-database archive supplies application secrets only when the
+remote database has no application data.
 
 ```bash
 airports --backup                                    # writes to {data_dir}/backups/
@@ -82,18 +90,22 @@ maintenance CLI:
 airports --maintenance security list
 airports --maintenance security list --status triaged
 airports --maintenance security show sec_0123456789abcdef
+airports --maintenance security export sec_0123456789abcdef --output /secure/path/sec_0123456789abcdef.asc
 airports --maintenance security update sec_0123456789abcdef --status confirmed --comment "Fix is in progress"
 ```
 
 These commands require root or the configured `server.token`. `show` never
 prints the vulnerability report body. Moving a report to `disclosed` adds an
-eligible researcher credit to the public hall of fame.
+eligible researcher credit to the public hall of fame. `security export` writes
+the encrypted MIME notification used for maintainer email; it never decrypts
+report content. The default output is `TRACKING_ID.asc`, and `--output -`
+writes the encrypted message to stdout.
 
 ## Sensitive maintenance
 
 The maintenance commands below require root or the configured `server.token`.
-Secret rotation and PGP private-key export/import/deletion also require typed
-confirmation. The operator token is re-prompted for sensitive operations.
+Root-secret rotation and PGP private-key export/import/deletion also require
+typed confirmation. The operator token is re-prompted for sensitive operations.
 
 ```bash
 airports --maintenance pgp generate
@@ -106,11 +118,16 @@ airports --maintenance pgp delete
 
 airports --maintenance secret rotate installation_secret
 airports --maintenance secret rotate encryption_key
+airports --maintenance secret rotate metrics.prometheus
+airports --maintenance secret rotate metrics.grafana
+airports --maintenance secret rotate metrics.loki
+airports --maintenance token
 airports --maintenance token list
 airports --maintenance token revoke PREFIX [--yes]
 airports --maintenance data export --owner PREFIX --output airports-export.json
 airports --maintenance data delete --owner PREFIX
 airports --maintenance compliance report
+airports --maintenance scheduler history backup_daily
 ```
 
 The compliance report lists enabled standards and current configuration facts:
@@ -154,8 +171,10 @@ requires explicit confirmation.
 Metrics are internal operational endpoints. Restrict them to the monitoring network
 with a firewall or reverse-proxy rule; do not expose `/metrics` or `/server/metrics`
 publicly. Each service uses its own bearer token, generated into `secrets.yml` at
-startup when missing. Send it in `Authorization: Bearer <token>`; query-string
-tokens are not accepted.
+startup when missing. Rotate one with
+`airports --maintenance secret rotate metrics.{prometheus|grafana|loki}`; the
+replacement is written to `secrets.yml` and is not printed. Send the token in
+`Authorization: Bearer <token>`; query-string tokens are not accepted.
 
 | Endpoint | Service token | Response |
 |----------|---------------|----------|
@@ -208,6 +227,7 @@ The binary includes its own scheduler — **never depend on cron or systemd time
 |-----|--------------|---------|
 | TLS renewal | `0 3 * * *` | Renew certificates within the configured window |
 | GeoIP refresh | `0 3 * * 0` | Weekly ip-location-db update |
+| Public IP refresh | `@every 12h` | Discover one public address per family for URL fallback; also runs at startup and is configurable with `server.scheduler.tasks.public_ip_refresh.schedule` |
 | Blocklist refresh | `0 4 * * *` | Fetch configured blocklists |
 | CVE refresh | `0 5 * * *` | Update vulnerability data |
 | Update check | `0 6 * * *` | Check release metadata |
@@ -219,6 +239,8 @@ The binary includes its own scheduler — **never depend on cron or systemd time
 | Tor health | `*/10 * * * *` | Check the configured Tor service |
 
 Schedules and enablement are configurable under `server.scheduler.tasks`.
+Inspect recent runs with `airports --maintenance scheduler history <task>`;
+this command requires root or the configured `server.token`.
 
 ## Reverse Proxy
 
@@ -228,10 +250,11 @@ The binary auto-detects when it is behind a reverse proxy via `X-Forwarded-*` he
 
 ## Telemetry
 
-There is no mandatory telemetry or phone-home. Optional analytics can be configured and is loaded in visitors' browsers only when consent permits it. The server binary makes outbound HTTPS calls only for:
+There is no mandatory telemetry or phone-home. Optional analytics can be configured and is loaded in visitors' browsers only when consent permits it. Server outbound requests use HTTPS except for the public-IP lookup, which uses plain HTTP as specified by the provider contract. The binary makes outbound requests for:
 
 - GeoIP database and checksum updates (`github.com` release assets)
 - ACME certificate issuance (`acme-v02.api.letsencrypt.org`) when TLS-ACME is enabled
 - Update checks (`api.github.com`) when `airports --update` is invoked
+- Public IPv4 and IPv6 discovery (each family independently tries `ifcfg.us`, `ifconfig.co`, `ifconfig.me`, `api.ipify.org`, `icanhazip.com`, then `checkip.amazonaws.com`)
 
 All outbound endpoints are documented in [integrations.md](./integrations.md).

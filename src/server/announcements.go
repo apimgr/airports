@@ -134,7 +134,7 @@ func (s *Server) announcementViews(r *http.Request) []AnnouncementView {
 	return views
 }
 
-// handleAnnouncementDismiss implements POST /announcements/dismiss per
+// handleAnnouncementDismiss implements POST /server/announcements/dismiss per
 // AI.md PART 16 "Site Banner > Dismissal": appends the submitted
 // announcement id to the dismissed_announcements cookie and redirects back
 // to the referring page. Works with zero JavaScript; app.js intercepts the

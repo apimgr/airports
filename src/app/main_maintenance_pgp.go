@@ -10,10 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
+	osuser "os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -639,6 +639,10 @@ func exportPrivatePGPKey(database db.Handle, secret []byte, source, target strin
 	if err != nil {
 		return err
 	}
+	operator, err := osuser.Current()
+	if err != nil {
+		return fmt.Errorf("identify operating-system user for audit: %w", err)
+	}
 	if _, err := os.Stat(target); err == nil {
 		return errors.New("private key export target already exists")
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -652,7 +656,7 @@ func exportPrivatePGPKey(database db.Handle, secret []byte, source, target strin
 		_ = os.Remove(target)
 		return err
 	}
-	if err := logs.WriteAudit(logging.AuditCategorySecurity, "security.private_key_exported operator_ip="+strconv.Quote(maintenanceOperatorIP())+" reason="+strconv.Quote(reason)); err != nil {
+	if err := logs.WriteAudit(logging.AuditCategorySecurity, "security.private_key_exported actor_type=operator actor_user="+strconv.Quote(operator.Username)+" reason="+strconv.Quote(reason)); err != nil {
 		_ = os.Remove(target)
 		return err
 	}
@@ -660,13 +664,7 @@ func exportPrivatePGPKey(database db.Handle, secret []byte, source, target strin
 }
 
 func maintenanceOperatorIP() string {
-	if value := strings.TrimSpace(os.Getenv("SSH_CONNECTION")); value != "" {
-		fields := strings.Fields(value)
-		if len(fields) >= 4 && net.ParseIP(fields[0]) != nil {
-			return fields[0]
-		}
-	}
-	return "127.0.0.1"
+	return ""
 }
 
 func importPrivatePGPKey(database db.Handle, cfg *config.ApplicationConfig, keyDir, privatePath, publicPath string, secret []byte, source string, logs *logging.LogManager) error {

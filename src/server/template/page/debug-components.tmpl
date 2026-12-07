@@ -61,6 +61,13 @@
             {{end}}
         </div>
         <div class="grid">
+            <div class="form-group">
+                <label class="form-group-label" for="gallery-readonly-select">{{t "debug_gallery.read_only_input"}}</label>
+                <input class="input" id="gallery-readonly-select" value="KJFK" readonly>
+                <input type="hidden" name="airport" value="KJFK">
+            </div>
+        </div>
+        <div class="grid">
             {{range .Selects}}
             <div class="form-group">
                 <label class="form-group-label" for="{{.ID}}">{{tf "debug_gallery.input_state" "size" .SizeLabel "state" .StateLabel}}</label>
@@ -178,7 +185,7 @@
         <p class="text-muted" role="status">{{t "debug_gallery.one_result"}}</p>
         <ol class="result-list result-list--grid"><li class="result-item"><a class="result-title" href="{{path "/airports/KJFK"}}">KJFK · John F. Kennedy International</a><p class="result-meta">New York · United States</p><p class="result-desc">{{t "debug_gallery.featured_airport"}}</p></li><li class="result-item"><a class="result-title break-anywhere" href="{{path "/airports/search"}}?q=John%20F.%20Kennedy%20International%20Airport">KJFK · John F. Kennedy International</a><p class="result-meta text-mono break-anywhere">{{path "/airports/search"}}?q=John%20F.%20Kennedy%20International%20Airport</p><p class="result-desc">{{t "debug_gallery.large_airport"}}</p></li></ol>
         <div class="empty-state empty-state-lg"><span class="empty-state-icon" aria-hidden="true">&#128269;</span><h3 class="empty-state-title">{{t "search.no_results_title"}}</h3><p class="empty-state-message">{{t "search.no_results_body"}}</p></div>
-        <ul class="tag-list"><li class="tag"><a class="tag-link" href="{{path "/airports/search"}}?q=JFK">JFK</a></li><li class="tag tag--removable"><a class="tag-link" href="{{path "/airports/search"}}?q=KJFK">KJFK</a><button class="tag-remove" type="button" aria-label="{{t "debug_gallery.dismiss"}}">×</button></li></ul>
+        <ul class="tag-list"><li class="tag"><a class="tag-link" href="{{path "/airports/search"}}?q=JFK">JFK</a></li><li class="tag tag--removable"><a class="tag-link" href="{{path "/airports/search"}}?q=KJFK">KJFK</a><form class="tag-form" method="post" action="#"><button class="tag-remove" type="submit" aria-label="{{t "debug_gallery.dismiss"}}">×</button></form></li></ul>
         <dl class="stats-grid grid"><div class="stat"><dt class="stat-label">{{t "debug_gallery.airports"}}</dt><dd class="stat-value">{{.AirportCount}}</dd></div><div class="stat"><dt class="stat-label">{{t "debug_gallery.api_endpoints"}}</dt><dd class="stat-value break-anywhere">{{.APIBase}}/airports/nearby</dd></div></dl>
         <progress class="progress progress-sm" aria-label="{{t "common.loading"}}" value="40" max="100">40%</progress><progress class="progress progress-lg" aria-label="{{t "common.loading"}}" max="100">{{t "common.loading"}}</progress>
     </section>

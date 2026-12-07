@@ -22,7 +22,7 @@ DOCKER_CPUS="${DOCKER_CPUS:-2}"
 DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
 DOCKER_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
 cleanup() {
-  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker rm -v -f "$container" >/dev/null 2>&1 || true
   if [[ $network_created -eq 1 ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
 }
 trap cleanup EXIT INT TERM

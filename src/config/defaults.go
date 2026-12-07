@@ -71,6 +71,7 @@ func DefaultApplicationConfig() *ApplicationConfig {
 				Tasks: SchedulerTasks{
 					SSLRenewal:      SSLRenewalConfig{Enabled: true, Schedule: "0 3 * * *", RenewBefore: "7d"},
 					GeoIPUpdate:     TaskConfig{Enabled: true, Schedule: "0 3 * * 0", RetryOnFail: true, RetryDelay: "1h"},
+					PublicIPRefresh: TaskConfig{Enabled: true, Schedule: "@every 12h"},
 					BlocklistUpdate: TaskConfig{Enabled: true, Schedule: "0 4 * * *", RetryOnFail: true, RetryDelay: "1h"},
 					CVEUpdate:       TaskConfig{Enabled: true, Schedule: "0 5 * * *", RetryOnFail: true, RetryDelay: "1h"},
 					UpdateCheck:     TaskConfig{Enabled: true, Schedule: "0 6 * * *"},

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,10 +172,31 @@ type URLDetectionConfig struct {
 
 // LimitsConfig sets HTTP request-body and connection timeout limits.
 type LimitsConfig struct {
-	MaxBodySize  string `yaml:"max_body_size"`
-	ReadTimeout  string `yaml:"read_timeout"`
-	WriteTimeout string `yaml:"write_timeout"`
-	IdleTimeout  string `yaml:"idle_timeout"`
+	MaxBodySize       string       `yaml:"max_body_size"`
+	MaxActiveRequests *OptionalInt `yaml:"max_active_requests,omitempty"`
+	ReadTimeout       string       `yaml:"read_timeout"`
+	WriteTimeout      string       `yaml:"write_timeout"`
+	IdleTimeout       string       `yaml:"idle_timeout"`
+}
+
+// OptionalInt retains malformed YAML scalar input so validation can warn and
+// fall back to the documented default instead of rejecting the whole config.
+type OptionalInt struct {
+	Value int
+	Raw   string
+	Valid bool
+}
+
+func (v *OptionalInt) UnmarshalYAML(node *yaml.Node) error {
+	v.Raw = node.Value
+	parsed, err := strconv.Atoi(strings.TrimSpace(node.Value))
+	if err != nil {
+		v.Valid = false
+		return nil
+	}
+	v.Value = parsed
+	v.Valid = true
+	return nil
 }
 
 // RestoreConfig limits backup expansion before any destination is modified.
@@ -236,6 +258,15 @@ func (c LimitsConfig) MaxBodyBytes() int64 {
 		return 10 * 1024 * 1024
 	}
 	return bytes
+}
+
+// MaxActiveRequests returns the configured request concurrency or the
+// documented CPU-scaled default when no valid override is present.
+func (c LimitsConfig) ActiveRequestLimit() int {
+	if c.MaxActiveRequests != nil && c.MaxActiveRequests.Valid && c.MaxActiveRequests.Value >= 1 && c.MaxActiveRequests.Value <= 65536 {
+		return c.MaxActiveRequests.Value
+	}
+	return max(32, min(4096, runtime.NumCPU()*64))
 }
 
 func parseConfigByteSize(raw string) (int64, error) {
@@ -688,6 +719,7 @@ type SchedulerConfig struct {
 type SchedulerTasks struct {
 	SSLRenewal      SSLRenewalConfig `yaml:"ssl_renewal"`
 	GeoIPUpdate     TaskConfig       `yaml:"geoip_update"`
+	PublicIPRefresh TaskConfig       `yaml:"public_ip_refresh"`
 	BlocklistUpdate TaskConfig       `yaml:"blocklist_update"`
 	CVEUpdate       TaskConfig       `yaml:"cve_update"`
 	UpdateCheck     TaskConfig       `yaml:"update_check"`
@@ -3555,6 +3587,9 @@ server:
         schedule: "%s"
         retry_on_fail: %t
         retry_delay: "%s"
+      public_ip_refresh:
+        enabled: %t
+        schedule: "%s"
       blocklist_update:
         enabled: %t
         schedule: "%s"
@@ -3661,6 +3696,7 @@ server:
   # Request body and connection limits
   limits:
     max_body_size: "10MB"
+    # max_active_requests: 128
     read_timeout: "30s"
     write_timeout: "30s"
     idle_timeout: "120s"
@@ -4052,6 +4088,8 @@ data:
 		cfg.Server.Scheduler.Tasks.GeoIPUpdate.Schedule,
 		cfg.Server.Scheduler.Tasks.GeoIPUpdate.RetryOnFail,
 		cfg.Server.Scheduler.Tasks.GeoIPUpdate.RetryDelay,
+		cfg.Server.Scheduler.Tasks.PublicIPRefresh.Enabled,
+		cfg.Server.Scheduler.Tasks.PublicIPRefresh.Schedule,
 		cfg.Server.Scheduler.Tasks.BlocklistUpdate.Enabled,
 		cfg.Server.Scheduler.Tasks.BlocklistUpdate.Schedule,
 		cfg.Server.Scheduler.Tasks.BlocklistUpdate.RetryOnFail,
@@ -4395,6 +4433,17 @@ func saveSecrets(path string, cfg *ApplicationConfig) error {
 		return err
 	}
 	return writePrivateConfigFile(path, content)
+}
+
+// SaveSecrets persists the server's secret-only configuration without
+// rewriting server.yml or the ordinary configuration drop-ins.
+func SaveSecrets(path string, cfg *ApplicationConfig) error {
+	return saveSecrets(path, cfg)
+}
+
+// NewMetricsToken creates a generated token for one metrics service.
+func NewMetricsToken() (string, error) {
+	return randomBase62Token("mtr_")
 }
 
 func mergeConfigValues(destination, source map[string]interface{}) {

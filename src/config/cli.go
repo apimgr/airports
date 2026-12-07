@@ -17,7 +17,7 @@ type LaunchConfig struct {
 	Color, Lang                                                                            string
 	ColorSet                                                                               bool
 	BinaryName                                                                             string
-	Debug, Daemon, EnableI2P, I2PFlagSet, Maintenance                                      bool
+	Debug, DebugFlagSet, Daemon, EnableI2P, I2PFlagSet, Maintenance                        bool
 	ShowVersion, ShowStatus, ShowHelp                                                      bool
 	UpdateFound                                                                            bool
 	UpdateAction, UpdateBranch                                                             string
@@ -89,6 +89,9 @@ func Load(args []string) (*ServerConfig, error) {
 	flags.Visit(func(current *flag.Flag) {
 		if current.Name == "i2p" {
 			launch.I2PFlagSet = true
+		}
+		if current.Name == "debug" {
+			launch.DebugFlagSet = true
 		}
 		if current.Name == "color" {
 			launch.ColorSet = true
@@ -325,7 +328,7 @@ func extractMaintenanceFlag(args []string) (found bool, action, target string, r
 		if inlineValue == "" {
 			i++
 		}
-		if action == "backup" || action == "restore" || action == "mode" || action == "security" || action == "pgp" || action == "secret" || action == "token" || action == "data" || action == "compliance" {
+		if action == "backup" || action == "restore" || action == "mode" || action == "security" || action == "pgp" || action == "secret" || action == "token" || action == "data" || action == "compliance" || action == "scheduler" {
 			var values []string
 			for i+1 < len(args) {
 				nextArg := args[i+1]
@@ -344,6 +347,9 @@ func extractMaintenanceFlag(args []string) (found bool, action, target string, r
 					break
 				}
 				if action == "secret" && (len(values) == 2 || len(values) == 1 && values[0] != "rotate") {
+					break
+				}
+				if action == "scheduler" && len(values) >= 2 {
 					break
 				}
 				if action == "pgp" && (values[0] == "generate" || values[0] == "rotate" || values[0] == "publish" || values[0] == "delete" || len(values) >= 3) {
@@ -365,7 +371,7 @@ func extractMaintenanceFlag(args []string) (found bool, action, target string, r
 
 func isMaintenanceAction(action string) bool {
 	switch action {
-	case "backup", "restore", "update", "mode", "security", "setup", "pgp", "secret", "token", "data", "compliance", "help", "--help":
+	case "backup", "restore", "update", "mode", "security", "setup", "pgp", "secret", "token", "data", "compliance", "scheduler", "help", "--help":
 		return true
 	default:
 		return false

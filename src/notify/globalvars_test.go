@@ -13,11 +13,11 @@ func TestGlobalVarsDefaults(t *testing.T) {
 	if vars["app_name"] != defaultAppName {
 		t.Errorf("app_name = %q, want %q", vars["app_name"], defaultAppName)
 	}
-	if vars["fqdn"] != "localhost" {
-		t.Errorf("fqdn = %q, want localhost", vars["fqdn"])
+	if vars["fqdn"] != "" {
+		t.Errorf("fqdn = %q, want empty when unresolved", vars["fqdn"])
 	}
-	if vars["app_url"] != "http://localhost" {
-		t.Errorf("app_url = %q, want http://localhost", vars["app_url"])
+	if vars["app_url"] != "" {
+		t.Errorf("app_url = %q, want empty when unresolved", vars["app_url"])
 	}
 	for _, key := range []string{"onion_url", "onion_address", "i2p_url", "i2p_address"} {
 		if vars[key] != "" {
@@ -52,5 +52,19 @@ func TestGlobalVarsCustomBrandingAndSSL(t *testing.T) {
 	}
 	if vars["notification_reply_to"] != "reply@example.com" {
 		t.Errorf("notification_reply_to = %q", vars["notification_reply_to"])
+	}
+}
+
+func TestGlobalVarsUsesTLSListenerAndKeepsUnresolvedOriginEmpty(t *testing.T) {
+	cfg := &config.ApplicationConfig{}
+	cfg.Server.Port = "8080,443"
+	vars := GlobalVars(cfg)
+	if vars["fqdn"] != "" || vars["app_url"] != "" {
+		t.Fatalf("unresolved origin variables = (%q, %q), want empty", vars["fqdn"], vars["app_url"])
+	}
+	cfg.Server.FQDN = "airports.example"
+	vars = GlobalVars(cfg)
+	if vars["app_url"] != "https://airports.example" {
+		t.Errorf("app_url = %q, want HTTPS from the dual TLS listener", vars["app_url"])
 	}
 }

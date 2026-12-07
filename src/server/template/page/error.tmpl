@@ -1,12 +1,8 @@
 {{define "content"}}
-<div class="container container-sm">
-    <header class="page-header">
-        <h1 class="page-title">{{tf "errors.status_title" "code" .StatusCode}}</h1>
-        <p class="page-lead">{{.Message}}</p>
-    </header>
-    <section class="section-card" aria-labelledby="error-code">
-        <h2 id="error-code">{{tf "errors.status_code" "code" .StatusCode}}</h2>
-        <p><a href="{{path "/"}}" class="btn btn-secondary">{{t "errors.return_home"}}</a></p>
-    </section>
-</div>
+<section class="stack text-center" aria-labelledby="error-title">
+    <h1 class="page-title" id="error-title">{{.StatusCode}}</h1>
+    <p class="page-lead">{{.StatusText}}</p>
+    <p>{{.Message}}</p>
+    <a href="{{path "/"}}" class="btn">{{t "errors.return_home"}}</a>
+</section>
 {{end}}

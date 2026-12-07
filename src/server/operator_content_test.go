@@ -33,7 +33,7 @@ func TestRenderOperatorContentResolvesLanguageAndMarkdown(t *testing.T) {
 		},
 	}
 	rendered := string(renderOperatorContent(request, "about", "fr", content, "", "", false))
-	if !strings.Contains(rendered, "<h1>Bonjour</h1>") || !strings.Contains(rendered, `<a href="https://example.com" rel="noopener noreferrer nofollow ugc">Site</a>`) {
+	if !strings.Contains(rendered, "<h3>Bonjour</h3>") || !strings.Contains(rendered, `<a href="https://example.com" rel="noopener noreferrer nofollow ugc">Site</a>`) {
 		t.Fatalf("operator markdown was not language-resolved/rendered: %s", rendered)
 	}
 }

@@ -16,19 +16,20 @@ import (
 type AppMode int
 
 const (
-	Production AppMode = iota
-	Development
-	Debug
+	AppModeProduction AppMode = iota
+	AppModeDevelopment
+	AppModeDebug
 )
 
 var (
 	// currentMode stores the active application mode
-	currentMode AppMode = Production
+	currentMode AppMode = AppModeProduction
 	// mu protects concurrent access to currentMode
 	mu sync.RWMutex
 
 	// debugEnabled stores whether debug mode is active
-	debugEnabled bool
+	debugEnabled  bool
+	debugExplicit bool
 	// debugMu protects concurrent access to debugEnabled
 	debugMu sync.RWMutex
 )
@@ -42,8 +43,8 @@ func GetAppMode() AppMode {
 
 // SetAppMode sets the application mode
 // Valid values: "production", "prod", "development", "dev", "devel", "debug".
-// Use SetAppModeFromValue instead when the raw --mode/MODE value may be "debug" —
-// SetAppMode alone does not apply the debug-alias side effect.
+// A debug mode selection applies the default debug state unless an explicit
+// --debug or DEBUG value has already taken precedence.
 func SetAppMode(mode string) error {
 	parsed, err := ParseAppMode(mode)
 	if err != nil {
@@ -51,25 +52,16 @@ func SetAppMode(mode string) error {
 	}
 
 	mu.Lock()
-	defer mu.Unlock()
 	currentMode = parsed
-	if parsed == Debug {
-		SetDebugEnabled(true)
-	}
+	mu.Unlock()
+	setDebugDefault(parsed == AppModeDebug)
 	return nil
 }
 
-// SetAppModeFromValue sets the application mode from a raw --mode/MODE value,
-// applying the "debug" alias: debug mode + diagnostics enabled.
-// Per AI.md PART 6, an explicit --debug flag or DEBUG env var still wins
-// over the alias's debug-on side effect — callers apply those separately
-// after calling SetAppModeFromValue.
+// SetAppModeFromValue applies a raw --mode/MODE value.
 func SetAppModeFromValue(value string) error {
 	if err := SetAppMode(value); err != nil {
 		return err
-	}
-	if strings.EqualFold(strings.TrimSpace(value), "debug") {
-		SetDebugEnabled(true)
 	}
 	return nil
 }
@@ -79,11 +71,7 @@ func SetAppModeFromValue(value string) error {
 // Per AI.md PART 6, block/mutex profiling is driven by the debug flag, not
 // by the app mode.
 func SetDebugEnabled(enabled bool) {
-	debugMu.Lock()
-	debugEnabled = enabled
-	debugMu.Unlock()
-	diagnostics.SetDebugModeEnabled(enabled)
-	updateProfilingSettings(enabled)
+	setDebugExplicit(enabled)
 }
 
 // updateProfilingSettings enables or disables Go's block/mutex profilers.
@@ -114,32 +102,29 @@ func ParseAppMode(s string) (AppMode, error) {
 
 	switch normalized {
 	case "development", "dev", "devel":
-		return Development, nil
+		return AppModeDevelopment, nil
 	case "debug":
-		return Debug, nil
+		return AppModeDebug, nil
 	case "production", "prod":
-		return Production, nil
+		return AppModeProduction, nil
 	default:
-		return Production, fmt.Errorf("invalid mode: %q (expected: production, prod, development, dev, devel, or debug)", s)
+		return AppModeProduction, fmt.Errorf("invalid mode: %q (expected: production, prod, development, dev, devel, or debug)", s)
 	}
 }
 
 // IsAppModeDev returns true if the current mode is Development
 func IsAppModeDev() bool {
-	return GetAppMode() == Development
+	return GetAppMode() == AppModeDevelopment || GetAppMode() == AppModeDebug
 }
 
 // IsAppModeProd returns true if the current mode is Production
 func IsAppModeProd() bool {
-	return GetAppMode() == Production
+	return GetAppMode() == AppModeProduction
 }
 
 // GetAppModeString returns the current mode with the diagnostics suffix.
 func GetAppModeString() string {
 	name := GetAppMode().String()
-	if name == "debug" {
-		name = "development"
-	}
 	if IsDebugEnabled() {
 		name += " [debugging]"
 	}
@@ -155,6 +140,11 @@ func GetAppModeString() string {
 // InitializeDebug afterward so an explicit --debug/DEBUG=true always wins
 // over the alias.
 func Initialize(cliMode string) error {
+	return InitializeWithConfig(cliMode, "")
+}
+
+// InitializeWithConfig applies CLI, environment, configured-file, then default precedence.
+func InitializeWithConfig(cliMode, configuredMode string) error {
 	// Priority 1: CLI flag
 	if cliMode != "" {
 		return SetAppModeFromValue(cliMode)
@@ -164,8 +154,11 @@ func Initialize(cliMode string) error {
 	if envMode := os.Getenv("MODE"); envMode != "" {
 		return SetAppModeFromValue(envMode)
 	}
+	if configuredMode != "" {
+		return SetAppModeFromValue(configuredMode)
+	}
 
-	// Priority 3: Default (already set to Production)
+	// Priority 3: Default (already set to AppModeProduction)
 	return nil
 }
 
@@ -183,20 +176,52 @@ func Initialize(cliMode string) error {
 func InitializeDebug(cliDebug bool) {
 	// Priority 1: CLI flag
 	if cliDebug {
-		SetDebugEnabled(true)
+		setDebugExplicit(true)
 		return
 	}
 
 	// Priority 2: A non-empty environment value; empty counts as unset while
 	// non-empty falsey values still override MODE=debug.
 	if envDebug, ok := os.LookupEnv("DEBUG"); ok && envDebug != "" {
-		SetDebugEnabled(config.IsTruthy(envDebug))
+		setDebugExplicit(config.IsTruthy(envDebug))
 		return
 	}
 
 	// Priority 3: MODE=debug alias already applied by Initialize/SetAppModeFromValue;
 	// leave debugEnabled as-is.
 	// Priority 4: Default false (already the zero value) when nothing set it.
+}
+
+// InitializeDebugFlag resolves an explicitly supplied CLI value, including false,
+// before consulting DEBUG or the MODE=debug default.
+func InitializeDebugFlag(enabled, explicit bool) {
+	if explicit {
+		setDebugExplicit(enabled)
+		return
+	}
+	InitializeDebug(false)
+}
+
+func setDebugExplicit(enabled bool) {
+	debugMu.Lock()
+	debugExplicit = true
+	debugEnabled = enabled
+	debugMu.Unlock()
+	diagnostics.SetDebugModeEnabled(enabled)
+	updateProfilingSettings(enabled)
+}
+
+// setDebugDefault applies a mode-derived default unless an explicit source won.
+func setDebugDefault(enabled bool) {
+	debugMu.Lock()
+	if debugExplicit {
+		debugMu.Unlock()
+		return
+	}
+	debugEnabled = enabled
+	debugMu.Unlock()
+	diagnostics.SetDebugModeEnabled(enabled)
+	updateProfilingSettings(enabled)
 }
 
 // ShouldShowDebugEndpoints returns true if debug endpoints should be enabled.
@@ -218,9 +243,9 @@ func ShouldEnableProfiling() bool {
 // String returns the stable display name for an application mode.
 func (appMode AppMode) String() string {
 	switch appMode {
-	case Development:
+	case AppModeDevelopment:
 		return "development"
-	case Debug:
+	case AppModeDebug:
 		return "debug"
 	default:
 		return "production"
@@ -230,7 +255,7 @@ func (appMode AppMode) String() string {
 // ValidateAppMode checks that the enum contains a supported value.
 func (appMode AppMode) ValidateAppMode() error {
 	switch appMode {
-	case Production, Development, Debug:
+	case AppModeProduction, AppModeDevelopment, AppModeDebug:
 		return nil
 	default:
 		return errors.New("invalid mode")

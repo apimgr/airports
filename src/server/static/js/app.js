@@ -42,7 +42,7 @@ function setBusy(form, busy) {
         if (busy) {
             button.dataset.idleText ??= button instanceof HTMLInputElement ? button.value : button.innerHTML;
             button.dataset.loadingText ||= translate('common.loading');
-            button.style.minWidth = `${button.offsetWidth}px`;
+            button.style.setProperty('--btn-hold-width', `${button.offsetWidth}px`);
             button.setAttribute('aria-busy', 'true');
             button.setAttribute('aria-disabled', 'true');
             if (button instanceof HTMLInputElement) button.value = button.dataset.loadingText;
@@ -55,7 +55,7 @@ function setBusy(form, busy) {
                 else button.innerHTML = button.dataset.idleText;
             }
             delete button.dataset.idleText;
-            button.style.minWidth = '';
+            button.style.removeProperty('--btn-hold-width');
         }
     });
     if (busy) form.dataset.submitting = 'true';

@@ -607,6 +607,64 @@ func TestMCPRequestFlow(t *testing.T) {
 	}
 }
 
+func TestMCPNotificationsAreRejectedAfterProtocolValidation(t *testing.T) {
+	s := newTestServer(t)
+	setTestOperatorToken(s, "adm_test-token")
+	cases := []struct {
+		name       string
+		version    string
+		wantCode   string
+		wantStatus int
+	}{
+		{name: "valid protocol", version: currentMCPVersion, wantCode: `"code":-32600`, wantStatus: http.StatusBadRequest},
+		{name: "missing protocol", wantCode: `"code":-32002`, wantStatus: http.StatusBadRequest},
+		{name: "stale protocol", version: "1900-01-01", wantCode: `"code":-32002`, wantStatus: http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"jsonrpc":"2.0","method":"notifications/cancelled"}`
+			r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+			r.Host = "example.com"
+			r.Header.Set("Authorization", "Bearer adm_test-token")
+			if tc.version != "" {
+				r.Header.Set("MCP-Protocol-Version", tc.version)
+			}
+			w := httptest.NewRecorder()
+			s.handleMCP(w, r)
+			if w.Code != tc.wantStatus || !strings.Contains(w.Body.String(), tc.wantCode) || !strings.Contains(w.Body.String(), `"id":null`) {
+				t.Fatalf("notification response = %d %q", w.Code, w.Body.String())
+			}
+		})
+	}
+	legacy := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize"}`))
+	legacy.Host = "example.com"
+	legacy.Header.Set("Authorization", "Bearer adm_test-token")
+	legacy.Header.Set("MCP-Protocol-Version", currentMCPVersion)
+	response := httptest.NewRecorder()
+	s.handleMCP(response, legacy)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":-32002`) {
+		t.Fatalf("legacy initialize response = %d %q", response.Code, response.Body.String())
+	}
+}
+
+func TestActiveRequestLimitRejectsWithoutWaiting(t *testing.T) {
+	s := newTestServer(t)
+	limit := &config.OptionalInt{Value: 1, Raw: "1", Valid: true}
+	s.config.Server.Limits.MaxActiveRequests = limit
+	s.activeRequests.Store(1)
+	handler := s.activeRequestLimitMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("request at the active limit must not enter the handler")
+	}))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("over-limit response = %d %v %q", w.Code, w.Header(), w.Body.String())
+	}
+	if got := s.activeRequests.Load(); got != 1 {
+		t.Fatalf("active request count after rejection = %d, want 1", got)
+	}
+}
+
 func TestContactAPIIssuesFreshCaptcha(t *testing.T) {
 	s := contactTestServer(t)
 	requestContact := func() map[string]interface{} {

@@ -1596,6 +1596,7 @@ body:has(.nav-checkbox:checked) { overflow: hidden; }
 .tag-link { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 .tag-link:focus-visible { box-shadow: var(--focus-ring-offset); outline: none; }
 .tag--removable { padding-inline-end: var(--space-1); }
+.tag-form { display: inline-flex; margin: var(--space-0); }
 .tag-remove { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 var(--tap-target); inline-size: var(--tap-target); block-size: var(--tap-target); padding: var(--space-0); background: transparent; border: 0; border-radius: var(--radius-full); color: var(--color-muted); cursor: pointer; }
 .tag-remove:hover { background: var(--color-bg-hover); color: var(--color-text); }
 .tag-remove:focus-visible { box-shadow: var(--focus-ring); outline: none; }

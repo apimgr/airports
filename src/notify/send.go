@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +29,19 @@ import (
 // scheduler_error wrapper checks errors.Is(err, ErrSuppressScheduler) and
 // skips sending its own email when present.
 var ErrSuppressScheduler = errors.New("notify: scheduler_error suppressed by a more specific event")
+
+var missingOriginWarning sync.Once
+
+// WarnMissingOrigin logs the one startup warning required when configured
+// email notifications cannot build links because no public host resolved.
+func WarnMissingOrigin(cfg *config.ApplicationConfig) {
+	if !CanSend(cfg) || cfg.Server.FQDN != "" {
+		return
+	}
+	missingOriginWarning.Do(func() {
+		log.Printf("WARN email notifications unavailable: no public origin resolved")
+	})
+}
 
 // CanSend reports whether email notifications may be attempted at all, per
 // AI.md PART 17 "SMTP Check Before Sending": email is enabled AND a host is
@@ -96,6 +111,10 @@ func sendTemplateForEvent(cfg *config.ApplicationConfig, configDir, templateName
 	if !eventEnabled(cfg, eventName) {
 		return nil
 	}
+	if cfg.Server.FQDN == "" {
+		WarnMissingOrigin(cfg)
+		return nil
+	}
 	if to == "" {
 		return fmt.Errorf("notify: Send(%q): recipient address is empty", templateName)
 	}
@@ -145,11 +164,39 @@ func SendEncryptedSecurityReport(cfg *config.ApplicationConfig, to, algorithm st
 	if !CanSend(cfg) || !eventEnabled(cfg, "security_report_received") {
 		return nil
 	}
+	if cfg.Server.FQDN == "" {
+		WarnMissingOrigin(cfg)
+		return nil
+	}
 	if strings.TrimSpace(to) == "" {
 		return errors.New("notify: security report recipient address is empty")
 	}
 	if len(ciphertext) == 0 {
 		return errors.New("notify: encrypted security report is empty")
+	}
+	message, err := BuildEncryptedSecurityReportMessage(cfg, to, algorithm, ciphertext)
+	if err != nil {
+		return err
+	}
+	smtpCfg := cfg.Server.Notifications.Email.SMTP
+	fromEmail := cfg.Server.Notifications.Email.From.Email
+	if fromEmail == "" {
+		fromEmail = "no-reply@" + cfg.Server.FQDN
+	}
+	return sendMessage(smtpCfg.Host, smtpCfg.Port, smtpCfg.Username, smtpCfg.Password, smtpCfg.TLS, fromEmail, to, message)
+}
+
+// BuildEncryptedSecurityReportMessage creates the exact encrypted report email
+// without sending it, for the maintenance export command.
+func BuildEncryptedSecurityReportMessage(cfg *config.ApplicationConfig, to, algorithm string, ciphertext []byte) ([]byte, error) {
+	if strings.TrimSpace(to) == "" {
+		return nil, errors.New("notify: security report recipient address is empty")
+	}
+	if len(ciphertext) == 0 {
+		return nil, errors.New("notify: encrypted security report is empty")
+	}
+	if cfg.Server.FQDN == "" {
+		return nil, errors.New("notify: cannot build an email without a resolved public origin")
 	}
 	attachment := "security-report.pgp"
 	body := "An encrypted security report is attached. Decrypt it with the configured project PGP private key."
@@ -157,7 +204,7 @@ func SendEncryptedSecurityReport(cfg *config.ApplicationConfig, to, algorithm st
 		attachment = "security-report.aes256"
 		body = "Warning: no project PGP key is configured. The attached security report is encrypted with the server AES-256-GCM key."
 	} else if algorithm != "pgp" {
-		return errors.New("notify: unsupported security report encryption algorithm")
+		return nil, errors.New("notify: unsupported security report encryption algorithm")
 	}
 	subject := "Encrypted security report"
 	fromName := cfg.Server.Notifications.Email.From.Name
@@ -166,18 +213,13 @@ func SendEncryptedSecurityReport(cfg *config.ApplicationConfig, to, algorithm st
 	}
 	fromEmail := cfg.Server.Notifications.Email.From.Email
 	if fromEmail == "" {
-		fqdn := cfg.Server.FQDN
-		if fqdn == "" {
-			fqdn = "localhost"
-		}
-		fromEmail = "no-reply@" + fqdn
+		fromEmail = "no-reply@" + cfg.Server.FQDN
 	}
 	message, err := buildEncryptedAttachmentMessage(fromName, fromEmail, to, cfg.Server.Notifications.Email.ReplyTo, subject, body, attachment, ciphertext, cfg.Server.FQDN)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	smtpCfg := cfg.Server.Notifications.Email.SMTP
-	return sendMessage(smtpCfg.Host, smtpCfg.Port, smtpCfg.Username, smtpCfg.Password, smtpCfg.TLS, fromEmail, to, message)
+	return message, nil
 }
 
 func buildEncryptedAttachmentMessage(fromName, fromEmail, to, replyTo, subject, body, filename string, ciphertext []byte, fqdn string) ([]byte, error) {

@@ -106,7 +106,7 @@ func TestHandleAnnouncementDismissSetsCookieAndRedirects(t *testing.T) {
 	s := newTestServer(t)
 
 	form := url.Values{"id": {"maintenance-1"}}
-	r := httptest.NewRequest(http.MethodPost, "/announcements/dismiss", strings.NewReader(form.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/server/announcements/dismiss", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Referer", "/airports/search")
 	w := httptest.NewRecorder()
@@ -136,7 +136,7 @@ func TestHandleAnnouncementDismissSetsCookieAndRedirects(t *testing.T) {
 func TestHandleAnnouncementDismissRequiresID(t *testing.T) {
 	s := newTestServer(t)
 
-	r := httptest.NewRequest(http.MethodPost, "/announcements/dismiss", strings.NewReader(""))
+	r := httptest.NewRequest(http.MethodPost, "/server/announcements/dismiss", strings.NewReader(""))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
 

@@ -23,7 +23,7 @@ func GetCacheHeaders() CacheHeaders {
 
 // GetLogLevel returns the required baseline log level for the current mode.
 func GetLogLevel() string {
-	if IsAppModeDev() || GetAppMode() == Debug {
+	if IsAppModeDev() {
 		return "debug"
 	}
 	return "info"

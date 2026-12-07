@@ -65,6 +65,7 @@ func (s *Server) registerMiddleware(r chi.Router) {
 			next.ServeHTTP(w, r)
 		})
 	})
+	r.Use(s.activeRequestLimitMiddleware)
 	r.Use(PathSecurityMiddleware)
 	r.Use(gzipCompressionMiddleware(func() config.CompressionConfig {
 		s.configMu.RLock()
@@ -182,6 +183,22 @@ func (s *Server) registerMiddleware(r chi.Router) {
 	r.Use(s.secFetchValidationMiddleware)
 	r.Use(s.csrfMiddleware)
 	r.Use(s.accessLogger)
+}
+
+func (s *Server) activeRequestLimitMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.configMu.RLock()
+		limit := s.config.Server.Limits.ActiveRequestLimit()
+		s.configMu.RUnlock()
+		if s.activeRequests.Add(1) > int64(limit) {
+			s.activeRequests.Add(-1)
+			w.Header().Set("Retry-After", "1")
+			writeJSONError(w, r, http.StatusServiceUnavailable, "SERVER_BUSY", "the server is handling its maximum number of active requests")
+			return
+		}
+		defer s.activeRequests.Add(-1)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) seoNoIndexMiddleware(next http.Handler) http.Handler {
