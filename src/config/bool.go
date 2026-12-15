@@ -2,8 +2,12 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 )
+
+var invalidBooleanWarnings sync.Map
 
 // truthyValues is the canonical set of strings treated as boolean true.
 // Keys are lowercase; callers must lowercase input before lookup.
@@ -52,6 +56,19 @@ func ParseBool(s string, defaultVal bool) (bool, error) {
 	}
 
 	return false, fmt.Errorf("invalid boolean value: %q", s)
+}
+
+// ParseBoolOrDefault applies the configuration-input rule: invalid values
+// leave this layer unapplied and produce one warning per setting.
+func ParseBoolOrDefault(name, value string, defaultVal bool) bool {
+	parsed, err := ParseBool(value, defaultVal)
+	if err == nil {
+		return parsed
+	}
+	if _, warned := invalidBooleanWarnings.LoadOrStore(name, struct{}{}); !warned {
+		slog.Warn("invalid boolean, ignoring this configuration layer", "setting", name, "default", defaultVal)
+	}
+	return defaultVal
 }
 
 // IsTruthy returns true if the string is a truthy value.

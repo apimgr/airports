@@ -14,6 +14,7 @@ var (
 	ErrPathTooLong   = errors.New("path exceeds maximum length")
 
 	validPathSegment = regexp.MustCompile(`^[a-z0-9_-]+$`)
+	validFileSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 func normalizePath(input string) string {
@@ -68,8 +69,38 @@ func SafePath(input string) (string, error) {
 	return normalizePath(input), nil
 }
 
+// SafeResourcePath validates a relative file or resource path without
+// rewriting valid names such as robots.txt or Report_2024.pdf.
+func SafeResourcePath(input string) (string, error) {
+	if len(input) > 2048 {
+		return "", ErrPathTooLong
+	}
+	if strings.Contains(input, "\\") {
+		return "", ErrPathTraversal
+	}
+
+	segments := strings.Split(strings.Trim(input, "/"), "/")
+	kept := make([]string, 0, len(segments))
+	for _, segment := range segments {
+		if segment == "" {
+			continue
+		}
+		if segment == "." || segment == ".." {
+			return "", ErrPathTraversal
+		}
+		if len(segment) > 255 || !validFileSegment.MatchString(segment) {
+			return "", ErrInvalidPath
+		}
+		kept = append(kept, segment)
+	}
+	if len(kept) == 0 {
+		return "", ErrInvalidPath
+	}
+	return strings.Join(kept, "/"), nil
+}
+
 func SafeFilePath(baseDir, userPath string) (string, error) {
-	safe, err := SafePath(userPath)
+	safe, err := SafeResourcePath(userPath)
 	if err != nil {
 		return "", err
 	}

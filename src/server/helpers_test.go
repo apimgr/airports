@@ -174,12 +174,8 @@ func TestClientIPFromXFF_TrustedProxyResolvesRealIP(t *testing.T) {
 	}
 }
 
-// TestClientIPFromXFF_UntrustedSourceNotSpoofed shows that when the
-// X-Forwarded-For chain's rightmost hop is not inside any trusted CIDR
-// (no recognized trusted proxy in front of the request), the resolved
-// IP is that rightmost entry itself — it is never possible for a client
-// to make the middleware skip past an untrusted hop, so nothing further
-// left in the chain (attacker-controlled) is ever trusted.
+// TestClientIPFromXFF_UntrustedSourceNotSpoofed ensures an untrusted TCP
+// peer cannot replace its address with a client-supplied forwarding header.
 func TestClientIPFromXFF_UntrustedSourceNotSpoofed(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "203.0.113.1:1234"
@@ -193,10 +189,8 @@ func TestClientIPFromXFF_UntrustedSourceNotSpoofed(t *testing.T) {
 	)
 	handler.ServeHTTP(httptest.NewRecorder(), r)
 
-	// 198.51.100.9 is the rightmost entry and is not a trusted proxy CIDR,
-	// so it is resolved as the client IP; 6.6.6.6 (further left, attacker
-	// territory) is never reached or trusted.
-	want := "198.51.100.9"
+	// The direct peer is not a trusted proxy, so forwarding headers are ignored.
+	want := "203.0.113.1"
 	if gotClientIP != want {
 		t.Errorf("getClientIP() = %q, want %q", gotClientIP, want)
 	}

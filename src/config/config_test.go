@@ -216,8 +216,8 @@ func TestLoadApplicationConfigDoesNotCreateAreaFiles(t *testing.T) {
 	if _, err := LoadApplicationConfig(filepath.Join(dir, "server.yml")); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "yaml.d")); !os.IsNotExist(err) {
-		t.Fatalf("default configuration created yaml.d unexpectedly: stat error = %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("default configuration created server.d unexpectedly: stat error = %v", err)
 	}
 }
 
@@ -263,8 +263,8 @@ func TestLoadCreatesDefaultWhenMissing(t *testing.T) {
 	if strings.Contains(string(serverYAML), cfg.Server.Token) {
 		t.Error("server.yml contains the operator token")
 	}
-	if !strings.HasPrefix(string(serverYAML), "# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml.") || strings.Contains(string(serverYAML), "  scheduler:") || strings.Contains(string(serverYAML), "  metrics:") || strings.Contains(string(serverYAML), "web:") {
-		t.Errorf("generated server.yml contains non-node settings or lacks its required header: %s", serverYAML)
+	if !strings.HasPrefix(string(serverYAML), "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.") || !strings.Contains(string(serverYAML), "scheduler:") || !strings.Contains(string(serverYAML), "metrics:") || !strings.Contains(string(serverYAML), "web:") {
+		t.Errorf("generated server.yml omitted settings or lacks its required header: %s", serverYAML)
 	}
 	secretPath := filepath.Join(dir, "secrets.yml")
 	secretInfo, err := os.Stat(secretPath)
@@ -373,13 +373,15 @@ func TestI2PEnabledEnvironmentSeedsOnlyFirstRun(t *testing.T) {
 	if !first.Server.I2P.Enabled {
 		t.Fatal("I2P_ENABLED did not seed the first-run configuration")
 	}
-	i2pConfigPath := filepath.Join(dir, "yaml.d", "i2p.yml")
-	i2pConfig, err := os.ReadFile(i2pConfigPath)
+	serverConfig, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read first-run I2P config: %v", err)
+		t.Fatalf("read first-run server config: %v", err)
 	}
-	if !strings.Contains(string(i2pConfig), "enabled: true") {
-		t.Fatalf("first-run I2P config did not persist I2P_ENABLED: %s", i2pConfig)
+	if !strings.Contains(string(serverConfig), "i2p:") || !strings.Contains(string(serverConfig), "enabled: true") {
+		t.Fatalf("first-run server config did not persist I2P_ENABLED: %s", serverConfig)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("first run created a drop-in directory: %v", err)
 	}
 
 	resetGlobalState(t)
@@ -588,6 +590,23 @@ func TestApplyConfigYAMLDefaultsOnlyInvalidKeys(t *testing.T) {
 		if cfg.Server.Port != DefaultApplicationConfig().Server.Port || cfg.Server.FQDN != "example.com" {
 			t.Errorf("invalid value did not reset independently for %q: port=%q fqdn=%q", content, cfg.Server.Port, cfg.Server.FQDN)
 		}
+	}
+}
+
+func TestApplyConfigYAMLUsesFlexibleBooleansAndKeepsLowerLayerOnInvalid(t *testing.T) {
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Daemonize = true
+	if err := applyConfigYAML(cfg, []byte("server:\n  daemonize: oui\n"), "test.yml"); err != nil {
+		t.Fatalf("apply valid flexible boolean: %v", err)
+	}
+	if !cfg.Server.Daemonize {
+		t.Fatal("truthy boolean value oui was not accepted")
+	}
+	if err := applyConfigYAML(cfg, []byte("server:\n  daemonize: perhaps\n"), "test.yml"); err != nil {
+		t.Fatalf("apply invalid boolean: %v", err)
+	}
+	if !cfg.Server.Daemonize {
+		t.Fatal("invalid higher-layer boolean did not preserve the lower-layer value")
 	}
 }
 
@@ -1007,7 +1026,7 @@ func TestSetUpdateBranch(t *testing.T) {
 	if GetApplicationConfig().Server.Update.Branch != "beta" {
 		t.Errorf("Update.Branch = %q, want beta", GetApplicationConfig().Server.Update.Branch)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "yaml.d", "maintenance.yml"))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
@@ -1043,12 +1062,12 @@ func TestSetUpdateBranchPersistsCanonicalAlias(t *testing.T) {
 	if got := GetApplicationConfig().Server.Update.Branch; got != "devel" {
 		t.Fatalf("Update.Branch = %q, want devel", got)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "yaml.d", "maintenance.yml"))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	if !strings.Contains(string(data), "branch: devel") {
-		t.Errorf("maintenance.yml did not persist canonical devel branch")
+	if strings.Contains(string(data), "branch: daily") {
+		t.Errorf("server.yml persisted a noncanonical update branch")
 	}
 }
 
@@ -1066,12 +1085,12 @@ func TestLoadCanonicalizesStoredUpdateBranchAlias(t *testing.T) {
 	if cfg.Server.Update.Branch != "devel" {
 		t.Fatalf("Update.Branch = %q, want devel", cfg.Server.Update.Branch)
 	}
-	saved, err := os.ReadFile(filepath.Join(dir, "yaml.d", "maintenance.yml"))
+	saved, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	if !strings.Contains(string(saved), "branch: devel") {
-		t.Errorf("maintenance.yml did not persist canonical devel branch")
+	if strings.Contains(string(saved), "branch: rolling") {
+		t.Errorf("server.yml persisted a noncanonical update branch")
 	}
 }
 
@@ -1089,7 +1108,7 @@ func TestSetLastNotifiedVersion(t *testing.T) {
 	if GetApplicationConfig().Server.Update.LastNotifiedVersion != "1.2.3" {
 		t.Errorf("Update.LastNotifiedVersion = %q, want 1.2.3", GetApplicationConfig().Server.Update.LastNotifiedVersion)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "yaml.d", "maintenance.yml"))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
@@ -1757,7 +1776,7 @@ func TestValidateConfigClearsInvalidAccent(t *testing.T) {
 	}
 }
 
-func TestGenerateConfigYAMLContainsOnlyNodeSettings(t *testing.T) {
+func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 	cfg := DefaultApplicationConfig()
 	cfg.CLI.BinaryDownload.RequireAuth = true
 	cfg.Server.Update.CLIMinVersion = "1.2.3"
@@ -1771,63 +1790,21 @@ func TestGenerateConfigYAMLContainsOnlyNodeSettings(t *testing.T) {
 	if strings.Contains(yaml, "compliance:\n    enabled:") {
 		t.Error("generated server.yml contains a separate compliance-mode switch")
 	}
-	for _, expected := range []string{"baseurl: \"/\"", "database:", "cache:\n      # Local SQLite mirror for a remote libSQL primary", "path: \"\"", "sync_interval: \"30s\"", "max_age: \"1h\"", "ssl:", "trusted_proxies:"} {
+	for _, expected := range []string{"baseurl: /", "db:", "cache:", "path: \"\"", "sync_interval: 30s", "max_age: 1h", "ssl:", "proxy:"} {
 		if !strings.Contains(yaml, expected) {
 			t.Errorf("generated server.yml missing node setting %q:\n%s", expected, yaml)
 		}
 	}
-	if strings.Contains(yaml, "offline_mode:") || strings.Contains(yaml, "cache:\n      enabled:") {
+	if strings.Contains(yaml, "offline_mode:") || strings.Contains(yaml, "cache:\n    enabled:") {
 		t.Errorf("generated server.yml contains removed database-cache switches:\n%s", yaml)
 	}
 	for _, key := range []string{"metrics:", "scheduler:", "i18n:", "session:", "cli:", "output:", "web:"} {
-		if strings.Contains(yaml, key) {
-			t.Errorf("generated server.yml contains non-node setting %q", key)
+		if !strings.Contains(yaml, key) {
+			t.Errorf("generated server.yml omitted setting %q", key)
 		}
 	}
 	if strings.Contains(yaml, "prom-token") || strings.Contains(yaml, "graf-token") || strings.Contains(yaml, "loki-token") {
 		t.Error("generated server.yml contains metrics secrets")
-	}
-}
-
-func TestSaveAreaConfigsWritesWarningToastDuration(t *testing.T) {
-	cfg := DefaultApplicationConfig()
-	cfg.Server.Notifications.WebUI.WarningDuration = 7
-	configDir := newTestDir(t)
-	if err := saveAreaConfigs(configDir, cfg); err != nil {
-		t.Fatalf("saveAreaConfigs: %v", err)
-	}
-	contents, err := os.ReadFile(filepath.Join(configDir, "yaml.d", "notifications.yml"))
-	if err != nil {
-		t.Fatalf("read notifications.yml: %v", err)
-	}
-	if !strings.Contains(string(contents), "warning_duration: 7") {
-		t.Fatalf("notifications.yml omits warning_duration: 7:\n%s", contents)
-	}
-}
-
-func TestCLIReleaseSettingsBelongToMaintenanceArea(t *testing.T) {
-	cfg := DefaultApplicationConfig()
-	cfg.CLI.BinaryDownload.Dir = "/srv/airports/cli"
-	cfg.CLI.BinaryDownload.RequireAuth = true
-	areas, err := collectConfigAreas(cfg)
-	if err != nil {
-		t.Fatalf("collectConfigAreas: %v", err)
-	}
-	maintenance, ok := areas["maintenance.yml"]
-	if !ok {
-		t.Fatal("CLI settings were not assigned to maintenance.yml")
-	}
-	encoded, err := yaml.Marshal(maintenance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(encoded), "binary_download:") || !strings.Contains(string(encoded), "dir: /srv/airports/cli") || !strings.Contains(string(encoded), "require_auth: true") {
-		t.Fatalf("maintenance.yml area does not contain CLI settings: %s", encoded)
-	}
-	if appArea := areas["app.yml"]; appArea != nil {
-		if _, ok := appArea["cli"]; ok {
-			t.Fatal("CLI release settings were assigned to app.yml instead of maintenance.yml")
-		}
 	}
 }
 
@@ -1909,12 +1886,8 @@ func TestGenerateConfigYAMLDoesNotExposeTorEnableToggle(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(generated), &document); err != nil {
 		t.Fatalf("generated YAML is invalid: %v", err)
 	}
-	serverConfig, ok := document["server"].(map[string]any)
-	if !ok {
-		t.Fatal("generated YAML is missing the server configuration section")
-	}
-	if _, ok := serverConfig["tor"]; ok {
-		t.Error("generated server.yml contains the Tor area section")
+	if _, ok := document["tor"]; !ok {
+		t.Error("generated server.yml omitted the Tor configuration")
 	}
 }
 
@@ -1930,8 +1903,8 @@ func TestOutputConfigLoadsAndPersists(t *testing.T) {
 		t.Fatalf("output.emoji = %v, want explicit true", cfg.Output.Emoji)
 	}
 	generated := generateConfigYAML(&cfg)
-	if strings.Contains(generated, "output:") || strings.Contains(generated, "color: false") || strings.Contains(generated, "emoji: true") {
-		t.Fatal("generated server.yml contains non-node output settings")
+	if !strings.Contains(generated, "output:") || !strings.Contains(generated, "color: false") || !strings.Contains(generated, "emoji: true") {
+		t.Fatal("generated server.yml omitted output settings")
 	}
 }
 

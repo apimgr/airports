@@ -9,10 +9,10 @@ The server merges settings from these layers, from lowest to highest priority:
 5. Every-start environment variables and command-line flags
 
 Maps merge recursively. A higher-layer scalar or list replaces the lower-layer
-value. Any setting may be placed in `server.yml`; operators may use drop-ins
-to override selected settings. The server writes generated and changed settings
-to `server.yml`, never creates drop-in files, and stores credentials in
-`secrets.yml`.
+value. `server.yml` is the base file; operators may use drop-ins to override
+selected settings. The server reads drop-ins in byte-wise filename order and
+writes a changed setting back to the file that supplied it. It never creates
+drop-in files. Credentials are stored in `secrets.yml`.
 
 ## Config File Location
 
@@ -33,14 +33,15 @@ content can be configured there or in `server.yml`. The operator token uses the
 `adm_` prefix and is stored in `secrets.yml`. The config directory and private
 files use owner-only permissions.
 
-Earlier installations may have `{config_dir}/server.d/`. When `server.d/` is
-absent, startup renames `server.d/` to `server.d/`; when both exist, `server.d/`
-wins and the old directory is ignored with a warning. A read-only config
-directory continues to load the old directory without renaming it. Legacy
-configuration keys are migrated in place with a `.bak` copy. Invalid individual
-values, explicit `null` values, and duplicate keys fall back to lower-priority
-configuration with a warning. An unparseable file is skipped; during reload,
-the last successfully loaded configuration stays active.
+Earlier installations may have `{config_dir}/yaml.d/`. When `server.d/` is
+absent, startup renames `yaml.d/` to `server.d/`; when both exist, `server.d/`
+wins and the legacy directory is ignored with a warning. A read-only config
+directory continues to load `yaml.d/` without renaming it. Legacy
+configuration keys are migrated in place with a byte-for-byte `.bak` copy.
+Invalid individual values, explicit `null` values, and duplicate keys fall
+back to the lower-priority value with a warning. An unparseable file is
+skipped; during reload, the last successfully loaded configuration stays
+active.
 
 ## Modes
 
@@ -676,10 +677,10 @@ All boolean values use a tolerant parser that accepts: `true`, `false`, `yes`, `
 
 ## Validation
 
-The server validates `server.yml` on startup:
+The server validates the merged configuration on startup:
 
-- Unknown keys are rejected.
-- Invalid settings are logged as warnings and replaced with their defaults, except for the security-critical `server.token` rules defined in the security configuration section.
+- Unknown keys in defined sections are ignored with one warning.
+- Invalid settings are logged as warnings and fall back to the lower-priority value, except for the security-critical `server.token` rules defined in the security configuration section.
 - Missing files referenced by paths cause an error with a clear message.
 
 There is no separate configuration test command. Start the server with the intended configuration to validate it.

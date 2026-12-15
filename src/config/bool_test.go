@@ -121,3 +121,12 @@ func TestIsFalsy(t *testing.T) {
 		t.Error("IsFalsy(\"yes\") = true, want false")
 	}
 }
+
+func TestParseBoolOrDefault(t *testing.T) {
+	if got := ParseBoolOrDefault("test.enabled", "oui", false); !got {
+		t.Fatal("ParseBoolOrDefault valid truthy value = false, want true")
+	}
+	if got := ParseBoolOrDefault("test.invalid", "invalid", true); !got {
+		t.Fatal("ParseBoolOrDefault invalid value = false, want configured default true")
+	}
+}
