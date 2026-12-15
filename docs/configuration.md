@@ -65,30 +65,29 @@ configured trusted proxy. The `--baseurl` flag overrides the config value.
 ```yaml
 server:
   mode: production
-  lang: auto
   baseurl: /
-  i18n:
-    default_language: en
-    available_languages: [en, es, fr, ar, de, it, ja, zh]
-  session:
-    cookie_name: session
-    # Browser-session lifetime.
-    max_age: 0s
-    # Follows the trusted request scheme and remains secure for Tor.
-    secure: auto
-    http_only: true
-    same_site: lax
-  # Bind address.
   address: "[::]"
   # With no port configured, the server selects and persists a 64xxx port.
-  # Comma-separated allowed hosts; auto-detected behind a reverse proxy.
-  domain: ""
-  timezone: America/New_York
+lang: auto
+i18n:
+  default_language: en
+  available_languages: [en, es, fr, ar, de, it, ja, zh]
+session:
+  cookie_name: session
+  # Browser-session lifetime.
+  max_age: 0s
+  # Follows the trusted request scheme and remains secure for Tor.
+  secure: auto
+  http_only: true
+  same_site: lax
+# Bind address.
+domain: ""
+timezone: America/New_York
 ```
 
 Only `default_language` and `available_languages` are configurable. `default_language` selects the language for operator email; web requests fall back to English. Internationalization is always enabled, and the language preference cookie is fixed as `lang` with a one-year lifetime.
 
-`server.url_detection` controls request-aware URL resolution and trusted proxy
+`url_detection` controls request-aware URL resolution and trusted proxy
 domain learning. Forwarded hostname and protocol values are considered only when
 the request peer is a configured trusted proxy; invalid hosts and untrusted
 forwarded headers are ignored. Tor requests detected through the dedicated
@@ -112,104 +111,99 @@ web:
 ```
 
 Owner-token policy is stored in `server.d/security.yml`. Primary and linked
-tokens are encrypted at rest with `server.security.encryption_key`; the
+tokens are encrypted at rest with `security.encryption_key`; the
 owner-token cookie name is fixed per project. The default cookie lifetime is
 one year and slides forward when a valid primary token is used.
 
-Closed security reports are removed after `server.security.reports.retention_days`
+Closed security reports are removed after `security.reports.retention_days`
 (default `365`). Open reports are retained. This value controls the daily
 `security_cleanup` task.
 
 ```yaml
-server:
-  security:
-    reports:
-      retention_days: 365
+security:
+  reports:
+    retention_days: 365
 ```
 
 ```yaml
-server:
-  tokens:
-    max_linked: 25
-    cookie_max_age: 1y
-    idle_purge_days: 0
+token:
+  max_linked: 25
+  cookie_max_age: 1y
+  idle_purge_days: 0
 ```
 
-`server.session` sets attributes for cookies issued by browser-session
+`session` sets attributes for cookies issued by browser-session
 features. The default `max_age: 0s` creates a browser-session cookie. The
 `secure: auto` setting follows HTTPS as resolved from TLS or trusted proxy
 headers and remains secure for trusted Tor requests. These settings do not change the separate
 CSRF, consent, or JavaScript-readable preference-cookie policies.
 
 ```yaml
-server:
-  url_detection:
-    learning: true
-    min_samples: 3
-    sample_window: 5m
-    log_changes: true
-    live_reload: true
+url_detection:
+  learning: true
+  min_samples: 3
+  sample_window: 5m
+  log_changes: true
+  live_reload: true
 ```
 
 ```yaml
-server:
-  logs:
-    level: info
-    access:
-      filename: access.log
-      format: apache
-    error:
-      filename: error.log
-      format: iso8601
-  rate_limit:
-    read:
-      requests: 120
-      window: 60
-    write:
-      requests: 10
-      window: 60
-    health:
-      requests: 120
-      window: 60
-    strict:
-      requests: 10
-      window: 900
-    auth_failures:
-      requests: 5
-      window: 900
-    global_burst: 240
+log:
+  level: info
+  access:
+    file: access.log
+    type: apache
+  error:
+    file: error.log
+    type: iso8601
+limit:
+  read:
+    requests: 120
+    window: 60
+  write:
+    requests: 10
+    window: 60
+  health:
+    requests: 120
+    window: 60
+  strict:
+    requests: 10
+    window: 900
+  auth_failures:
+    requests: 5
+    window: 900
+  global_burst: 240
 ```
 
-`server.contact` is the canonical recipient tree for server notifications,
+`contact` is the canonical recipient tree for server notifications,
 security reports, abuse reports, and contact form submissions. The admin
 address and webhook URLs are private; the security and abuse addresses may be
 shown on public security/contact pages according to their fallback rules.
 
 ```yaml
-server:
-  contact:
-    admin:
-      email: "admin@{fqdn}"
-      webhooks:
-        telegram: ""
-        discord: ""
-        slack: ""
-        mattermost: ""
-        pushover: ""
-        gotify: ""
-        generic: ""
-    security:
-      email: "security@{fqdn}"
-      webhooks: {}
-    abuse:
-      email: ""
-      webhooks: {}
-    dpo:
-      name: ""
-      email: ""
-    general:
-      email: ""
-      webhooks: {}
+contact:
+  admin:
+    email: "admin@{fqdn}"
+    webhooks:
+      telegram: ""
+      discord: ""
+      slack: ""
+      mattermost: ""
+      pushover: ""
+      gotify: ""
+      generic: ""
+  security:
+    email: "security@{fqdn}"
+    webhooks: {}
+  abuse:
+    email: ""
+    webhooks: {}
+  dpo:
+    name: ""
+    email: ""
+  general:
+    email: ""
+    webhooks: {}
 ```
 
 An empty role email falls back to the admin email, except public abuse contact
@@ -257,35 +251,34 @@ in their original format.
 The built-in `/server/terms` page includes acceptance, acceptable use, liability,
 changes, and governing law. Its default governing-law text names the United
 States without regard to conflict-of-law rules. Operators can replace
-the page through `server.branding.content.terms`.
+the page through `branding.content.terms`.
 
 ## Public help, contact, and MCP pages
 
 ```yaml
 server:
-  pages:
-    help:
-      # Project-specific Markdown appended to the built-in help page.
-      content: ""
-      # Project-specific Markdown appended to the base MCP help page.
-      mcp: ""
-    contact:
-      enabled: true
-      captcha: simple
-      captcha_site_key: ""
-      # Kept in secrets.yml; never returned by the config API.
-      captcha_secret_key: ""
-      success_message: "Thank you for your message. We'll respond soon."
-web:
-  llms:
+page:
+  help:
+    # Project-specific Markdown appended to the built-in help page.
+    content: ""
+    # Project-specific Markdown appended to the base MCP help page.
+    mcp: ""
+  contact:
     enabled: true
-    include_endpoints: true
-    include_schemas: false
-    custom_sections: []
+    captcha: simple
+    captcha_site_key: ""
+    # Kept in secrets.yml; never returned by the config API.
+    captcha_secret_key: ""
+    success_message: "Thank you for your message. We'll respond soon."
+llms:
+  enabled: true
+  include_endpoints: true
+  include_schemas: false
+  custom_sections: []
 ```
 
-The help page and its JSON mirror use `server.pages.help.content`. The MCP
-setup page and its JSON mirror use `server.pages.help.mcp`; the built-in
+The help page and its JSON mirror use `page.help.content`. The MCP
+setup page and its JSON mirror use `page.help.mcp`; the built-in
 sections, endpoint URL, aliases, and tool list remain generated from the
 running server. See [`api.md`](./api.md#model-context-protocol) for client
 connection details.
@@ -304,31 +297,30 @@ web:
 contact email when empty. Custom sections are appended as Markdown.
 
 ```yaml
-server:
-  pages:
-    contact:
-      enabled: true
-      captcha: simple
-      captcha_site_key: ""
-      captcha_secret_key: ""
-      antispam:
-        honeypot: true
-        min_fill_seconds: 3
-        max_age_seconds: 43200
-        per_ip: 5
-        per_email: 3
-        global: 60
-        window: 1h
-        max_links: 10
-        reject_markup: true
-        blocked_words: []
-        blocked_email_domains: []
-        strikes: 3
-        ban_hours: 24
-        review_min_seconds: 2
-        review_max_seconds: 900
-        duplicate_window_hours: 24
-      success_message: "Thank you for your message. We'll respond soon."
+page:
+  contact:
+    enabled: true
+    captcha: simple
+    captcha_site_key: ""
+    captcha_secret_key: ""
+    antispam:
+      honeypot: true
+      min_fill_seconds: 3
+      max_age_seconds: 43200
+      per_ip: 5
+      per_email: 3
+      global: 60
+      window: 1h
+      max_links: 10
+      reject_markup: true
+      blocked_words: []
+      blocked_email_domains: []
+      strikes: 3
+      ban_hours: 24
+      review_min_seconds: 2
+      review_max_seconds: 900
+      duplicate_window_hours: 24
+    success_message: "Thank you for your message. We'll respond soon."
 ```
 
 The report form offers abuse, DMCA, and privacy requests; security reports use
@@ -366,19 +358,18 @@ with a warning if the configuration is invalid. Analytics loads only when the
 effective consent state allows it, and is always disabled for Tor requests.
 
 ```yaml
-server:
-  tracking:
-    # Provider: google, matomo, piwik, owa, fathom, plausible, umami, simple, or cloudflare.
-    type: ""
-    id: ""
-    url: ""
-  privacy:
-    consent:
-      show_until_acknowledged: true
-      policy:
-        version: "1"
-      show_preferences: true
-      preferences_text: "Manage Preferences"
+tracking:
+  # Provider: google, matomo, piwik, owa, fathom, plausible, umami, simple, or cloudflare.
+  type: ""
+  id: ""
+  url: ""
+privacy:
+  consent:
+    show_until_acknowledged: true
+    policy:
+      version: "1"
+    show_preferences: true
+    preferences_text: "Manage Preferences"
 ```
 
 `url` is required for Matomo, Piwik, Open Web Analytics, and Umami; it is
@@ -388,34 +379,33 @@ the visitor's analytics choice in the `cookie_consent` cookie. Tor requests do
 not load third-party analytics scripts.
 
 ```yaml
-server:
-  geoip:
-    allow_countries: []
-    deny_countries: []
-    unknown_behavior: allow
-    tor_behavior: allow
-    presets: {}
-    content_restrictions: {}
-  ssl:
+geoip:
+  allow_countries: []
+  deny_countries: []
+  unknown_behavior: allow
+  tor_behavior: allow
+  presets: {}
+  content_restrictions: {}
+ssl:
+  enabled: false
+  cert: ""
+  key: ""
+  letsencrypt:
     enabled: false
-    cert: ""
-    key: ""
-    letsencrypt:
+    email: ""
+    challenge: http-01
+scheduler:
+  enabled: true
+  timezone: America/New_York
+  tasks:
+    geoip_update:
+      enabled: true
+      schedule: "0 3 * * 0"
+    backup:
       enabled: false
-      email: ""
-      challenge: http-01
-  scheduler:
-    enabled: true
-    timezone: America/New_York
-    tasks:
-      geoip_update:
-        enabled: true
-        schedule: "0 3 * * 0"
-      backup:
-        enabled: false
-        schedule: "0 2 * * *"
-  tor:
-    binary: ""
+      schedule: "0 2 * * *"
+tor:
+  binary: ""
 ```
 
 GeoIP lookup is always active; there is no enable toggle. Country lists are
@@ -441,24 +431,23 @@ usage remains high, and reset after usage falls five percentage points below
 the configured threshold.
 
 ```yaml
-server:
-  notifications:
-    disk_low:
+notify:
+  disk_low:
+    enabled: true
+    threshold_percent: 85
+    repeat: 24h
+  database_error:
+    enabled: true
+    failures: 3
+    repeat: 24h
+scheduler:
+  tasks:
+    disk_check:
       enabled: true
-      threshold_percent: 85
-      repeat: 24h
-    database_error:
+      schedule: "@every 5m"
+    database_check:
       enabled: true
-      failures: 3
-      repeat: 24h
-  scheduler:
-    tasks:
-      disk_check:
-        enabled: true
-        schedule: "@every 5m"
-      database_check:
-        enabled: true
-        schedule: "@every 1m"
+      schedule: "@every 1m"
 ```
 
 ## Database and Cache
@@ -470,37 +459,36 @@ and writes `{data_dir}/db/server.db`. Remote libSQL/Turso is selected with
 `driver: libsql`; credentials belong in `secrets.yml`.
 
 ```yaml
-server:
-  database:
-    driver: sqlite
-    url: ""
-    cache:
-      path: ""
-      sync_interval: 30s
-      max_age: 1h
-    pool:
-      max_open: 25
-      max_idle: 5
-      max_lifetime: 5m
-      max_idle_time: 1m
+db:
+  driver: sqlite
+  url: ""
   cache:
-    type: memory
-    url: ""
-    host: localhost
-    port: 6379
-    username: ""
-    password: ""
-    db: 0
-    tls: false
-    tls_skip_verify: true
-    tls_ca: ""
-    tls_cert: ""
-    tls_key: ""
-    pool_size: 10
-    min_idle: 2
-    timeout: 5s
-    prefix: "airports:"
-    ttl: 1h
+    path: ""
+    sync_interval: 30s
+    max_age: 1h
+  pool:
+    max_open: 25
+    max_idle: 5
+    max_lifetime: 5m
+    max_idle_time: 1m
+cache:
+  type: memory
+  url: ""
+  host: localhost
+  port: 6379
+  username: ""
+  password: ""
+  db: 0
+  tls: false
+  tls_skip_verify: true
+  tls_ca: ""
+  tls_cert: ""
+  tls_key: ""
+  pool_size: 10
+  min_idle: 2
+  timeout: 5s
+  prefix: "airports:"
+  ttl: 1h
 ```
 
 The default cache is in-process memory and is cleared when the process stops.
@@ -508,7 +496,7 @@ Use Valkey or Redis when rate-limit and cache state needs to be shared across
 instances. For TLS, configure the CA and client certificate/key file names
 under `{config_dir}/ssl/` as required.
 
-`server.database.cache` is separate from `server.cache`: it is the always-on
+`db.cache` is separate from `server.cache`: it is the always-on
 SQLite mirror for a remote libSQL/Turso primary and is absent for a local
 SQLite primary. There is no `enabled` or `offline_mode` switch. The mirror
 defaults to `{data_dir}/db/cache.db`; its directory and file are restricted to
@@ -548,27 +536,26 @@ database maintenance instead of treating the host as a local SQLite file.
 ## Backup and Restore
 
 Backups are written under `{backup_dir}`. Retention settings live under
-`server.backup.retention`; zero weekly/monthly/yearly values disable those
+`backup.retention`; zero weekly/monthly/yearly values disable those
 periodic copies. `max_total_size` accepts a percentage or an absolute size.
 The backup password is a secret and should be stored in `secrets.yml`.
 Compliance mode is active when any standard is enabled, and backups then
 require encryption.
 
 ```yaml
-server:
-  backup:
-    retention:
-      max_backups: 1
-      keep_weekly: 0
-      keep_monthly: 0
-      keep_yearly: 0
-      max_total_size: "10%"
-  restore:
-    max_archive_size: 1G
-    max_expanded_size: 4G
-    max_files: 10000
-    max_file_size: 512M
-    max_ratio: 100
+backup:
+  retention:
+    max_backups: 1
+    keep_weekly: 0
+    keep_monthly: 0
+    keep_yearly: 0
+    max_total_size: "10%"
+restore:
+  max_archive_size: 1G
+  max_expanded_size: 4G
+  max_files: 10000
+  max_file_size: 512M
+  max_ratio: 100
 ```
 
 Old backups are removed only after the new backup passes its verification
@@ -584,51 +571,49 @@ enabled on public networks; `allow_unauthenticated` is intended only behind a
 firewall.
 
 ```yaml
-server:
-  metrics:
+metrics:
+  enabled: true
+  root:
     enabled: true
-    root:
-      enabled: true
-    auth:
-      allow_unauthenticated: false
-      tokens:
-        prometheus: ""
-        grafana: ""
-        loki: ""
-    include_system: true
-    include_runtime: true
-    loki:
-      max_entries: 1000
-      max_age: 1h
+  auth:
+    allow_unauthenticated: false
+    tokens:
+      prometheus: ""
+      grafana: ""
+      loki: ""
+  include_system: true
+  include_runtime: true
+  loki:
+    max_entries: 1000
+    max_age: 1h
 ```
 
 The service-specific endpoints are `/server/metrics/prometheus`,
 `/server/metrics/grafana`, and `/server/metrics/loki`; root aliases such as
-`/metrics` are controlled by `server.metrics.root.enabled`. See
+`/metrics` are controlled by `metrics.root.enabled`. See
 [admin.md](./admin.md) for scraper setup and dashboard operations.
 
 ## Compliance Settings
 
 All standards are disabled by default and are configured independently in
-`server.compliance`. Enabling any standard activates encrypted-backup
+`compliance`. Enabling any standard activates encrypted-backup
 enforcement and the applicable configured retention policy. The compliance
 report summarizes settings and controls; it is not a certification or legal
 determination.
 
 ```yaml
-server:
-  compliance:
-    gdpr: false
-    ccpa: false
-    hipaa: false
-    soc2: false
-    pci_dss: false
-    iso27001: false
-    fedramp: false
-    lgpd: false
-    pipeda: false
-    appi: false
-    pdpa: false
+compliance:
+  gdpr: false
+  ccpa: false
+  hipaa: false
+  soc2: false
+  pci_dss: false
+  iso27001: false
+  fedramp: false
+  lgpd: false
+  pipeda: false
+  appi: false
+  pdpa: false
 ```
 
 The standards have different requirements and should only be enabled when the
@@ -660,24 +645,24 @@ not a generic "any config key maps to an env var" mapping).
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | First-run separate cache settings when `CACHE_URL` is unset; `CACHE_PASSWORD` is saved in `secrets.yml` |
 | `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto` or a truthy/falsey value such as `on`/`off`) |
 | `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji setting for each binary (`yes`/`true` or `no`/`false`) |
-| `I2P_ENABLED` | First-run seed for `server.i2p.enabled`; later starts use the saved config (use `--i2p` for a per-start override) |
+| `I2P_ENABLED` | First-run seed for `i2p.enabled`; later starts use the saved config (use `--i2p` for a per-start override) |
 | `PID_FILE` | `paths.pid_file` |
 | `DEBUG` | (independent toggle for pprof/verbose logs) |
 | `NO_COLOR` | (disables ANSI color in CLI/log output) |
 | `DOMAIN` | `server.fqdn` (comma-separated list, first entry wins; highest-priority override) |
 | `HOSTNAME` | Operating-system/container hostname fallback for URL generation, after `os.Hostname()`; not an operator override |
-| `TZ` | Process/server timezone (IANA name, e.g. `America/New_York`); also the fallback when `server.scheduler.timezone` is unset |
-| `SMTP_HOST` | `server.notifications.email.smtp.host` |
-| `SMTP_PORT` | `server.notifications.email.smtp.port` |
-| `SMTP_USERNAME` | `server.notifications.email.smtp.username` |
-| `SMTP_PASSWORD` | `server.notifications.email.smtp.password` |
-| `SMTP_TLS` | `server.notifications.email.smtp.tls` |
-| `SMTP_FROM_NAME` | `server.notifications.email.from.name` |
-| `SMTP_FROM_EMAIL` | `server.notifications.email.from.email` |
+| `TZ` | Process/server timezone (IANA name, e.g. `America/New_York`); also the fallback when `scheduler.timezone` is unset |
+| `SMTP_HOST` | `notify.email.smtp.host` |
+| `SMTP_PORT` | `notify.email.smtp.port` |
+| `SMTP_USERNAME` | `notify.email.smtp.username` |
+| `SMTP_PASSWORD` | `notify.email.smtp.password` |
+| `SMTP_TLS` | `notify.email.smtp.tls` |
+| `SMTP_FROM_NAME` | `notify.email.from.name` |
+| `SMTP_FROM_EMAIL` | `notify.email.from.email` |
 
 `LOG_LEVEL` and `ENABLE_TOR` are intentionally **not** implemented: AI.md's
 canonical env var table (PART 8 "Environment Variables") does not list
-`LOG_LEVEL` at all (log level comes from `server.logging.level` only), and
+`LOG_LEVEL` at all (log level comes from `log.level` only), and
 PART 31 states explicitly "No `ENABLE_TOR` flag needed" — Tor auto-enables
 whenever the `tor` binary is present.
 

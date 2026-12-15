@@ -26,12 +26,15 @@
 - Keep debug endpoints (`/debug/pprof/*`, `/debug/vars`, `/debug/config`, `/debug/routes`, `/debug/cache`, `/debug/db`, `/debug/scheduler`) gated strictly behind the debug flag, never behind `development` mode alone
 - Sanitize any config dumped via `/debug/config` (redact secrets)
 - Resolve FQDN/proto/port/baseurl in reverse-proxy-preferred order, honoring proxy headers only from trusted peers; Tor requests are priority-0 and bypass the trust gate entirely
-- Keep operator configuration in `server.yml`, ordered `yaml.d/` drop-ins, and `secrets.yml`; the database holds resource state, tokens, audit data, and generated-secret rotation state, never operator-editable configuration or user accounts
+- Keep operator configuration in `server.yml`, byte-sorted `server.d/` drop-ins, and `secrets.yml`; `server.yml` may hold any setting, the server never splits settings or creates drop-ins, and the database holds resource state rather than operator-editable configuration
+- Merge defaults < `server.yml` < ordered `server.d/*.yml`/`*.yaml` < `secrets.yml` < every-start environment < CLI flags; maps merge recursively and lists replace as a whole
+- Keep only process identity and address under `server`; use canonical top-level sections such as `db`, `cache`, `log`, `limit`, `notify`, `page`, `token`, and `proxy`
+- Migrate legacy `yaml.d/` by renaming it to `server.d/` when possible; if both exist, use `server.d/` and warn once, and on a read-only mount continue reading `yaml.d/`
 - Enter maintenance mode (read-only, 503 writes) only for the two truly critical errors (DB connection failure, cannot write files); self-heal continuously and auto-recover
-- Resolve `server.contact.*` role emails/webhooks through their documented fallback chains (security→admin, abuse→general→admin, general→admin)
+- Resolve `contact.*` role emails/webhooks through their documented fallback chains (security→admin, abuse→general→admin, general→admin)
 - Sign every outbound webhook POST with `X-Webhook-Signature`/`X-Webhook-Timestamp`/`X-Webhook-ID`/`X-Webhook-Event`
 - Treat configured trusted-proxy listen addresses as trusted only when they are in the same IPv4 `/24` or IPv6 `/64`; do not broaden trust to the entire private range by inference.
-- Use SafePath validation with lowercase `[a-z0-9_-]` for configured path/base identifiers; resource filenames may preserve case and dots, subject to traversal and containment checks.
+- Use SafePath validation with lowercase `[a-z0-9_-]` for configured path/base identifiers; use SafeResourcePath for filenames that preserve case and dots, with traversal and containment checks.
 - Never put secrets, contact details, ciphertext, or full security report bodies in webhook payloads; security webhooks receive summaries only.
 
 - Before the first `server.yml` read or child-process start, enforce `0700` directories/`0600` files recursively on the private config/data trees, including `tor/site`; repair wrong permissions and reject symlinks.
@@ -41,22 +44,22 @@
 
 | Area | Rule |
 |------|------|
-| Config files/location | `server.yml`, ordered `yaml.d/` drop-ins, and `secrets.yml` (never `.yaml`); root `/etc/{internal_org}/{internal_name}/`, user `~/.config/{internal_org}/{internal_name}/`; auto-migrate legacy `server.yaml` → `server.yml` on startup |
+| Config files/location | `server.yml`, ordered `server.d/` drop-ins, and `secrets.yml` (never `.yaml`); root `/etc/{internal_org}/{internal_name}/`, user `~/.config/{internal_org}/{internal_name}/`; auto-migrate legacy `server.yaml` → `server.yml` on startup |
 | Env var classes | Runtime vars (`NO_COLOR`, `TERM`, `DOMAIN`, `MODE`, `DATABASE_*`, `SMTP_*`) always re-checked; init-only vars (`CONFIG_DIR`, `DATA_DIR`, `LOG_DIR`, `PORT`, `LISTEN`, `APPLICATION_*`) apply once on first run only |
 | Port default | Random unused port 64000-64999 on first run, then persisted; port 80/443 auto-enable Let's Encrypt/SSL; port 0 = OS-assigned |
 | Six operational states | Production, Production+Debug, Development, Development+Debug, Debug with diagnostics off, Debug with diagnostics on — see AI.md PART 6 behavior tables |
-| Config precedence | `--mode` > `MODE` > `server.mode` > default; `--debug` > `DEBUG` > debug-mode default > false |
-| Config validation | Invalid value → log warning, apply default, continue startup — never crash |
+| Config precedence | `--mode` > `MODE` > `server.mode` > default; `--debug` > `DEBUG` > debug-mode default > false; general configuration follows the file/environment/flag order above |
+| Config validation | Missing, null, empty, and invalid layer values fall through to the next lower layer; warn once and continue startup |
 | SafePath | Configured path/base identifiers: lowercase `[a-z0-9_-]`; resource filenames may include case and dots, with traversal/containment checks |
 | Base URL | `baseurl` resolved: `X-Forwarded-Prefix` > `X-Forwarded-Path` > `X-Script-Name` > config/CLI `server.baseurl`/`--baseurl` > default `/` |
-| Trusted proxies | Private ranges + loopback + link-local always trusted; `server.trusted_proxies.additional` adds public IP/CIDR/DNS; ungated direct deployments should leave `additional: []` |
+| Trusted proxies | Private ranges + loopback + link-local always trusted; `proxy.additional` adds public IP/CIDR/DNS; ungated direct deployments should leave `additional: []` |
 | Trusted proxy subnet | Configured proxy listen address must be in the same IPv4 `/24` or IPv6 `/64` |
 | Tor handling | `tor.onion_address` match = priority-0 Tor request; proto forced `http://`, port stripped, no clearnet leakage, no `Preferred-Languages` |
 | Rate limiting | Weighted two-window counters in `server.db` by default or the configured external cache; per-IP or per-token identity, process-local empty counters when external cache is unavailable; defaults: read 120/min, write 10/min, health 120/min, global burst 240/min; `429` + `Retry-After` header |
-| Contact roles | `server.contact.{admin,security,abuse,general}.email` + `webhooks{telegram,discord,slack,generic,...}`; canonical keys only, no aliases |
+| Contact roles | `contact.{admin,security,abuse,general}.email` + role webhooks; canonical keys only, no aliases |
 | Security webhooks | Summary-only event payloads; ciphertext and contact details go only by email to the explicit security email |
-| Cache config | `server.cache.type`: none/memory (default)/valkey/redis; `url` takes precedence over host/port/password fields |
-| Privacy/consent | GDPR/CCPA cookie banner config under `server.privacy.*`; non-essential categories stay off until the visitor consents; essential cookies always on; policy version defaults to `1` and is recorded in consent audit events |
-| Request limits | `server.limits.{max_body_size,read_timeout,write_timeout,idle_timeout}`; defaults 10MB/30s/30s/120s |
+| Cache config | `cache.type`: none/memory (default)/valkey/redis; `url` takes precedence over host/port/password fields |
+| Privacy/consent | GDPR/CCPA cookie banner config under `privacy.*`; non-essential categories stay off until the visitor consents; essential cookies always on; policy version defaults to `1` and is recorded in consent audit events |
+| Request limits | `limit.{max_body_size,read_timeout,write_timeout,idle_timeout}`; defaults 10MB/30s/30s/120s |
 
 For complete details, see AI.md PART 5, PART 6, PART 12.
