@@ -114,7 +114,7 @@ The native GUI labels its controls and supports keyboard focus, modal error dial
 ## Configuration
 
 Settings use CLI flags and supported environment overrides where documented;
-otherwise they come from `server.yml` and the relevant `yaml.d/` drop-ins.
+otherwise they come from `server.yml` and the relevant `server.d/` drop-ins.
 Secrets and generated tokens are stored separately in `secrets.yml`.
 
 | Setting | Env Var | Default | Description |

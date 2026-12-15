@@ -1,14 +1,18 @@
 # Configuration
 
-The Airports server merges configuration in this order, from lowest to highest precedence:
+The server merges settings from these layers, from lowest to highest priority:
 
-1. **Built-in defaults**
-2. **`server.yml`** for node-specific settings
-3. **Area drop-ins** in `yaml.d/`, sorted by filename
-4. **`secrets.yml`** for credentials and generated tokens
-5. **Environment variables and command-line flags**, where the setting has a documented override
+1. Built-in defaults
+2. `server.yml`
+3. YAML drop-ins in `server.d/`, sorted by filename
+4. `secrets.yml` for credentials
+5. Every-start environment variables and command-line flags
 
-Only settings with a documented command-line flag or environment-variable mapping can be set at those layers; other settings are read from the matching config file or use their built-in defaults. Credentials and generated tokens live in `secrets.yml`.
+Maps merge recursively. A higher-layer scalar or list replaces the lower-layer
+value. Any setting may be placed in `server.yml`; operators may use drop-ins
+to override selected settings. The server writes generated and changed settings
+to `server.yml`, never creates drop-in files, and stores credentials in
+`secrets.yml`.
 
 ## Config File Location
 
@@ -23,19 +27,20 @@ Only settings with a documented command-line flag or environment-variable mappin
 Override the config directory with `--config /path/to/dir` or `CONFIG_DIR=/path/to/dir`
 (the server always reads `server.yml` from within that directory).
 
-The main file is auto-generated with node-specific settings on first run. Other
-settings belong in named files under `{config_dir}/yaml.d/` (for example,
-`branding.yml`, `web.yml`, `security.yml`, and `metrics.yml`). The operator
-token is generated with the `adm_` prefix and stored separately in
-`secrets.yml`. The config directory and its private files use owner-only
-permissions. Public branding and operator-managed page content belong in
-`{config_dir}/yaml.d/branding.yml`.
+The server creates `server.yml` and `secrets.yml` on first run. Operator-owned
+overrides may be placed in `{config_dir}/server.d/`; public branding and page
+content can be configured there or in `server.yml`. The operator token uses the
+`adm_` prefix and is stored in `secrets.yml`. The config directory and private
+files use owner-only permissions.
 
-An older `server.yml` containing area settings is accepted and split into the
-matching area files at startup. Invalid individual values, explicit `null`
-values, and duplicate keys fall back to defaults with a warning. A YAML file
-that cannot be parsed is ignored; the last successfully loaded configuration
-stays active during reload, or built-in defaults are used on first startup.
+Earlier installations may have `{config_dir}/server.d/`. When `server.d/` is
+absent, startup renames `server.d/` to `server.d/`; when both exist, `server.d/`
+wins and the old directory is ignored with a warning. A read-only config
+directory continues to load the old directory without renaming it. Legacy
+configuration keys are migrated in place with a `.bak` copy. Invalid individual
+values, explicit `null` values, and duplicate keys fall back to lower-priority
+configuration with a warning. An unparseable file is skipped; during reload,
+the last successfully loaded configuration stays active.
 
 ## Modes
 
@@ -106,7 +111,7 @@ web:
     rate_limit_per_ip_burst: 10
 ```
 
-Owner-token policy is stored in `yaml.d/security.yml`. Primary and linked
+Owner-token policy is stored in `server.d/security.yml`. Primary and linked
 tokens are encrypted at rest with `server.security.encryption_key`; the
 owner-token cookie name is fixed per project. The default cookie lifetime is
 one year and slides forward when a valid primary token is used.
@@ -233,7 +238,7 @@ by default. Endpoint paths are collected from the registered API routes, and
 the current request hostname is used when building absolute URLs.
 
 Brand title, tagline, description, SEO tags, and the default theme live in
-`yaml.d/branding.yml`. The optional `web.ui.accent` value accepts `#RRGGBB`;
+`server.d/branding.yml`. The optional `web.ui.accent` value accepts `#RRGGBB`;
 when valid, the server generates contrast-adjusted colors in
 `/static/css/accent.css`. Logo, favicon, and Open Graph images can be HTTPS
 URLs, validated image data URIs, or file names under `assets/`. Local image
@@ -345,7 +350,7 @@ client IP, never submitted content.
 
 The CLI binary endpoint serves only locally provisioned release files from
 `{data_dir}/cli/`. Configure the directory and optional authentication in
-`yaml.d/maintenance.yml`; the server validates each binary against
+`server.d/maintenance.yml`; the server validates each binary against
 `sha256.txt` and publishes the version from `version.txt`:
 
 ```yaml
@@ -459,7 +464,7 @@ server:
 ## Database and Cache
 
 The database stores runtime state such as owners, tokens, scheduler history,
-and audit events. Operator configuration stays in `server.yml`, `yaml.d/`,
+and audit events. Operator configuration stays in `server.yml`, `server.d/`,
 and `secrets.yml`; it is never stored in the database. SQLite is the default
 and writes `{data_dir}/db/server.db`. Remote libSQL/Turso is selected with
 `driver: libsql`; credentials belong in `secrets.yml`.
