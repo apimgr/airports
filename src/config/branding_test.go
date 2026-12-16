@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -155,5 +156,46 @@ func TestLoadApplicationConfigMergesBaseAndDropInsWithoutSplitting(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(configDir, "server.d", "branding.yml")); !os.IsNotExist(err) {
 		t.Fatalf("loader split base settings into a new drop-in: %v", err)
+	}
+}
+
+func TestConfigUpdateWritesBackToSupplyingDropIn(t *testing.T) {
+	resetGlobalState(t)
+	configDir := newTestDir(t)
+	serverPath := filepath.Join(configDir, "server.yml")
+	baseYAML := "branding:\n  title: Base title\nweb:\n  ui:\n    theme: dark\n"
+	if err := os.WriteFile(serverPath, []byte(baseYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := filepath.Join(configDir, "server.d")
+	if err := os.Mkdir(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dropInPath := filepath.Join(dropInDir, "20-branding.yml")
+	dropInYAML := "# Managed branding\nbranding:\n  # Product title\n  title: Drop-in title\n"
+	if err := os.WriteFile(dropInPath, []byte(dropInYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(serverPath)
+	if err != nil {
+		t.Fatalf("LoadApplicationConfig() error = %v", err)
+	}
+	cfg.Server.Branding.Title = "Updated title"
+	if err := SaveApplicationConfig(serverPath, cfg); err != nil {
+		t.Fatalf("SaveApplicationConfig() error = %v", err)
+	}
+	baseData, err := os.ReadFile(serverPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(baseData) != baseYAML {
+		t.Fatalf("base config changed during drop-in update:\n%s", baseData)
+	}
+	dropInData, err := os.ReadFile(dropInPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dropInData), "# Managed branding") || !strings.Contains(string(dropInData), "# Product title") || !strings.Contains(string(dropInData), "title: Updated title") {
+		t.Fatalf("drop-in update did not preserve comments and update the source key:\n%s", dropInData)
 	}
 }

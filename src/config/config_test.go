@@ -39,11 +39,15 @@ func resetGlobalState(t *testing.T) {
 	mu.Lock()
 	current = nil
 	configPath = ""
+	configSources = make(map[string]configValueSource)
+	persistedConfig = nil
 	mu.Unlock()
 	t.Cleanup(func() {
 		mu.Lock()
 		current = nil
 		configPath = ""
+		configSources = make(map[string]configValueSource)
+		persistedConfig = nil
 		mu.Unlock()
 	})
 }
@@ -852,6 +856,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	cfg.Server.FQDN = "roundtrip.example.com"
 	cfg.Server.Port = "64500"
 	cfg.Server.BaseURL = "/myproject"
+	cfg.Server.Database.URL = filepath.Join(dir, "roundtrip.db")
 	cfg.Server.URLDetection = URLDetectionConfig{Learning: false, MinSamples: 5, SampleWindow: "10m", LogChanges: false, LiveReload: false}
 	cfg.Server.GeoIP.AllowCountries = []string{"US", "CA"}
 
@@ -872,6 +877,9 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	}
 	if loaded.Server.BaseURL != "/myproject" {
 		t.Errorf("BaseURL = %q, want /myproject", loaded.Server.BaseURL)
+	}
+	if loaded.Server.Database.URL != cfg.Server.Database.URL {
+		t.Errorf("Database.URL = %q, want %q", loaded.Server.Database.URL, cfg.Server.Database.URL)
 	}
 	if loaded.Server.URLDetection != cfg.Server.URLDetection {
 		t.Errorf("URLDetection = %+v, want %+v", loaded.Server.URLDetection, cfg.Server.URLDetection)
@@ -1091,6 +1099,38 @@ func TestLoadCanonicalizesStoredUpdateBranchAlias(t *testing.T) {
 	}
 	if strings.Contains(string(saved), "branch: rolling") {
 		t.Errorf("server.yml persisted a noncanonical update branch")
+	}
+}
+
+func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  tor:\n    binary: /usr/bin/tor\n  notifications:\n    email:\n      smtp:\n        host: mail.example.test\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadApplicationConfig(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read migration backup: %v", err)
+	}
+	if string(backup) != string(original) {
+		t.Fatalf("migration backup differs from original bytes:\n%s", backup)
+	}
+	migrated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"tor:\n  binary: /usr/bin/tor", "smtp_host: mail.example.test"} {
+		if !strings.Contains(string(migrated), expected) {
+			t.Errorf("migrated config does not contain %q:\n%s", expected, migrated)
+		}
+	}
+	if strings.Contains(string(migrated), "notifications:") || strings.Contains(string(migrated), "smtp:\n") {
+		t.Errorf("legacy config keys remain after migration:\n%s", migrated)
 	}
 }
 

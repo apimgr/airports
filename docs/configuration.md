@@ -43,6 +43,49 @@ back to the lower-priority value with a warning. An unparseable file is
 skipped; during reload, the last successfully loaded configuration stays
 active.
 
+## Merge, Migration, and Persistence
+
+Configuration priority, lowest to highest, is built-in defaults, `server.yml`,
+each `server.d/*.yml` or `*.yaml` file in byte-wise filename order,
+`secrets.yml`, every-start environment variables, and command-line flags. Maps
+merge recursively; a higher-layer scalar or list replaces the lower value.
+Missing, `null`, empty, and invalid values do not override a lower layer unless
+the setting explicitly defines an empty value. Invalid values produce one
+warning naming the source and key. An unparseable source is skipped at startup;
+on reload its last good configuration remains active.
+
+The server writes a changed setting to the file that currently supplies its
+effective value. If no file supplies it, the server writes it to `server.yml`.
+Only that setting is changed; other keys, their order, and comments are
+preserved. Writes use a temporary file, `fsync`, and atomic rename with mode
+`0600`. If the supplying file cannot be written, the change fails with an error
+that names the file. The server does not write the value to another layer or
+create a drop-in.
+
+At startup, supported legacy keys are renamed or removed in the file where
+they occur. Before rewriting, the server saves the exact original bytes to a
+neighboring `.bak` file with mode `0600`; backups are not loaded as config.
+When an old and canonical key conflict, the canonical key wins and the old key
+is dropped, except for the documented DNS provider conflict rules. If a
+read-only source cannot be migrated, the server keeps it and reads the legacy
+value for that run, with one warning. Unknown keys inside defined sections are
+warned about and retained.
+
+Credentials belong in `secrets.yml`, which is merged after all drop-ins. If a
+credential is found in `server.yml` or a drop-in, startup first writes it to
+`secrets.yml` atomically with mode `0600`, then makes a byte-for-byte `.bak`
+of the source and removes the credential from that source. This ordering keeps
+the value from being lost. Credential values are never printed in logs or
+configuration output. Backups include `secrets.yml` when it exists.
+
+`server.yml`, `secrets.yml`, every drop-in, and the `server.d/` directory use
+private permissions (`0600` for files and `0700` for the directory). An
+unfixable file that is already private can be read with one warning. An
+unfixable file readable by group or others is rejected at startup; at reload,
+the unsafe edit is rejected and the last good configuration remains active.
+The watcher monitors `server.yml`, `server.d/`, `secrets.yml`, and
+`{data_dir}/assets/` and re-merges the layers after a change.
+
 ## Modes
 
 | State | Mode | Debug | Use |
