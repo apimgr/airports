@@ -508,6 +508,10 @@ func pgpKeyserverEndpoint(target string) (string, error) {
 }
 
 func retryPendingPGPKeyservers(database db.Handle, configDir string, keyservers []string, logs *logging.LogManager, now time.Time) error {
+	return retryPendingPGPKeyserversContext(context.Background(), database, configDir, keyservers, logs, now)
+}
+
+func retryPendingPGPKeyserversContext(ctx context.Context, database db.Handle, configDir string, keyservers []string, logs *logging.LogManager, now time.Time) error {
 	if err := ensurePGPMetadataSchema(database); err != nil {
 		return err
 	}
@@ -534,6 +538,9 @@ func retryPendingPGPKeyservers(database db.Handle, configDir string, keyservers 
 	}
 	var failures []string
 	for target, retry := range meta.KeyserverRetries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if _, ok := configured[target]; !ok {
 			delete(meta.KeyserverRetries, target)
 			continue
@@ -547,7 +554,7 @@ func retryPendingPGPKeyservers(database db.Handle, configDir string, keyservers 
 		}
 		endpoint, err := pgpKeyserverEndpoint(target)
 		if err == nil {
-			err = postPGPKey(endpoint, public)
+			err = postPGPKeyContext(ctx, endpoint, public)
 		}
 		if err == nil {
 			meta.KeyserversPublished[target] = now.UTC().Format(time.RFC3339)
@@ -590,8 +597,12 @@ func savePGPKeyserverState(path string, meta pgpMetadata) error {
 }
 
 func postPGPKey(endpoint string, public []byte) (resultErr error) {
+	return postPGPKeyContext(context.Background(), endpoint, public)
+}
+
+func postPGPKeyContext(ctx context.Context, endpoint string, public []byte) (resultErr error) {
 	form := url.Values{"keytext": {string(public)}}
-	request, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -970,6 +981,10 @@ func writeExclusivePrivateFile(path string, content []byte) error {
 
 // CleanupRetiredPGPKey deletes the previous private key after its 30-day grace period.
 func CleanupRetiredPGPKey(database db.Handle, configDir string, now time.Time) error {
+	return CleanupRetiredPGPKeyContext(context.Background(), database, configDir, now)
+}
+
+func CleanupRetiredPGPKeyContext(ctx context.Context, database db.Handle, configDir string, now time.Time) error {
 	if err := ensurePGPMetadataSchema(database); err != nil {
 		return err
 	}
@@ -998,19 +1013,23 @@ func CleanupRetiredPGPKey(database db.Handle, configDir string, now time.Time) e
 }
 
 func CleanupSecurityReports(database db.Handle, configDir string, now time.Time, retentionDays int) error {
+	return CleanupSecurityReportsContext(context.Background(), database, configDir, now, retentionDays)
+}
+
+func CleanupSecurityReportsContext(ctx context.Context, database db.Handle, configDir string, now time.Time, retentionDays int) error {
 	if retentionDays <= 0 {
 		retentionDays = 365
 	}
 	var exists int
-	if err := database.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='security_reports'`).Scan(&exists); err != nil {
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='security_reports'`).Scan(&exists); err != nil {
 		return err
 	}
 	if exists > 0 {
 		cutoff := now.UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour).Format(time.RFC3339)
 		for {
 			var deleted int64
-			if err := db.Transaction(context.Background(), database, func(tx *db.TransactionHandle) error {
-				result, err := tx.Exec(`DELETE FROM security_reports WHERE tracking_id IN (SELECT tracking_id FROM security_reports WHERE closed_at IS NOT NULL AND closed_at <= ? ORDER BY closed_at LIMIT 500)`, cutoff)
+			if err := db.Transaction(ctx, database, func(tx *db.TransactionHandle) error {
+				result, err := tx.ExecContext(ctx, `DELETE FROM security_reports WHERE tracking_id IN (SELECT tracking_id FROM security_reports WHERE closed_at IS NOT NULL AND closed_at <= ? ORDER BY closed_at LIMIT 500)`, cutoff)
 				if err != nil {
 					return err
 				}
@@ -1024,8 +1043,8 @@ func CleanupSecurityReports(database db.Handle, configDir string, now time.Time,
 			}
 		}
 	}
-	if err := cleanupPreviousSecrets(database, now); err != nil {
+	if err := cleanupPreviousSecretsContext(ctx, database, now); err != nil {
 		return err
 	}
-	return CleanupRetiredPGPKey(database, configDir, now)
+	return CleanupRetiredPGPKeyContext(ctx, database, configDir, now)
 }

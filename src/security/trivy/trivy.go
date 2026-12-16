@@ -59,6 +59,10 @@ func NewService(securityDir, source string) (*Service, error) {
 func SourceURL() string { return "https://ghcr.io/v2/aquasecurity/trivy-db/manifests/2" }
 
 func (s *Service) Update() (result error) {
+	return s.UpdateContext(context.Background())
+}
+
+func (s *Service) UpdateContext(ctx context.Context) (result error) {
 	defer func() {
 		if s == nil || s.dir == "" {
 			return
@@ -80,12 +84,12 @@ func (s *Service) Update() (result error) {
 	if err != nil {
 		return err
 	}
-	token, err := s.registryToken(host, repository, tag)
+	token, err := s.registryToken(ctx, host, repository, tag)
 	if err != nil {
 		return err
 	}
 	manifestURL := "https://" + host + "/v2/" + repository + "/manifests/" + url.PathEscape(tag)
-	body, contentType, err := s.get(manifestURL, token, "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
+	body, contentType, err := s.get(ctx, manifestURL, token, "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
 	if err != nil {
 		return err
 	}
@@ -104,7 +108,7 @@ func (s *Service) Update() (result error) {
 	if digest == "" {
 		return fmt.Errorf("trivy OCI manifest has no database layer")
 	}
-	layer, _, err := s.get("https://"+host+"/v2/"+repository+"/blobs/"+digest, token, "")
+	layer, _, err := s.get(ctx, "https://"+host+"/v2/"+repository+"/blobs/"+digest, token, "")
 	if err != nil {
 		return err
 	}
@@ -202,10 +206,8 @@ func parseReference(source string) (host, repository, tag string, err error) {
 	return host, repository, tag, nil
 }
 
-func (s *Service) registryToken(host, repository, tag string) (string, error) {
+func (s *Service) registryToken(ctx context.Context, host, repository, tag string) (string, error) {
 	manifestURL := "https://" + host + "/v2/" + repository + "/manifests/" + url.PathEscape(tag)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
 	if err != nil {
 		return "", err
@@ -244,7 +246,7 @@ func (s *Service) registryToken(host, repository, tag string) (string, error) {
 	}
 	query.Set("scope", scope)
 	realm.RawQuery = query.Encode()
-	data, _, err := s.get(realm.String(), "", "application/json")
+	data, _, err := s.get(ctx, realm.String(), "", "application/json")
 	if err != nil {
 		return "", err
 	}
@@ -314,9 +316,7 @@ func splitAuthParameters(parameters string) []string {
 	return append(parts, parameters[start:])
 }
 
-func (s *Service) get(endpoint, token, accept string) ([]byte, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+func (s *Service) get(ctx context.Context, endpoint, token, accept string) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, "", err

@@ -492,10 +492,14 @@ func resumeInstallationSecretRotation(database db.Handle, configDir string) erro
 }
 
 func cleanupPreviousSecrets(database db.Handle, now time.Time) error {
+	return cleanupPreviousSecretsContext(context.Background(), database, now)
+}
+
+func cleanupPreviousSecretsContext(ctx context.Context, database db.Handle, now time.Time) error {
 	if err := ensureAppSecretsSchema(database); err != nil {
 		return err
 	}
-	rows, err := database.Query(`SELECT name, CAST(value AS TEXT) FROM app_secrets WHERE name LIKE '%_previous_until'`)
+	rows, err := database.QueryContext(ctx, `SELECT name, CAST(value AS TEXT) FROM app_secrets WHERE name LIKE '%_previous_until'`)
 	if err != nil {
 		return err
 	}
@@ -521,6 +525,9 @@ func cleanupPreviousSecrets(database db.Handle, now time.Time) error {
 		return err
 	}
 	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		until, err := time.Parse(time.RFC3339, item.expires)
 		if err != nil {
 			return fmt.Errorf("invalid previous secret expiration for %s", item.previousName)
@@ -528,7 +535,7 @@ func cleanupPreviousSecrets(database db.Handle, now time.Time) error {
 		if now.Before(until) {
 			continue
 		}
-		if _, err := database.Exec(`DELETE FROM app_secrets WHERE name IN (?, ?)`, item.previousName, item.untilName); err != nil {
+		if _, err := database.ExecContext(ctx, `DELETE FROM app_secrets WHERE name IN (?, ?)`, item.previousName, item.untilName); err != nil {
 			return err
 		}
 	}

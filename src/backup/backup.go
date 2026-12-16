@@ -41,6 +41,7 @@ var containerMagic = [4]byte{'A', 'B', 'K', 'P'}
 
 // BackupArchiveOptions configures Create.
 type BackupArchiveOptions struct {
+	Context            context.Context
 	ConfigDir          string
 	DataDir            string
 	DatabaseSnapshot   func(context.Context, string) error
@@ -74,6 +75,12 @@ const diskThresholdPercent = 90
 // entirely in memory, optionally AES-256-GCM/Argon2id encrypted, and only
 // then written to disk atomically (tmp file + rename).
 func CreateBackupArchive(destPath string, opts BackupArchiveOptions) error {
+	if opts.Context == nil {
+		opts.Context = context.Background()
+	}
+	if err := opts.Context.Err(); err != nil {
+		return err
+	}
 	if !validSourceDriver(sourceDriver(opts.SourceDriver)) {
 		return fmt.Errorf("backup: invalid source driver %q", opts.SourceDriver)
 	}
@@ -96,6 +103,9 @@ func CreateBackupArchive(destPath string, opts BackupArchiveOptions) error {
 		if err != nil {
 			return fmt.Errorf("backup: build archive: %w", err)
 		}
+	}
+	if err := opts.Context.Err(); err != nil {
+		return err
 	}
 
 	backupType := opts.BackupType
@@ -203,6 +213,12 @@ func CreateBackupArchive(destPath string, opts BackupArchiveOptions) error {
 // CreateBackupPair captures source files and the database once, then writes
 // the incremental and full archives from that identical in-memory snapshot.
 func CreateBackupPair(incrementalPath, fullPath string, opts BackupArchiveOptions) error {
+	if opts.Context == nil {
+		opts.Context = context.Background()
+	}
+	if err := opts.Context.Err(); err != nil {
+		return err
+	}
 	if opts.ComplianceEnabled && opts.EncryptionPassword == "" {
 		return ErrEncryptionRequired
 	}
@@ -553,6 +569,10 @@ func ReadManifest(path, password string) (*Manifest, error) {
 // returns the gzip-compressed tar bytes plus the top-level contents list
 // used in the manifest.
 func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -583,6 +603,9 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 			return nil
 		}
 		return filepath.Walk(srcDir, func(p string, fi os.FileInfo, err error) error {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			if err != nil {
 				return err
 			}
@@ -622,7 +645,7 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 		defer func() { _ = os.RemoveAll(snapshotDir) }()
 		snapshotPath := filepath.Join(snapshotDir, "server.db")
 		if opts.DatabaseSnapshot != nil {
-			if err := opts.DatabaseSnapshot(context.Background(), snapshotPath); err != nil {
+			if err := opts.DatabaseSnapshot(ctx, snapshotPath); err != nil {
 				return nil, nil, fmt.Errorf("create database backup snapshot: %w", err)
 			}
 		} else {
@@ -630,7 +653,7 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 			if err != nil {
 				return nil, nil, fmt.Errorf("open database for backup snapshot: %w", err)
 			}
-			snapshotErr := store.Snapshot(context.Background(), snapshotPath)
+			snapshotErr := store.Snapshot(ctx, snapshotPath)
 			closeErr := store.Close()
 			if snapshotErr != nil || closeErr != nil {
 				return nil, nil, errors.Join(snapshotErr, closeErr)
@@ -642,7 +665,7 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 		addEntry("server.db")
 	}
 	if opts.AppSecrets != nil {
-		secrets, err := opts.AppSecrets(context.Background())
+		secrets, err := opts.AppSecrets(ctx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("export app secrets: %w", err)
 		}

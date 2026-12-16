@@ -31,6 +31,15 @@ func TestCheckPIDFileMissing(t *testing.T) {
 	}
 }
 
+func TestIsProcessRunning(t *testing.T) {
+	if !IsProcessRunning(os.Getpid()) {
+		t.Fatal("IsProcessRunning(current PID) = false, want true")
+	}
+	if IsProcessRunning(999999) {
+		t.Fatal("IsProcessRunning(nonexistent PID) = true, want false")
+	}
+}
+
 func TestCheckPIDFileCorruptRemovesFile(t *testing.T) {
 	dir := newScratchDir(t)
 	pidPath := filepath.Join(dir, "corrupt.pid")

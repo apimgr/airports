@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -131,7 +132,7 @@ func TestBlocklistMarkerFailureKeepsLastGoodCopy(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	err := updateBlocklistSource(store, securityDir, id, "ip", "plain", upstream.URL, true)
+	err := updateBlocklistSource(context.Background(), store, securityDir, id, "ip", "plain", upstream.URL, true)
 	if err == nil {
 		t.Fatal("expected the invalid freshness marker destination to fail the update")
 	}

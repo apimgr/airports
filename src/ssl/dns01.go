@@ -1,6 +1,7 @@
 package ssl
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +23,23 @@ import (
 	"github.com/go-acme/lego/v4/providers/dns"
 	"github.com/go-acme/lego/v4/registration"
 )
+
+type contextRoundTripper struct {
+	ctx  context.Context
+	base http.RoundTripper
+}
+
+func (t contextRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	ctx, cancel := context.WithCancel(t.ctx)
+	stop := context.AfterFunc(req.Context(), cancel)
+	defer cancel()
+	defer stop()
+	return base.RoundTrip(req.Clone(ctx))
+}
 
 // acmeUser implements registration.User for the DNS-01 issuance flow. The
 // registration resource is intentionally not persisted across process
@@ -99,6 +118,46 @@ func (p *sanitizedDNSProvider) Sequential() time.Duration {
 	return 0
 }
 
+type contextBoundDNSProvider struct {
+	ctx      context.Context
+	provider challenge.Provider
+}
+
+func (p *contextBoundDNSProvider) Present(domain, token, keyAuth string) error {
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
+	return p.provider.Present(domain, token, keyAuth)
+}
+
+func (p *contextBoundDNSProvider) CleanUp(domain, token, keyAuth string) error {
+	return p.provider.CleanUp(domain, token, keyAuth)
+}
+
+func (p *contextBoundDNSProvider) Timeout() (time.Duration, time.Duration) {
+	timeout, interval := time.Minute, 2*time.Second
+	if provider, ok := p.provider.(challenge.ProviderTimeout); ok {
+		timeout, interval = provider.Timeout()
+	}
+	if deadline, ok := p.ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining < timeout {
+			timeout = remaining
+		}
+	}
+	if timeout <= 0 {
+		timeout = time.Millisecond
+	}
+	return timeout, interval
+}
+
+func (p *contextBoundDNSProvider) Sequential() time.Duration {
+	if provider, ok := p.provider.(interface{ Sequential() time.Duration }); ok {
+		return provider.Sequential()
+	}
+	return 0
+}
+
 func sanitizeDNSProviderError(err error) error {
 	if err == nil {
 		return nil
@@ -164,6 +223,14 @@ func loadOrCreateDNS01Account(accountDir, email string) (*acmeUser, error) {
 // certificate (fullchain, since Bundle is requested) and private key bytes
 // ready to write to disk.
 func ObtainCertificateDNS01(accountDir, email string, staging bool, provider challenge.Provider, domains []string) (certPEM, keyPEM []byte, err error) {
+	return ObtainCertificateDNS01Context(context.Background(), accountDir, email, staging, provider, domains)
+}
+
+// ObtainCertificateDNS01Context performs ACME HTTP operations using ctx.
+func ObtainCertificateDNS01Context(ctx context.Context, accountDir, email string, staging bool, provider challenge.Provider, domains []string) (certPEM, keyPEM []byte, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if len(domains) == 0 {
 		return nil, nil, fmt.Errorf("no domains specified for dns-01 certificate request")
 	}
@@ -174,6 +241,12 @@ func ObtainCertificateDNS01(accountDir, email string, staging bool, provider cha
 	}
 
 	cfg := lego.NewConfig(user)
+	if cfg.HTTPClient != nil {
+		cfg.HTTPClient = &http.Client{
+			Transport: contextRoundTripper{ctx: ctx, base: cfg.HTTPClient.Transport},
+			Timeout:   cfg.HTTPClient.Timeout,
+		}
+	}
 	if staging {
 		cfg.CADirURL = lego.LEDirectoryStaging
 	}
@@ -184,8 +257,11 @@ func ObtainCertificateDNS01(accountDir, email string, staging bool, provider cha
 		return nil, nil, fmt.Errorf("failed to create acme client: %w", err)
 	}
 
-	if err := client.Challenge.SetDNS01Provider(provider); err != nil {
+	if err := client.Challenge.SetDNS01Provider(&contextBoundDNSProvider{ctx: ctx, provider: provider}); err != nil {
 		return nil, nil, fmt.Errorf("failed to set dns-01 provider: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	reg, err := client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})

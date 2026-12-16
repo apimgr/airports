@@ -8,6 +8,7 @@
 package cve
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -198,6 +199,10 @@ func (s *CVEService) HealthStatus(maxAge time.Duration, now time.Time) string {
 // UpdateCVEFeed downloads complete NVD pages into memory and atomically
 // replaces the cached array only after every range has been validated.
 func (s *CVEService) UpdateCVEFeed() (result error) {
+	return s.UpdateCVEFeedContext(context.Background())
+}
+
+func (s *CVEService) UpdateCVEFeedContext(ctx context.Context) (result error) {
 	defer func() {
 		if s == nil || s.dir == "" {
 			return
@@ -232,7 +237,10 @@ func (s *CVEService) UpdateCVEFeed() (result error) {
 		startIndex := 0
 		totalResults := -1
 		for {
-			page, err := s.fetchPageWithRetry(params, startIndex)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			page, err := s.fetchPageWithRetry(ctx, params, startIndex)
 			if err != nil {
 				return fmt.Errorf("cve update failed after %d records: %w", fetched, err)
 			}
@@ -257,7 +265,13 @@ func (s *CVEService) UpdateCVEFeed() (result error) {
 			if startIndex >= totalResults {
 				break
 			}
-			s.sleep(s.requestDelay())
+			timer := time.NewTimer(s.requestDelay())
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
 		}
 	}
 	if len(index) == 0 {
@@ -329,8 +343,8 @@ func formatNVDDate(t time.Time) string {
 
 // fetchPageWithRetry fetches a single page of results, retrying on
 // transient/rate-limit failures with capped exponential backoff.
-func (s *CVEService) fetchPageWithRetry(params url.Values, startIndex int) (*nvdAPIResponse, error) {
-	return s.fetchPage(params, startIndex)
+func (s *CVEService) fetchPageWithRetry(ctx context.Context, params url.Values, startIndex int) (*nvdAPIResponse, error) {
+	return s.fetchPage(ctx, params, startIndex)
 }
 
 // retryableError wraps an error alongside the HTTP status that caused
@@ -367,7 +381,7 @@ func isRetryable(err error) bool {
 }
 
 // fetchPage performs a single HTTP request against the NVD API.
-func (s *CVEService) fetchPage(params url.Values, startIndex int) (*nvdAPIResponse, error) {
+func (s *CVEService) fetchPage(ctx context.Context, params url.Values, startIndex int) (*nvdAPIResponse, error) {
 	reqParams := url.Values{}
 	for k, v := range params {
 		reqParams[k] = v
@@ -377,7 +391,7 @@ func (s *CVEService) fetchPage(params url.Values, startIndex int) (*nvdAPIRespon
 
 	reqURL := s.apiBaseURL + "?" + reqParams.Encode()
 
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("building CVE request: %w", err)
 	}

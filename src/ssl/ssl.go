@@ -1,6 +1,7 @@
 package ssl
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apimgr/airports/src/common/urlvars"
+	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 )
 
@@ -40,18 +42,42 @@ type LetsEncryptConfig struct {
 
 // SSLManager handles SSL/TLS certificates
 type SSLManager struct {
-	config       SSLManagerConfig
-	certManager  *autocert.Manager
-	dns01Cert    *tls.Certificate
-	dns01Domains []string
-	dns01Expiry  time.Time
+	config         SSLManagerConfig
+	certManager    *autocert.Manager
+	renewalManager *autocert.Manager
+	dns01Cert      *tls.Certificate
+	dns01Domains   []string
+	dns01Expiry    time.Time
 	// autocertExpiry tracks the last-observed NotAfter per domain for the
 	// autocert (http-01/tls-alpn-01) path, so RenewIfNeeded can detect that
 	// a renewal actually happened (autocert exposes no renewal signal of
 	// its own — GetCertificate silently returns the cached cert unless one
 	// is due).
 	autocertExpiry map[string]time.Time
+	renewalMu      sync.Mutex
+	renewalCtx     context.Context
 	mu             sync.RWMutex
+}
+
+type renewalContextRoundTripper struct {
+	getContext func() context.Context
+	base       http.RoundTripper
+}
+
+func (t renewalContextRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	ctx := t.getContext()
+	if ctx == nil {
+		ctx = req.Context()
+	}
+	requestContext, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(req.Context(), cancel)
+	defer cancel()
+	defer stop()
+	return base.RoundTrip(req.Clone(requestContext))
 }
 
 // NewManager creates a new SSL manager
@@ -150,7 +176,7 @@ func (m *SSLManager) getLetsEncryptTLSConfig(domains []string) (*tls.Config, err
 // lego has no long-running GetCertificate hook, so the certificate is cached
 // on the SSLManager and refreshed by RenewIfNeeded.
 func (m *SSLManager) getDNS01TLSConfig(domains []string) (*tls.Config, error) {
-	cert, err := m.obtainDNS01Certificate(domains)
+	cert, err := m.obtainDNS01CertificateContext(context.Background(), domains)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +192,10 @@ func (m *SSLManager) getDNS01TLSConfig(domains []string) (*tls.Config, error) {
 // future restarts as an app-managed, auto-renewing Let's Encrypt cert per
 // AI.md PART 15 "Certificate Directory Structure"), and caches the parsed
 // certificate plus its expiry for RenewIfNeeded.
-func (m *SSLManager) obtainDNS01Certificate(domains []string) (*tls.Certificate, error) {
+func (m *SSLManager) obtainDNS01CertificateContext(ctx context.Context, domains []string) (*tls.Certificate, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	le := m.config.LetsEncrypt
 	provider, err := BuildDNSProvider(le.DNSProvider, le.DNSCredentials)
 	if err != nil {
@@ -174,7 +203,7 @@ func (m *SSLManager) obtainDNS01Certificate(domains []string) (*tls.Certificate,
 	}
 
 	accountDir := filepath.Join(m.config.CertPath, "letsencrypt", "dns01-accounts")
-	certPEM, keyPEM, err := ObtainCertificateDNS01(accountDir, le.Email, le.Staging, provider, domains)
+	certPEM, keyPEM, err := ObtainCertificateDNS01Context(ctx, accountDir, le.Email, le.Staging, provider, domains)
 	if err != nil {
 		return nil, err
 	}
@@ -219,6 +248,15 @@ func (m *SSLManager) obtainDNS01Certificate(domains []string) (*tls.Certificate,
 // calling it here for each domain is sufficient to drive renewal without
 // waiting for the next incoming TLS handshake.
 func (m *SSLManager) RenewIfNeeded(domains []string) (bool, error) {
+	return m.RenewIfNeededContext(context.Background(), domains)
+}
+
+// RenewIfNeededContext checks and renews managed certificates while honoring
+// cancellation between domains and before starting an issuance operation.
+func (m *SSLManager) RenewIfNeededContext(ctx context.Context, domains []string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	m.mu.RLock()
 	certManager := m.certManager
 	dns01Active := m.config.LetsEncrypt.Challenge == "dns-01" && m.dns01Cert != nil
@@ -236,10 +274,13 @@ func (m *SSLManager) RenewIfNeeded(domains []string) (bool, error) {
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		if time.Until(m.dns01Expiry) > 30*24*time.Hour {
 			return false, nil
 		}
-		if _, err := m.obtainDNS01Certificate(domains); err != nil {
+		if _, err := m.obtainDNS01CertificateContext(ctx, domains); err != nil {
 			return false, fmt.Errorf("dns-01 ssl renewal failed: %w", err)
 		}
 		return true, nil
@@ -249,10 +290,50 @@ func (m *SSLManager) RenewIfNeeded(domains []string) (bool, error) {
 		return false, nil
 	}
 
+	m.renewalMu.Lock()
+	defer m.renewalMu.Unlock()
+	m.mu.Lock()
+	m.renewalCtx = ctx
+	if m.renewalManager == nil {
+		m.renewalManager = &autocert.Manager{
+			Prompt:                 certManager.Prompt,
+			HostPolicy:             certManager.HostPolicy,
+			Cache:                  certManager.Cache,
+			Email:                  certManager.Email,
+			RenewBefore:            certManager.RenewBefore,
+			ExtraExtensions:        certManager.ExtraExtensions,
+			ExternalAccountBinding: certManager.ExternalAccountBinding,
+			Client: &acme.Client{
+				DirectoryURL: autocert.DefaultACMEDirectory,
+				HTTPClient: &http.Client{
+					Timeout: 2 * time.Minute,
+					Transport: renewalContextRoundTripper{
+						getContext: func() context.Context {
+							m.mu.RLock()
+							defer m.mu.RUnlock()
+							return m.renewalCtx
+						},
+						base: http.DefaultTransport,
+					},
+				},
+			},
+		}
+	}
+	renewalManager := m.renewalManager
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.renewalCtx = nil
+		m.mu.Unlock()
+	}()
+
 	renewed := false
 	for _, domain := range domains {
+		if err := ctx.Err(); err != nil {
+			return renewed, err
+		}
 		hello := &tls.ClientHelloInfo{ServerName: domain}
-		cert, err := certManager.GetCertificate(hello)
+		cert, err := renewalManager.GetCertificate(hello)
 		if err != nil {
 			return renewed, fmt.Errorf("ssl renewal check failed for %s: %w", domain, err)
 		}

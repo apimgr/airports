@@ -11,10 +11,11 @@
 - Hardcode `project_name`/`project_org` — infer from git remote or directory path
 - Use a config file name other than `server.yml` (never `.yaml`)
 - Use `/data/**` or `/config/**` paths outside a Docker container — those are container-only
+- Add a dependency that requires CGO or fails with `CGO_ENABLED=0`; SQLite must use `modernc.org/sqlite`, never `mattn/go-sqlite3`
 
 ## CRITICAL - ALWAYS DO
 
-- Keep `LICENSE.md` = MIT text + a "Third-Party Licenses" table for every MIT/Apache/BSD/ISC/MPL dep
+- Keep `LICENSE.md` = MIT text + a "Third-Party Licenses" table for every MIT/Apache/BSD/ISC/MPL dep; the copyright holder may be `{project_org}` or an individual/organization name
 - Keep the README license badge as `img.shields.io/github/license/{project_org}/{project_name}` (GitHub-detectable, not a static badge)
 - Follow OS-specific path conventions exactly per platform (see table below)
 - Keep `internal_name` frozen at its first-time value even if `project_name` is later renamed

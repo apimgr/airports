@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -264,6 +265,30 @@ func TestObtainCertificateDNS01NoDomains(t *testing.T) {
 	if _, _, err := ObtainCertificateDNS01(dir, "ops@example.com", true, provider, nil); err == nil {
 		t.Error("ObtainCertificateDNS01(no domains) expected error, got nil")
 	}
+}
+
+func TestContextRoundTripperUsesParentCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := contextRoundTripper{
+		ctx: ctx,
+		base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return nil, req.Context().Err()
+		}),
+	}
+	if _, err := transport.RoundTrip(request); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RoundTrip(canceled context) error = %v, want context.Canceled", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 // marshalTestKey re-encodes an ECDSA private key so two keys can be

@@ -21,6 +21,7 @@
 
 ## CRITICAL - ALWAYS DO
 
+- On first project session, inspect `CLAUDE.md` and `.claude/CLAUDE.md`, check and migrate IDEA only when needed, refresh stale mapped rules, check `.claude/memory/`, create its empty required MEMORY.md if absent, read TODO files, and follow referenced memory files. Never fabricate project memory.
 - Read the relevant AI.md PART(s) before implementing; re-verify every 3-5 changes (drift check)
 - Treat server apps as internet-facing and hostile-traffic-exposed by default
 - When a spec requirement appears to break product functionality, stop and propose the exception; only record it in SPEC.md after explicit user approval, and keep the product reason in IDEA.md

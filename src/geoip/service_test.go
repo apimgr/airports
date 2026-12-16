@@ -1,6 +1,7 @@
 package geoip
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -109,7 +110,7 @@ func TestStageDatabaseRejectsInvalidMMDBWithoutReplacingLiveFile(t *testing.T) {
 	}
 	spec := currentDatabaseSpecs()[0]
 	spec.url = server.URL + "/database"
-	if _, err := stageDatabase(dir, spec, time.Now()); err == nil {
+	if _, err := stageDatabase(context.Background(), dir, spec, time.Now()); err == nil {
 		t.Fatal("invalid MMDB download was accepted")
 	}
 	got, err := os.ReadFile(dest)

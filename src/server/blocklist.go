@@ -610,16 +610,13 @@ func blocklistPrefixProtected(candidate netip.Prefix, configuredTrusted []netip.
 	return false
 }
 
-// downloadNetsetFile downloads url to dest with a 30s timeout and a
-// descriptive User-Agent, mirroring the fail-open, atomic-rename pattern
-// used by src/geoip's database downloader.
-func downloadNetsetFile(dest, url string) error {
+func downloadNetsetFileContext(ctx context.Context, dest, url string) error {
 	client := urlutil.NewSafeClient(5 * time.Minute)
 	transport := client.Transport.(*http.Transport)
 	transport.DisableCompression = true
 	defer transport.CloseIdleConnections()
 
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
@@ -677,10 +674,14 @@ func UpdateBlocklist(store *BlockStore, projectName string) error {
 // UpdateBlocklistInDir downloads, validates, then atomically installs the
 // built-in FireHOL list under the configured data directory.
 func UpdateBlocklistInDir(store *BlockStore, securityDir, projectName string) error {
-	return updateBlocklistSource(store, securityDir, "firehol_level1", "ip", "plain", fireholLevel1URL, true)
+	return updateBlocklistSource(context.Background(), store, securityDir, "firehol_level1", "ip", "plain", fireholLevel1URL, true)
 }
 
 func UpdateConfiguredBlocklists(store *BlockStore, securityDir string, cfg config.BlocklistsConfig, force bool) error {
+	return UpdateConfiguredBlocklistsContext(context.Background(), store, securityDir, cfg, force)
+}
+
+func UpdateConfiguredBlocklistsContext(ctx context.Context, store *BlockStore, securityDir string, cfg config.BlocklistsConfig, force bool) error {
 	if !cfg.Enabled {
 		return nil
 	}
@@ -691,14 +692,14 @@ func UpdateConfiguredBlocklists(store *BlockStore, securityDir string, cfg confi
 		if !source.Enabled {
 			continue
 		}
-		if err := updateBlocklistSource(store, securityDir, source.ID, source.Type, source.Format, source.URL, force); err != nil {
+		if err := updateBlocklistSource(ctx, store, securityDir, source.ID, source.Type, source.Format, source.URL, force); err != nil {
 			failures = append(failures, fmt.Errorf("blocklist_%s: %w", source.ID, err))
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func updateBlocklistSource(store *BlockStore, securityDir, id, sourceType, format, sourceURL string, force bool) error {
+func updateBlocklistSource(ctx context.Context, store *BlockStore, securityDir, id, sourceType, format, sourceURL string, force bool) error {
 	dir := filepath.Join(securityDir, "blocklists")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("failed to create blocklist directory: %w", err)
@@ -724,7 +725,7 @@ func updateBlocklistSource(store *BlockStore, securityDir, id, sourceType, forma
 		_ = os.Remove(tempPath)
 		return err
 	}
-	if err := downloadNetsetFile(tempPath, sourceURL); err != nil {
+	if err := downloadNetsetFileContext(ctx, tempPath, sourceURL); err != nil {
 		_ = os.Remove(tempPath)
 		sourceID := "blocklist_" + id
 		datasource.RecordFailure(dir, sourceID)

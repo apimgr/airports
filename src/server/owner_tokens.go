@@ -509,6 +509,10 @@ func auditActor(source, owner string) string {
 // owner-owned resource tables, so idle non-system owners have no resources
 // and can be removed with their tokens; the reserved system owner is retained.
 func CleanupOwnerTokenData(db dbpkg.Handle, idlePurgeDays int, now time.Time) (resultErr error) {
+	return CleanupOwnerTokenDataContext(context.Background(), db, idlePurgeDays, now)
+}
+
+func CleanupOwnerTokenDataContext(ctx context.Context, db dbpkg.Handle, idlePurgeDays int, now time.Time) (resultErr error) {
 	if err := ensureOwnerTokenSchema(db); err != nil {
 		return err
 	}
@@ -516,11 +520,11 @@ func CleanupOwnerTokenData(db dbpkg.Handle, idlePurgeDays int, now time.Time) (r
 		return nil
 	}
 	cutoff := now.Add(-time.Duration(idlePurgeDays) * 24 * time.Hour).Unix()
-	return dbpkg.Transaction(context.Background(), db, func(tx *dbpkg.TransactionHandle) error {
-		if _, err := tx.Exec(`DELETE FROM api_tokens WHERE owner_id IN (SELECT id FROM owners WHERE last_seen_at < ?)`, cutoff); err != nil {
+	return dbpkg.Transaction(ctx, db, func(tx *dbpkg.TransactionHandle) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE owner_id IN (SELECT id FROM owners WHERE last_seen_at < ?)`, cutoff); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM owners WHERE id <> 'system' AND last_seen_at < ?`, cutoff); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM owners WHERE id <> 'system' AND last_seen_at < ?`, cutoff); err != nil {
 			return err
 		}
 		return nil

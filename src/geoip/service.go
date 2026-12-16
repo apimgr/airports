@@ -1,6 +1,7 @@
 package geoip
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -293,20 +294,28 @@ func validateDatabaseMetadata(metadata maxminddb.Metadata, expectedType string, 
 
 // DownloadDatabases validates and installs each database independently.
 func (s *GeoIPService) DownloadDatabases() error {
-	return s.downloadAndInstall(currentDatabaseSpecs())
+	return s.DownloadDatabasesContext(context.Background())
+}
+
+func (s *GeoIPService) DownloadDatabasesContext(ctx context.Context) error {
+	return s.downloadAndInstall(ctx, currentDatabaseSpecs())
 }
 
 // UpdateDatabases atomically updates each source independently.
 func (s *GeoIPService) UpdateDatabases() error {
+	return s.UpdateDatabasesContext(context.Background())
+}
+
+func (s *GeoIPService) UpdateDatabasesContext(ctx context.Context) error {
 	log.Println("Updating GeoIP databases...")
-	if err := s.downloadAndInstall(currentDatabaseSpecs()); err != nil {
+	if err := s.downloadAndInstall(ctx, currentDatabaseSpecs()); err != nil {
 		return err
 	}
 	log.Println("GeoIP databases updated successfully")
 	return nil
 }
 
-func (s *GeoIPService) downloadAndInstall(specs []databaseSpec) error {
+func (s *GeoIPService) downloadAndInstall(ctx context.Context, specs []databaseSpec) error {
 	if s == nil {
 		return errors.New("GeoIP service is nil")
 	}
@@ -320,8 +329,11 @@ func (s *GeoIPService) downloadAndInstall(specs []databaseSpec) error {
 	}
 	var updateErrors []error
 	for _, spec := range specs {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(errors.Join(updateErrors...), err)
+		}
 		log.Printf("  Downloading %s...", spec.filename)
-		path, err := stageDatabase(s.dataDir, spec, time.Now())
+		path, err := stageDatabase(ctx, s.dataDir, spec, time.Now())
 		if err != nil {
 			s.setUpdateFailure(spec.id, true)
 			datasource.RecordFailure(s.dataDir, "geoip_"+spec.id)
@@ -695,7 +707,7 @@ func restoreGeoIPFile(backupPath, destination string, renameFile func(string, st
 	return nil
 }
 
-func stageDatabase(dir string, spec databaseSpec, now time.Time) (string, error) {
+func stageDatabase(ctx context.Context, dir string, spec databaseSpec, now time.Time) (string, error) {
 	temp, err := os.CreateTemp(dir, ".geoip-*.tmp")
 	if err != nil {
 		return "", err
@@ -710,7 +722,12 @@ func stageDatabase(dir string, spec databaseSpec, now time.Time) (string, error)
 		return "", err
 	}
 	client := &http.Client{Timeout: 10 * time.Minute}
-	response, err := client.Get(spec.url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.url, nil)
+	if err != nil {
+		cleanup()
+		return "", err
+	}
+	response, err := client.Do(req)
 	if err != nil {
 		cleanup()
 		return "", err

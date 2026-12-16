@@ -186,17 +186,21 @@ func (s *Server) ensureContactCaptchaSchema() error {
 
 // CleanupExpiredContactChallenges removes expired one-time CAPTCHA challenges.
 func CleanupExpiredContactChallenges(db dbpkg.Handle, now time.Time) error {
+	return CleanupExpiredContactChallengesContext(context.Background(), db, now)
+}
+
+func CleanupExpiredContactChallengesContext(ctx context.Context, db dbpkg.Handle, now time.Time) error {
 	if db == nil {
 		return fmt.Errorf("contact CAPTCHA storage is unavailable")
 	}
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS captcha_challenges (
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS captcha_challenges (
 		id TEXT PRIMARY KEY,
 		answer_hash TEXT NOT NULL,
 		expires_at INTEGER NOT NULL
 	)`); err != nil {
 		return err
 	}
-	_, err := db.Exec(`DELETE FROM captcha_challenges WHERE expires_at <= ?`, now.UTC().Unix())
+	_, err := db.ExecContext(ctx, `DELETE FROM captcha_challenges WHERE expires_at <= ?`, now.UTC().Unix())
 	return err
 }
 

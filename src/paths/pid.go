@@ -23,6 +23,11 @@ func SetBinaryBaseName(name string) {
 	binaryBaseName = name
 }
 
+// IsProcessRunning reports whether pid currently identifies a live process.
+func IsProcessRunning(pid int) bool {
+	return pid > 0 && isProcessRunning(pid)
+}
+
 // CheckPIDFile reports whether the PID file at pidPath refers to a still-running
 // instance of this binary, per AI.md PART 8 "PID File Handling". A missing,
 // corrupt, or stale (process gone / PID reused by a different binary) PID

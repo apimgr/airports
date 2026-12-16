@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -119,7 +120,7 @@ func TestExecuteDoesNotRetryNonRetryableErrors(t *testing.T) {
 		retryDelay: time.Millisecond, retryAttempts: 2,
 		handler: func() error { return permanentTaskError{} },
 	}
-	scheduler.execute(task)
+	_ = scheduler.execute(task)
 	if task.retryAttempts != 0 || task.retryPending {
 		t.Fatalf("permanent task failure scheduled a retry: attempts=%d pending=%t", task.retryAttempts, task.retryPending)
 	}
@@ -423,6 +424,59 @@ func TestRunNow_ExecutesImmediately(t *testing.T) {
 	}
 }
 
+func TestRunNow_DoesNotOverlapPersistedLiveRun(t *testing.T) {
+	db := testDB(t)
+	s := NewScheduler(db, time.Hour)
+	ran := false
+	if err := s.RegisterTask("manual-lock", "Manual", "0 0 1 1 *", false, false, 0, func() error {
+		ran = true
+		return nil
+	}); err != nil {
+		t.Fatalf("RegisterTask: %v", err)
+	}
+	if acquired, err := acquireTaskLock(db, "manual-lock", "node:server", time.Now(), 10*time.Minute); err != nil || !acquired {
+		t.Fatalf("server lock acquire = %t, %v; want acquired", acquired, err)
+	}
+	if err := s.RunNow("manual-lock"); err == nil {
+		t.Fatal("RunNow succeeded while a live server lock was held")
+	}
+	if ran {
+		t.Fatal("RunNow executed a handler while a live server lock was held")
+	}
+}
+
+func TestRegisterTaskUsesConfiguredTimeout(t *testing.T) {
+	s := NewScheduler(nil, time.Hour)
+	want := 7 * time.Minute
+	if err := s.RegisterTask("timeout", "Timeout", "@daily", false, false, 0, func() error { return nil }, want); err != nil {
+		t.Fatalf("RegisterTask: %v", err)
+	}
+	if got := s.tasks["timeout"].timeout; got != want {
+		t.Fatalf("registered timeout = %s, want %s", got, want)
+	}
+}
+
+func TestContextTaskTimeoutPersistsInterruptionWithoutFailure(t *testing.T) {
+	db := testDB(t)
+	s := NewScheduler(db, time.Hour)
+	if err := s.RegisterTaskContext("context-timeout", "Context timeout", "@daily", false, true, time.Minute, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, 20*time.Millisecond); err != nil {
+		t.Fatalf("RegisterTaskContext: %v", err)
+	}
+	if err := s.execute(s.tasks["context-timeout"]); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	state, err := loadTaskState(db, "context-timeout")
+	if err != nil {
+		t.Fatalf("loadTaskState: %v", err)
+	}
+	if state.LastStatus != "interrupted" || state.FailCount != 0 || state.RunCount != 0 || state.LockedBy != "" {
+		t.Fatalf("timed-out state = status %q, failures %d, runs %d, lock %q; want interrupted, 0, 0, unlocked", state.LastStatus, state.FailCount, state.RunCount, state.LockedBy)
+	}
+}
+
 func TestCatchUp_RunsOverdueTaskWithinWindow(t *testing.T) {
 	db := testDB(t)
 
@@ -450,6 +504,35 @@ func TestCatchUp_RunsOverdueTaskWithinWindow(t *testing.T) {
 	case <-ran:
 	case <-time.After(time.Second):
 		t.Fatal("catchUp did not run the overdue task")
+	}
+}
+
+func TestCatchUpImmediatelyRetriesInterruptedRun(t *testing.T) {
+	db := testDB(t)
+	if err := upsertTaskDefault(db, "interrupted", "Interrupted", "@every 1h", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE scheduler_tasks SET last_status = 'running', last_error = 'prior error', fail_count = 2, next_run = ? WHERE id = ?`, time.Now().Add(time.Hour).Unix(), "interrupted"); err != nil {
+		t.Fatal(err)
+	}
+	s := NewScheduler(db, time.Hour)
+	ran := false
+	if err := s.RegisterTask("interrupted", "Interrupted", "@every 1h", true, false, 0, func() error {
+		ran = true
+		return nil
+	}); err != nil {
+		t.Fatalf("RegisterTask: %v", err)
+	}
+	s.catchUp()
+	if !ran {
+		t.Fatal("catchUp did not retry the interrupted task immediately")
+	}
+	state, err := loadTaskState(db, "interrupted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LastStatus != "success" || state.FailCount != 2 {
+		t.Fatalf("recovered task state = %+v; want success without incrementing failures", state)
 	}
 }
 
@@ -612,5 +695,39 @@ func TestStop_WaitsForInProgressJob(t *testing.T) {
 	case <-stopped:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Stop() did not return after the in-progress job finished")
+	}
+}
+
+func TestStopCancelsContextTaskAndPersistsInterruption(t *testing.T) {
+	db := testDB(t)
+	s := NewScheduler(db, time.Hour)
+	started := make(chan struct{})
+	finished := make(chan struct{})
+	if err := s.RegisterTaskContext("shutdown-task", "Shutdown Task", "@every 20ms", true, false, 0, func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		close(finished)
+		return ctx.Err()
+	}, time.Minute); err != nil {
+		t.Fatalf("RegisterTaskContext: %v", err)
+	}
+	s.StartScheduler()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("task did not start")
+	}
+	s.StopScheduler()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("task context was not canceled during shutdown")
+	}
+	state, ok := s.GetScheduledTaskState("shutdown-task")
+	if !ok {
+		t.Fatal("shutdown task state missing")
+	}
+	if state.LastStatus != "interrupted" || state.FailCount != 0 || state.LockedBy != "" {
+		t.Fatalf("shutdown task state = %+v; want interrupted, no failure, and released lock", state)
 	}
 }

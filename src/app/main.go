@@ -340,6 +340,7 @@ func handleSchedulerCLIWithDirs(action, taskID, configOverride, dataOverride, lo
 		catchUpWindow = time.Hour
 	}
 	sched := scheduler.NewSchedulerWithLocation(dbHandle, catchUpWindow, resolveSchedulerLocation(cfg.Server.Scheduler.Timezone))
+	sched.SetNodeID(fmt.Sprintf("cli:%d", os.Getpid()))
 	blockStore := server.NewBlockStore(cfg.Server.Security.BlockedIPs)
 	portInt, _ := strconv.Atoi(cfg.Server.Port)
 	torMgr := tor.NewTorManager(ProjectName, portInt, cfg.Server.Tor)
@@ -2580,8 +2581,58 @@ func buildSchedulerDeps(cfg *config.ApplicationConfig, configDir, dataDir, logsD
 // registerSchedulerTasks wires the configured built-in tasks from AI.md PART 18.
 func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationConfig, deps schedulerDeps) {
 	tasks := cfg.Server.Scheduler.Tasks
+	taskTimeout := func(id string) time.Duration {
+		value := ""
+		switch id {
+		case "ssl_renewal":
+			value = tasks.SSLRenewal.Timeout
+		case "geoip_update":
+			value = tasks.GeoIPUpdate.Timeout
+		case "public_ip_refresh":
+			value = tasks.PublicIPRefresh.Timeout
+		case "blocklist_update":
+			value = tasks.BlocklistUpdate.Timeout
+		case "cve_update":
+			value = tasks.CVEUpdate.Timeout
+		case "update_check":
+			value = tasks.UpdateCheck.Timeout
+		case "disk_check":
+			value = tasks.DiskCheck.Timeout
+		case "database_check":
+			value = tasks.DatabaseCheck.Timeout
+		case "token_cleanup":
+			value = tasks.TokenCleanup.Timeout
+		case "log_rotation":
+			value = tasks.LogRotation.Timeout
+		case "backup_daily":
+			value = tasks.Backup.Timeout
+		case "backup_hourly":
+			value = tasks.BackupHourly.Timeout
+		case "healthcheck_self":
+			value = tasks.HealthCheck.Timeout
+		case "tor_health":
+			value = tasks.TorHealth.Timeout
+		case "cookie_key_rotation":
+			value = tasks.CookieKeyRotation.Timeout
+		case "keyserver_retry":
+			value = tasks.KeyserverRetry.Timeout
+		case "security_cleanup":
+			value = tasks.SecurityCleanup.Timeout
+		case "ip_block_cleanup":
+			value = tasks.IPBlockCleanup.Timeout
+		case "health_probe":
+			value = tasks.HealthProbe.Timeout
+		case "i2p_health":
+			value = tasks.I2PHealth.Timeout
+		}
+		timeout, err := time.ParseDuration(value)
+		if err != nil || timeout <= 0 {
+			return time.Hour
+		}
+		return timeout
+	}
 
-	mustRegister := func(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelayStr string, handler func() error, locations ...*time.Location) {
+	mustRegister := func(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelayStr string, handler func(context.Context) error, locations ...*time.Location) {
 		retryDelay := time.Minute * 5
 		if retryDelayStr != "" {
 			if d, err := time.ParseDuration(retryDelayStr); err == nil && d > 0 {
@@ -2592,8 +2643,14 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 		// (AI.md PART 17/18). A more specific event (backup_failed,
 		// ssl_renewal_failed) suppresses this duplicate by wrapping its own
 		// returned error with notify.ErrSuppressScheduler.
-		wrapped := func() error {
-			err := handler()
+		wrapped := func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			err := handler(ctx)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err != nil && !errors.Is(err, notify.ErrSuppressScheduler) {
 				nextRun := ""
 				if next := sched.NextRun(id); !next.IsZero() {
@@ -2612,9 +2669,9 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 		}
 		var err error
 		if len(locations) > 0 {
-			err = sched.RegisterTaskWithLocation(id, name, schedule, enabledDefault, retryOnFail, retryDelay, locations[0], wrapped)
+			err = sched.RegisterTaskWithLocationContext(id, name, schedule, enabledDefault, retryOnFail, retryDelay, locations[0], wrapped, taskTimeout(id))
 		} else {
-			err = sched.RegisterTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, wrapped)
+			err = sched.RegisterTaskContext(id, name, schedule, enabledDefault, retryOnFail, retryDelay, wrapped, taskTimeout(id))
 		}
 		if err != nil {
 			log.Printf("scheduler: failed to register task %q: %v", id, err)
@@ -2623,97 +2680,97 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 
 	mustRegister("geoip_update", "GeoIP database update", tasks.GeoIPUpdate.Schedule,
 		tasks.GeoIPUpdate.Enabled, tasks.GeoIPUpdate.RetryOnFail, tasks.GeoIPUpdate.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.geoipSvc == nil {
 				return fmt.Errorf("geoip service unavailable")
 			}
-			updateErr := deps.geoipSvc.UpdateDatabases()
+			updateErr := deps.geoipSvc.UpdateDatabasesContext(ctx)
 			server.RefreshHealthChecks()
 			return updateErr
 		})
 
 	mustRegister("public_ip_refresh", "Public IP refresh", tasks.PublicIPRefresh.Schedule,
 		tasks.PublicIPRefresh.Enabled, tasks.PublicIPRefresh.RetryOnFail, tasks.PublicIPRefresh.RetryDelay,
-		func() error {
-			urlvars.RefreshPublicIPs(context.Background())
+		func(ctx context.Context) error {
+			urlvars.RefreshPublicIPs(ctx)
 			return nil
 		})
 
 	mustRegister("blocklist_update", "IP blocklist update", tasks.BlocklistUpdate.Schedule,
 		tasks.BlocklistUpdate.Enabled, tasks.BlocklistUpdate.RetryOnFail, tasks.BlocklistUpdate.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.blockStore == nil {
 				return fmt.Errorf("blocklist store unavailable")
 			}
 			if !cfg.Server.Security.Blocklists.AutoUpdate {
 				return nil
 			}
-			updateErr := server.UpdateConfiguredBlocklists(deps.blockStore, filepath.Join(deps.dataDir, "security"), cfg.Server.Security.Blocklists, false)
+			updateErr := server.UpdateConfiguredBlocklistsContext(ctx, deps.blockStore, filepath.Join(deps.dataDir, "security"), cfg.Server.Security.Blocklists, false)
 			server.RefreshHealthChecks()
 			return updateErr
 		})
 
 	mustRegister("cve_update", "CVE database update", tasks.CVEUpdate.Schedule,
 		tasks.CVEUpdate.Enabled, tasks.CVEUpdate.RetryOnFail, tasks.CVEUpdate.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.cveSvc == nil {
 				return fmt.Errorf("cve service unavailable")
 			}
-			updateErr := deps.cveSvc.UpdateCVEFeed()
+			updateErr := deps.cveSvc.UpdateCVEFeedContext(ctx)
 			if deps.trivySvc != nil {
-				updateErr = errors.Join(updateErr, deps.trivySvc.Update())
+				updateErr = errors.Join(updateErr, deps.trivySvc.UpdateContext(ctx))
 			}
 			server.RefreshHealthChecks()
 			return updateErr
 		})
 
-	mustRegister("health_dataset_refresh", "Refresh data set health checks", "@every 1m", true, true, "1m", func() error {
+	mustRegister("health_dataset_refresh", "Refresh data set health checks", "@every 1m", true, true, "1m", func(ctx context.Context) error {
 		server.RefreshHealthChecks()
 		return nil
 	})
 
 	mustRegister("update_check", "Update check", tasks.UpdateCheck.Schedule,
 		tasks.UpdateCheck.Enabled, tasks.UpdateCheck.RetryOnFail, tasks.UpdateCheck.RetryDelay,
-		func() error {
-			return runScheduledUpdateCheckWithPaths(cfg, deps.configDir, deps.dataDir, deps.logsDir, deps.startedElevated, &http.Client{Timeout: 30 * time.Second})
+		func(ctx context.Context) error {
+			return runScheduledUpdateCheckWithContext(ctx, cfg, deps.configDir, deps.dataDir, deps.logsDir, deps.startedElevated, &http.Client{Timeout: 30 * time.Second})
 		})
 
 	mustRegister("disk_check", "Disk space low check", tasks.DiskCheck.Schedule,
 		tasks.DiskCheck.Enabled, tasks.DiskCheck.RetryOnFail, tasks.DiskCheck.RetryDelay,
-		func() error {
-			return runDiskLowCheck(cfg, deps.configDir, []string{deps.dataDir, deps.logsDir, deps.backupDir}, time.Now())
+		func(ctx context.Context) error {
+			return runDiskLowCheckContext(ctx, cfg, deps.configDir, []string{deps.dataDir, deps.logsDir, deps.backupDir}, time.Now())
 		})
 
 	mustRegister("database_check", "Database connection probe", tasks.DatabaseCheck.Schedule,
 		tasks.DatabaseCheck.Enabled, tasks.DatabaseCheck.RetryOnFail, tasks.DatabaseCheck.RetryDelay,
-		func() error {
-			return runDatabaseConnectionCheck(deps.db, cfg, deps.configDir, time.Now())
+		func(ctx context.Context) error {
+			return runDatabaseConnectionCheckContext(ctx, deps.db, cfg, deps.configDir, time.Now())
 		})
 
 	mustRegister("token_cleanup", "Expired token cleanup", tasks.TokenCleanup.Schedule,
 		tasks.TokenCleanup.Enabled, tasks.TokenCleanup.RetryOnFail, tasks.TokenCleanup.RetryDelay,
-		func() error {
-			if err := server.CleanupExpiredContactChallenges(deps.db, time.Now()); err != nil {
+		func(ctx context.Context) error {
+			if err := server.CleanupExpiredContactChallengesContext(ctx, deps.db, time.Now()); err != nil {
 				return err
 			}
-			return server.CleanupOwnerTokenData(deps.db, cfg.Server.Tokens.IdlePurgeDays, time.Now())
+			return server.CleanupOwnerTokenDataContext(ctx, deps.db, cfg.Server.Tokens.IdlePurgeDays, time.Now())
 		})
 
 	mustRegister("security_cleanup", "Security report and retired PGP key cleanup", tasks.SecurityCleanup.Schedule,
 		tasks.SecurityCleanup.Enabled, tasks.SecurityCleanup.RetryOnFail, tasks.SecurityCleanup.RetryDelay,
-		func() error {
-			return CleanupSecurityReports(deps.db, deps.configDir, time.Now().UTC(), cfg.Server.Security.Reports.RetentionDays)
+		func(ctx context.Context) error {
+			return CleanupSecurityReportsContext(ctx, deps.db, deps.configDir, time.Now().UTC(), cfg.Server.Security.Reports.RetentionDays)
 		})
 
 	mustRegister("keyserver_retry", "PGP keyserver retry", tasks.KeyserverRetry.Schedule,
 		tasks.KeyserverRetry.Enabled, tasks.KeyserverRetry.RetryOnFail, tasks.KeyserverRetry.RetryDelay,
-		func() error {
-			return retryPendingPGPKeyservers(deps.db, deps.configDir, cfg.Web.Security.Keyservers, deps.logMgr, time.Now().UTC())
+		func(ctx context.Context) error {
+			return retryPendingPGPKeyserversContext(ctx, deps.db, deps.configDir, cfg.Web.Security.Keyservers, deps.logMgr, time.Now().UTC())
 		})
 
 	mustRegister("ip_block_cleanup", "Expired IP block cleanup", tasks.IPBlockCleanup.Schedule,
 		tasks.IPBlockCleanup.Enabled, tasks.IPBlockCleanup.RetryOnFail, tasks.IPBlockCleanup.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.blockStore == nil {
 				return fmt.Errorf("IP block store unavailable")
 			}
@@ -2723,14 +2780,14 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 
 	mustRegister("health_probe", "Application health probe", tasks.HealthProbe.Schedule,
 		tasks.HealthProbe.Enabled, tasks.HealthProbe.RetryOnFail, tasks.HealthProbe.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			server.RefreshHealthChecks()
 			return nil
 		})
 
 	mustRegister("log_rotation", "Log rotation", tasks.LogRotation.Schedule,
 		tasks.LogRotation.Enabled, tasks.LogRotation.RetryOnFail, tasks.LogRotation.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.logMgr == nil {
 				return fmt.Errorf("log manager unavailable")
 			}
@@ -2739,23 +2796,23 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 
 	mustRegister("backup_daily", "Daily backup", cfg.Server.Scheduler.Tasks.Backup.Schedule,
 		cfg.Server.Scheduler.Tasks.Backup.Enabled, cfg.Server.Scheduler.Tasks.Backup.RetryOnFail, cfg.Server.Scheduler.Tasks.Backup.RetryDelay,
-		func() error {
-			return createBackup("", false)
+		func(ctx context.Context) error {
+			return createBackupContext(ctx, "", false)
 		})
 
 	mustRegister("backup_hourly", "Hourly incremental backup", tasks.BackupHourly.Schedule,
 		tasks.BackupHourly.Enabled, tasks.BackupHourly.RetryOnFail, tasks.BackupHourly.RetryDelay,
-		func() error {
-			return createIncrementalBackup("hourly")
+		func(ctx context.Context) error {
+			return createIncrementalBackupAtContext(ctx, "hourly", time.Now().UTC())
 		})
 
 	mustRegister("ssl_renewal", "SSL certificate renewal", tasks.SSLRenewal.Schedule,
 		tasks.SSLRenewal.Enabled, tasks.SSLRenewal.RetryOnFail, tasks.SSLRenewal.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.sslMgr == nil || deps.fqdn == "" {
 				return nil
 			}
-			renewed, err := deps.sslMgr.RenewIfNeeded([]string{deps.fqdn})
+			renewed, err := deps.sslMgr.RenewIfNeededContext(ctx, []string{deps.fqdn})
 			if err != nil {
 				expiryDate := ""
 				expiresIn := ""
@@ -2830,12 +2887,16 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 
 	mustRegister("healthcheck_self", "Self health check", tasks.HealthCheck.Schedule,
 		tasks.HealthCheck.Enabled, tasks.HealthCheck.RetryOnFail, tasks.HealthCheck.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.healthURL == "" {
 				return nil
 			}
 			client := &http.Client{Timeout: 10 * time.Second}
-			resp, err := client.Get(deps.healthURL)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, deps.healthURL, nil)
+			if err != nil {
+				return fmt.Errorf("self health check request failed: %w", err)
+			}
+			resp, err := client.Do(req)
 			if err != nil {
 				return fmt.Errorf("self health check failed: %w", err)
 			}
@@ -2848,7 +2909,7 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 
 	mustRegister("tor_health", "Tor hidden service health check", tasks.TorHealth.Schedule,
 		tasks.TorHealth.Enabled, tasks.TorHealth.RetryOnFail, tasks.TorHealth.RetryDelay,
-		func() error {
+		func(ctx context.Context) error {
 			if deps.torMgr == nil || !deps.torMgr.IsTorEnabled() {
 				return nil
 			}
@@ -2856,7 +2917,7 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 		})
 	if cfg.Server.I2P.Enabled {
 		mustRegister("i2p_health", "I2P eepsite health check", tasks.I2PHealth.Schedule,
-			tasks.I2PHealth.Enabled, tasks.I2PHealth.RetryOnFail, tasks.I2PHealth.RetryDelay, func() error {
+			tasks.I2PHealth.Enabled, tasks.I2PHealth.RetryOnFail, tasks.I2PHealth.RetryDelay, func(ctx context.Context) error {
 				if deps.i2pMgr == nil {
 					return fmt.Errorf("I2P manager is unavailable")
 				}
@@ -2865,7 +2926,7 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 	}
 }
 
-func runDiskLowCheck(cfg *config.ApplicationConfig, configDir string, directories []string, now time.Time) error {
+func runDiskLowCheckContext(ctx context.Context, cfg *config.ApplicationConfig, configDir string, directories []string, now time.Time) error {
 	settings := cfg.Server.Notifications.DiskLow
 	if !settings.Enabled {
 		return nil
@@ -2878,6 +2939,9 @@ func runDiskLowCheck(cfg *config.ApplicationConfig, configDir string, directorie
 	}
 	volumes := make(map[string]volumeUsage)
 	for _, directory := range directories {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if directory == "" {
 			continue
 		}
@@ -2935,6 +2999,10 @@ func runDiskLowCheck(cfg *config.ApplicationConfig, configDir string, directorie
 }
 
 func runDatabaseConnectionCheck(database db.Handle, cfg *config.ApplicationConfig, configDir string, now time.Time) error {
+	return runDatabaseConnectionCheckContext(context.Background(), database, cfg, configDir, now)
+}
+
+func runDatabaseConnectionCheckContext(parent context.Context, database db.Handle, cfg *config.ApplicationConfig, configDir string, now time.Time) error {
 	settings := cfg.Server.Notifications.DatabaseError
 	if !settings.Enabled {
 		return nil
@@ -2945,7 +3013,7 @@ func runDatabaseConnectionCheck(database db.Handle, cfg *config.ApplicationConfi
 			return nil
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	probeErr := db.HealthProbe(ctx, database)
 	cancel()
 
@@ -3600,6 +3668,10 @@ func quoteSQLIdentifier(identifier string) string {
 // scheduled-task naming convention. interactive controls whether a missing
 // encryption password is prompted for (never for scheduled/non-TTY calls).
 func createBackup(fileLocation string, interactive bool) error {
+	return createBackupContext(context.Background(), fileLocation, interactive)
+}
+
+func createBackupContext(ctx context.Context, fileLocation string, interactive bool) error {
 	configDir, dataDir, _ := paths.GetDefaultDirs(ProjectName)
 	cfg := config.GetApplicationConfig()
 	snapshotAt := time.Now().UTC()
@@ -3657,6 +3729,7 @@ func createBackup(fileLocation string, interactive bool) error {
 		log.Printf("INFO backup.remote driver=%s database=provider-managed", cfg.Server.Database.Driver)
 	}
 	backupOpts := backup.BackupArchiveOptions{
+		Context:          ctx,
 		ConfigDir:        configDir,
 		DataDir:          dataDir,
 		DatabaseSnapshot: backupDatabaseSnapshot(cfg.Server.Database, dataDir),
@@ -3935,6 +4008,10 @@ func createIncrementalBackup(kind string) error {
 }
 
 func createIncrementalBackupAt(kind string, snapshotAt time.Time) error {
+	return createIncrementalBackupAtContext(context.Background(), kind, snapshotAt)
+}
+
+func createIncrementalBackupAtContext(ctx context.Context, kind string, snapshotAt time.Time) error {
 	configDir, dataDir, _ := paths.GetDefaultDirs(ProjectName)
 	cfg := config.GetApplicationConfig()
 
@@ -3992,6 +4069,7 @@ func createIncrementalBackupAt(kind string, snapshotAt time.Time) error {
 	}
 
 	if err := backup.CreateBackupArchive(tempLocation, backup.BackupArchiveOptions{
+		Context:          ctx,
 		ConfigDir:        configDir,
 		DataDir:          dataDir,
 		DatabaseSnapshot: backupDatabaseSnapshot(cfg.Server.Database, dataDir),
@@ -4394,7 +4472,15 @@ func SourceURLs() []datasource.SourceURL {
 // fetchLatestRelease queries the GitHub Releases API for the latest stable
 // release of this project (`/releases/latest`).
 func fetchLatestRelease(httpClient *http.Client) (*releaseInfo, error) {
-	resp, err := httpClient.Get(fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", ProjectOrg, ProjectName))
+	return fetchLatestReleaseContext(context.Background(), httpClient)
+}
+
+func fetchLatestReleaseContext(ctx context.Context, httpClient *http.Client) (*releaseInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", ProjectOrg, ProjectName), nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build update check request: %w", err)
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to check for updates: %w", err)
 	}
@@ -4418,6 +4504,10 @@ func fetchLatestRelease(httpClient *http.Client) (*releaseInfo, error) {
 // fetch the full releases list (newest-first). Devel compares release publish
 // times with this binary's embedded BUILD_EPOCH, as required for rolling tags.
 func fetchReleaseForBranch(httpClient *http.Client, branch, currentVersion string) (*releaseInfo, error) {
+	return fetchReleaseForBranchContext(context.Background(), httpClient, branch, currentVersion)
+}
+
+func fetchReleaseForBranchContext(ctx context.Context, httpClient *http.Client, branch, currentVersion string) (*releaseInfo, error) {
 	if branch == "" {
 		branch = "stable"
 	}
@@ -4428,7 +4518,7 @@ func fetchReleaseForBranch(httpClient *http.Client, branch, currentVersion strin
 	}
 	branch = normalized
 	if branch == "stable" {
-		release, err := fetchLatestRelease(httpClient)
+		release, err := fetchLatestReleaseContext(ctx, httpClient)
 		if err != nil {
 			return nil, err
 		}
@@ -4441,7 +4531,11 @@ func fetchReleaseForBranch(httpClient *http.Client, branch, currentVersion strin
 		return release, nil
 	}
 
-	resp, err := httpClient.Get(fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", ProjectOrg, ProjectName))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", ProjectOrg, ProjectName), nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build update check request: %w", err)
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to check for updates: %w", err)
 	}
@@ -4529,12 +4623,16 @@ func runScheduledUpdateCheckWithClient(cfg *config.ApplicationConfig, configDir 
 }
 
 func runScheduledUpdateCheckWithPaths(cfg *config.ApplicationConfig, configDir, dataDir, logsDir string, startedElevated bool, httpClient *http.Client) error {
+	return runScheduledUpdateCheckWithContext(context.Background(), cfg, configDir, dataDir, logsDir, startedElevated, httpClient)
+}
+
+func runScheduledUpdateCheckWithContext(ctx context.Context, cfg *config.ApplicationConfig, configDir, dataDir, logsDir string, startedElevated bool, httpClient *http.Client) error {
 	branch, ok := config.NormalizeUpdateBranch(cfg.Server.Update.Branch)
 	if !ok {
 		branch = "stable"
 	}
 
-	release, err := fetchReleaseForBranch(httpClient, branch, Version)
+	release, err := fetchReleaseForBranchContext(ctx, httpClient, branch, Version)
 	if err != nil {
 		return err
 	}

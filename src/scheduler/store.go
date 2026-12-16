@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/apimgr/airports/src/common/diagnostics"
+	"github.com/apimgr/airports/src/paths"
 )
 
 var queryObserver func(string, string, time.Time, error)
@@ -50,7 +53,9 @@ func EnsureSchema(database Database) error {
 			next_run    INTEGER,
 			run_count   INTEGER NOT NULL DEFAULT 0,
 			fail_count  INTEGER NOT NULL DEFAULT 0,
-			enabled     INTEGER NOT NULL DEFAULT 1
+			enabled     INTEGER NOT NULL DEFAULT 1,
+			locked_by   TEXT,
+			locked_at   INTEGER
 		)`,
 		`CREATE TABLE IF NOT EXISTS scheduler_history (
 			id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,11 +98,13 @@ func EnsureSchema(database Database) error {
 			{"name", "name TEXT NOT NULL DEFAULT ''"},
 			{"started_at", "started_at INTEGER NOT NULL DEFAULT 0"},
 			{"finished_at", "finished_at INTEGER"},
+			{"locked_by", "locked_by TEXT"},
+			{"locked_at", "locked_at INTEGER"},
 		} {
 			if columns[column.name] {
 				continue
 			}
-			if table == "scheduler_tasks" && column.name != "id" && column.name != "name" {
+			if table == "scheduler_tasks" && column.name != "id" && column.name != "name" && column.name != "locked_by" && column.name != "locked_at" {
 				continue
 			}
 			if table == "scheduler_history" && column.name != "started_at" && column.name != "finished_at" {
@@ -154,7 +161,7 @@ func upsertTaskDefault(database Database, id, name, schedule string, enabledDefa
 	defer cancel()
 
 	started := time.Now()
-	query := `INSERT INTO scheduler_tasks (id, name, schedule, enabled) VALUES (?, ?, ?, ?)
+	query := `INSERT INTO scheduler_tasks (id, name, schedule, enabled, last_status) VALUES (?, ?, ?, ?, 'skipped')
 		 ON CONFLICT(id) DO UPDATE SET name = excluded.name, schedule = excluded.schedule`
 	args := []any{id, name, schedule, boolToInt(enabledDefault)}
 	result, err := database.ExecContext(ctx, query, args...)
@@ -169,7 +176,7 @@ func loadTaskState(database Database, id string) (TaskState, error) {
 
 	started := time.Now()
 	query := `SELECT id, name, schedule, last_run, last_status, last_error,
-		        next_run, run_count, fail_count, enabled
+	        next_run, run_count, fail_count, enabled, locked_by, locked_at
 		 FROM scheduler_tasks WHERE id = ?`
 	row := database.QueryRowContext(ctx, query, id)
 	state, err := scanTaskState(row)
@@ -188,7 +195,7 @@ func listTaskStates(database Database) ([]TaskState, error) {
 
 	started := time.Now()
 	query := `SELECT id, name, schedule, last_run, last_status, last_error,
-		        next_run, run_count, fail_count, enabled
+	        next_run, run_count, fail_count, enabled, locked_by, locked_at
 		 FROM scheduler_tasks ORDER BY id`
 	rows, err := database.QueryContext(ctx, query)
 	if err != nil {
@@ -225,16 +232,27 @@ func scanTaskState(row rowScanner) (TaskState, error) {
 		lastRun    sql.NullInt64
 		nextRun    sql.NullInt64
 		enabledInt int
-		lastStatus string
+		lastStatus sql.NullString
 		lastError  string
+		lockedBy   sql.NullString
+		lockedAt   sql.NullInt64
 	)
 	if err := row.Scan(&st.ID, &st.Name, &st.Schedule, &lastRun, &lastStatus, &lastError,
-		&nextRun, &st.RunCount, &st.FailCount, &enabledInt); err != nil {
+		&nextRun, &st.RunCount, &st.FailCount, &enabledInt, &lockedBy, &lockedAt); err != nil {
 		return TaskState{}, err
 	}
-	st.LastStatus = lastStatus
+	if lastStatus.Valid {
+		st.LastStatus = lastStatus.String
+		st.lastStatusValid = true
+	}
 	st.LastError = lastError
 	st.Enabled = enabledInt != 0
+	if lockedBy.Valid {
+		st.LockedBy = lockedBy.String
+	}
+	if lockedAt.Valid {
+		st.LockedAt = time.Unix(lockedAt.Int64, 0).UTC()
+	}
 	if lastRun.Valid {
 		st.LastRun = time.Unix(lastRun.Int64, 0).UTC()
 	}
@@ -257,25 +275,46 @@ func updateNextRun(database Database, id string, next time.Time) error {
 	return err
 }
 
+func renewTaskLock(database Database, id, owner string, now time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	started := time.Now()
+	query := `UPDATE scheduler_tasks SET locked_at = ? WHERE id = ? AND locked_by = ?`
+	args := []any{now.Unix(), id, owner}
+	result, err := database.ExecContext(ctx, query, args...)
+	logExecQuery(query, args, started, result, err)
+	observeQuery("update", "scheduler_tasks", started, err)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected == 1, err
+}
+
 // recordRun performs three related writes (task-row update, history insert,
 // history trim) — bounded by a single write-tier context shared across all
 // three, per AI.md PART 10's INSERT/UPDATE/DELETE timeout tier.
-func recordRun(database Database, id, status, errMsg string, ranAt time.Time, next time.Time, durationMS int64) error {
+func recordRun(database Database, id, owner, status, errMsg string, ranAt time.Time, next time.Time, durationMS int64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	run := func(tx *sql.Tx, mapQuery func(string) string) error {
 		started := time.Now()
 		query := `UPDATE scheduler_tasks
-			 SET last_run = ?, last_status = ?, last_error = ?, next_run = ?,
+			 SET last_run = ?, last_status = ?, last_error = CASE WHEN ? = 'interrupted' THEN last_error ELSE ? END, next_run = ?, locked_by = NULL, locked_at = NULL,
 			     run_count = run_count + CASE WHEN ? = 'success' THEN 1 ELSE 0 END,
 			     fail_count = fail_count + CASE WHEN ? = 'failed' THEN 1 ELSE 0 END
-			 WHERE id = ?`
-		args := []any{ranAt.Unix(), status, errMsg, next.Unix(), status, status, id}
+			 WHERE id = ? AND locked_by = ?`
+		args := []any{ranAt.Unix(), status, status, errMsg, next.Unix(), status, status, id, owner}
 		result, err := tx.ExecContext(ctx, mapQuery(query), args...)
 		logExecQuery(query, args, started, result, err)
 		observeQuery("update", "scheduler_tasks", started, err)
 		if err != nil {
 			return err
+		}
+		if affected, rowsErr := result.RowsAffected(); rowsErr != nil {
+			return rowsErr
+		} else if affected != 1 {
+			return fmt.Errorf("scheduler: task %q lock is no longer owned by this run", id)
 		}
 		started = time.Now()
 		query = `INSERT INTO scheduler_history (task_id, started_at, finished_at, status, duration_ms, error) VALUES (?, ?, ?, ?, ?, ?)`
@@ -316,6 +355,129 @@ func recordRun(database Database, id, status, errMsg string, ranAt time.Time, ne
 		return err
 	}
 	return tx.Commit()
+}
+
+// acquireTaskLock atomically claims a task unless another run holds a live
+// lease. Stale locks are taken over and their previous running status is
+// recorded as interrupted without changing failure counters.
+func acquireTaskLock(database Database, id, owner string, now time.Time, lease time.Duration) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	acquired := false
+	run := func(tx *sql.Tx, mapQuery func(string) string) error {
+		started := time.Now()
+		query := `UPDATE scheduler_tasks
+			 SET last_status = CASE WHEN locked_by IS NOT NULL OR last_status = 'running' THEN 'interrupted' ELSE last_status END,
+			     locked_by = ?, locked_at = ?
+			 WHERE id = ? AND (locked_by IS NULL OR locked_at IS NULL OR locked_at < ? - ?)`
+		args := []any{owner, now.Unix(), id, now.Unix(), int64(lease.Seconds())}
+		result, err := tx.ExecContext(ctx, mapQuery(query), args...)
+		logExecQuery(query, args, started, result, err)
+		observeQuery("update", "scheduler_tasks", started, err)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil || affected != 1 {
+			return err
+		}
+		started = time.Now()
+		query = `UPDATE scheduler_tasks SET last_status = 'running' WHERE id = ? AND locked_by = ?`
+		args = []any{id, owner}
+		result, err = tx.ExecContext(ctx, mapQuery(query), args...)
+		logExecQuery(query, args, started, result, err)
+		observeQuery("update", "scheduler_tasks", started, err)
+		if err != nil {
+			return err
+		}
+		affected, err = result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return fmt.Errorf("scheduler: lock claim for task %q changed before status update", id)
+		}
+		acquired = true
+		return nil
+	}
+	if writer, ok := database.(interface {
+		WriteMapped(context.Context, func(*sql.Tx, func(string) string) error) error
+	}); ok {
+		err := writer.WriteMapped(ctx, run)
+		return acquired, err
+	}
+	transactional, ok := database.(interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	})
+	if !ok {
+		return false, fmt.Errorf("scheduler: database does not support transactions")
+	}
+	tx, err := transactional.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := run(tx, func(query string) string { return query }); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return acquired, nil
+}
+
+func markTaskInterrupted(database Database, id, owner string, next time.Time) error {
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	started := time.Now()
+	query := `UPDATE scheduler_tasks
+		 SET last_status = 'interrupted', next_run = ?, locked_by = NULL, locked_at = NULL
+		 WHERE id = ? AND (locked_by IS NULL OR locked_by = ?)`
+	args := []any{next.Unix(), id, owner}
+	result, err := database.ExecContext(ctx, query, args...)
+	logExecQuery(query, args, started, result, err)
+	observeQuery("update", "scheduler_tasks", started, err)
+	return err
+}
+
+func recoverTaskState(database Database, id, owner string, now time.Time, lease time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	state, err := loadTaskState(database, id)
+	if err != nil {
+		return err
+	}
+	if !state.lastStatusValid || state.LastStatus == "success" || state.LastStatus == "failed" || state.LastStatus == "skipped" {
+		return nil
+	}
+	if state.LockedBy != "" && state.LockedBy != owner && !state.LockedAt.IsZero() && now.Sub(state.LockedAt) < lease {
+		if strings.HasPrefix(state.LockedBy, "cli:") {
+			pid, parseErr := strconv.Atoi(strings.TrimPrefix(state.LockedBy, "cli:"))
+			if parseErr == nil && paths.IsProcessRunning(pid) {
+				return nil
+			}
+		} else {
+			return nil
+		}
+	}
+	started := time.Now()
+	query := `UPDATE scheduler_tasks
+		 SET last_status = 'interrupted', next_run = ?, locked_by = NULL, locked_at = NULL
+		 WHERE id = ? AND last_status = ?`
+	args := []any{now.Unix(), id, state.LastStatus}
+	if state.LockedBy == "" {
+		query += ` AND locked_by IS NULL`
+	} else if state.LockedAt.IsZero() {
+		query += ` AND locked_by = ? AND locked_at IS NULL`
+		args = append(args, state.LockedBy)
+	} else {
+		query += ` AND locked_by = ? AND locked_at = ?`
+		args = append(args, state.LockedBy, state.LockedAt.Unix())
+	}
+	result, err := database.ExecContext(ctx, query, args...)
+	logExecQuery(query, args, started, result, err)
+	observeQuery("update", "scheduler_tasks", started, err)
+	return err
 }
 
 func setEnabled(database Database, id string, enabled bool) (sql.Result, error) {

@@ -8,7 +8,9 @@ package scheduler
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -29,16 +31,19 @@ type Database interface {
 // TaskState is a scheduled task's persisted status, matching the
 // server.db "Scheduler State (Persistent)" column table in AI.md PART 18.
 type TaskState struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Schedule   string    `json:"schedule"`
-	Enabled    bool      `json:"enabled"`
-	LastRun    time.Time `json:"last_run,omitempty"`
-	LastStatus string    `json:"last_status,omitempty"`
-	LastError  string    `json:"last_error,omitempty"`
-	NextRun    time.Time `json:"next_run,omitempty"`
-	RunCount   int       `json:"run_count"`
-	FailCount  int       `json:"fail_count"`
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	Schedule        string    `json:"schedule"`
+	Enabled         bool      `json:"enabled"`
+	LastRun         time.Time `json:"last_run,omitempty"`
+	LastStatus      string    `json:"last_status,omitempty"`
+	LastError       string    `json:"last_error,omitempty"`
+	NextRun         time.Time `json:"next_run,omitempty"`
+	RunCount        int       `json:"run_count"`
+	FailCount       int       `json:"fail_count"`
+	LockedBy        string    `json:"locked_by,omitempty"`
+	LockedAt        time.Time `json:"locked_at,omitempty"`
+	lastStatusValid bool
 }
 
 // HistoryEntry is one row of a task's execution history.
@@ -53,14 +58,17 @@ type HistoryEntry struct {
 type task struct {
 	id, name, schedule string
 	handler            func() error
+	contextHandler     func(context.Context) error
 	parsedSchedule     *taskSchedule
 	location           *time.Location
 	enabled            bool
 	nextRun            time.Time
 	running            bool
+	runCancel          context.CancelFunc
 
 	retryOnFail bool
 	retryDelay  time.Duration
+	timeout     time.Duration
 
 	mu            sync.Mutex
 	retryAttempts int
@@ -87,6 +95,7 @@ type Scheduler struct {
 	metrics       *PrometheusMetrics
 	logger        func(level, format string, args ...any)
 	loggerMu      sync.RWMutex
+	nodeID        string
 
 	tasksMu sync.RWMutex
 	tasks   map[string]*task
@@ -118,6 +127,7 @@ func NewSchedulerWithLocation(db Database, catchUpWindow time.Duration, loc *tim
 	if loc == nil {
 		loc = time.Local
 	}
+	nodeID := newNodeID()
 	return &Scheduler{
 		db:            db,
 		location:      loc,
@@ -125,6 +135,7 @@ func NewSchedulerWithLocation(db Database, catchUpWindow time.Duration, loc *tim
 		catchUpWindow: catchUpWindow,
 		metrics:       NewPrometheusMetrics(),
 		logger:        func(_ string, format string, args ...any) { log.Printf(format, args...) },
+		nodeID:        nodeID,
 		tasks:         make(map[string]*task),
 	}
 }
@@ -138,6 +149,20 @@ func (s *Scheduler) SetLogger(logger func(level, format string, args ...any)) {
 	s.loggerMu.Lock()
 	s.logger = logger
 	s.loggerMu.Unlock()
+}
+
+// SetNodeID overrides the persisted lock owner before a scheduler begins
+// executing tasks. The CLI uses a cli:{pid} owner so operator runs share the
+// same lock protocol as the server.
+func (s *Scheduler) SetNodeID(id string) {
+	if s == nil || id == "" {
+		return
+	}
+	s.tasksMu.Lock()
+	if !s.started {
+		s.nodeID = id
+	}
+	s.tasksMu.Unlock()
 }
 
 func (s *Scheduler) logf(level, format string, args ...any) {
@@ -161,20 +186,50 @@ func (s *Scheduler) RegisteredTaskIDs() []string {
 // persisted `enabled` flag (loaded from server.db, defaulting to
 // enabledDefault on first sight) governs whether the task is armed —
 // operator-driven Enable/Disable calls survive restarts.
-func (s *Scheduler) RegisterTask(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, handler func() error) error {
-	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, nil, handler)
+func (s *Scheduler) RegisterTask(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, handler func() error, timeout ...time.Duration) error {
+	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, nil, handler, nil, taskTimeout(timeout))
+}
+
+// RegisterTaskContext registers a task handler that cooperates with the
+// scheduler's configured execution deadline through ctx.
+func (s *Scheduler) RegisterTaskContext(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, handler func(context.Context) error, timeout ...time.Duration) error {
+	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, nil, nil, handler, taskTimeout(timeout))
 }
 
 // RegisterTaskWithLocation registers a task whose cron schedule uses loc
 // instead of the scheduler-wide timezone.
-func (s *Scheduler) RegisterTaskWithLocation(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, loc *time.Location, handler func() error) error {
+func (s *Scheduler) RegisterTaskWithLocation(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, loc *time.Location, handler func() error, timeout ...time.Duration) error {
 	if loc == nil {
 		return fmt.Errorf("scheduler: task %q requires an explicit location", id)
 	}
-	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, loc, handler)
+	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, loc, handler, nil, taskTimeout(timeout))
 }
 
-func (s *Scheduler) registerTask(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, loc *time.Location, handler func() error) error {
+// RegisterTaskWithLocationContext is RegisterTaskContext with an explicit
+// timezone for cron evaluation.
+func (s *Scheduler) RegisterTaskWithLocationContext(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, loc *time.Location, handler func(context.Context) error, timeout ...time.Duration) error {
+	if loc == nil {
+		return fmt.Errorf("scheduler: task %q requires an explicit location", id)
+	}
+	return s.registerTask(id, name, schedule, enabledDefault, retryOnFail, retryDelay, loc, nil, handler, taskTimeout(timeout))
+}
+
+func taskTimeout(configured []time.Duration) time.Duration {
+	if len(configured) > 0 && configured[0] > 0 {
+		return configured[0]
+	}
+	return time.Hour
+}
+
+func taskLockLease(timeout time.Duration) time.Duration {
+	lease := timeout * 2
+	if lease < 10*time.Minute {
+		return 10 * time.Minute
+	}
+	return lease
+}
+
+func (s *Scheduler) registerTask(id, name, schedule string, enabledDefault, retryOnFail bool, retryDelay time.Duration, loc *time.Location, handler func() error, contextHandler func(context.Context) error, timeout time.Duration) error {
 	if s.db != nil {
 		if err := upsertTaskDefault(s.db, id, name, schedule, enabledDefault); err != nil {
 			return fmt.Errorf("scheduler: persist task %q: %w", id, err)
@@ -189,13 +244,15 @@ func (s *Scheduler) registerTask(id, name, schedule string, enabledDefault, retr
 	}
 
 	t := &task{
-		id:          id,
-		name:        name,
-		schedule:    schedule,
-		handler:     handler,
-		location:    loc,
-		retryOnFail: retryOnFail,
-		retryDelay:  retryDelay,
+		id:             id,
+		name:           name,
+		schedule:       schedule,
+		handler:        handler,
+		contextHandler: contextHandler,
+		location:       loc,
+		retryOnFail:    retryOnFail,
+		retryDelay:     retryDelay,
+		timeout:        timeout,
 	}
 
 	s.tasksMu.Lock()
@@ -255,17 +312,64 @@ func (s *Scheduler) disarm(t *task) {
 
 // execute runs a task's handler, persists the result, records history, and
 // schedules a retry on failure per AI.md PART 18 "Retry Policy".
-func (s *Scheduler) execute(t *task) {
+func (s *Scheduler) execute(t *task) error {
 	s.logf("DEBUG", "scheduler: running %q", t.id)
 	start := time.Now()
+	timeout := t.timeout
+	if timeout <= 0 {
+		timeout = taskTimeout(nil)
+	}
+	if s.db != nil {
+		acquired, err := acquireTaskLock(s.db, t.id, s.nodeID, start, taskLockLease(timeout))
+		if err != nil {
+			s.logf("ERROR", "scheduler: failed to acquire lock for %q: %v", t.id, err)
+			return err
+		}
+		if !acquired {
+			s.logf("DEBUG", "scheduler: task %q is already locked by another run", t.id)
+			return fmt.Errorf("scheduler: task %q is already running", t.id)
+		}
+	}
+	runContext, cancelRun := context.WithTimeout(context.Background(), timeout)
+	t.mu.Lock()
+	t.runCancel = cancelRun
+	t.mu.Unlock()
+	if s.isStopped() {
+		cancelRun()
+	}
+	defer func() {
+		cancelRun()
+		t.mu.Lock()
+		t.runCancel = nil
+		t.mu.Unlock()
+	}()
+	if s.db != nil {
+		defer s.maintainTaskLock(t, taskLockLease(timeout), cancelRun)()
+	}
 	s.metrics.recordTaskStart(t.name)
-	err := runTaskSafely(t.handler)
+	var err error
+	if t.contextHandler != nil {
+		err = runTaskSafely(func() error { return t.contextHandler(runContext) })
+	} else {
+		err = runTaskSafely(t.handler)
+	}
+	interrupted := runContext.Err() != nil
+	if interrupted {
+		err = runContext.Err()
+	}
 	duration := time.Since(start)
 	s.metrics.recordTaskEnd(t.name, duration, err)
 
 	status := "success"
 	errMsg := ""
-	if err != nil {
+	if interrupted {
+		status = "interrupted"
+		if errors.Is(runContext.Err(), context.DeadlineExceeded) {
+			s.logf("WARN", "scheduler: task %q exceeded its %s timeout and was interrupted", t.id, timeout)
+		} else {
+			s.logf("INFO", "scheduler: task %q was interrupted during shutdown", t.id)
+		}
+	} else if err != nil {
 		status = "failed"
 		errMsg = err.Error()
 		level := "WARN"
@@ -279,14 +383,15 @@ func (s *Scheduler) execute(t *task) {
 
 	next := s.nextRun(t)
 	if s.db != nil {
-		if dbErr := recordRun(s.db, t.id, status, errMsg, start, next, duration.Milliseconds()); dbErr != nil {
+		if dbErr := recordRun(s.db, t.id, s.nodeID, status, errMsg, start, next, duration.Milliseconds()); dbErr != nil {
 			s.logf("ERROR", "scheduler: failed to persist run for %q: %v", t.id, dbErr)
+			return dbErr
 		}
 	}
 
 	stopping := s.isStopped()
 	t.mu.Lock()
-	if err != nil && t.retryOnFail && !isNonRetryable(err) {
+	if err != nil && !interrupted && t.retryOnFail && !isNonRetryable(err) {
 		t.retryAttempts++
 		if stopping {
 			t.retryPending = true
@@ -317,7 +422,7 @@ func (s *Scheduler) execute(t *task) {
 				t.mu.Unlock()
 				s.tasksMu.RUnlock()
 				defer s.runWG.Done()
-				s.execute(t)
+				_ = s.execute(t)
 				t.mu.Lock()
 				t.retryRunning = false
 				t.mu.Unlock()
@@ -332,6 +437,52 @@ func (s *Scheduler) execute(t *task) {
 		t.retryAttempts = 0
 	}
 	t.mu.Unlock()
+	return nil
+}
+
+// maintainTaskLock keeps an in-flight handler exclusive until it returns,
+// including when a context-free dependency outlives the handler deadline.
+func (s *Scheduler) maintainTaskLock(t *task, lease time.Duration, cancel context.CancelFunc) func() {
+	interval := lease / 3
+	if interval < time.Second {
+		interval = time.Second
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case now := <-ticker.C:
+				renewed, err := renewTaskLock(s.db, t.id, s.nodeID, now)
+				if err != nil {
+					s.logf("ERROR", "scheduler: failed to renew lock for %q: %v", t.id, err)
+					continue
+				}
+				if !renewed {
+					s.logf("ERROR", "scheduler: lost lock for %q", t.id)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+	}
+}
+
+func newNodeID() string {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return fmt.Sprintf("node:%d", time.Now().UnixNano())
+	}
+	return "node:" + hex.EncodeToString(id[:])
 }
 
 func isNonRetryable(err error) bool {
@@ -472,7 +623,7 @@ func (s *Scheduler) runDue(now time.Time) {
 		}
 		go func(t *task) {
 			defer s.runWG.Done()
-			s.execute(t)
+			_ = s.execute(t)
 			t.mu.Lock()
 			t.running = false
 			t.mu.Unlock()
@@ -493,13 +644,39 @@ func (s *Scheduler) catchUp() {
 	}
 
 	now := time.Now()
+	s.tasksMu.RLock()
+	timeouts := make(map[string]time.Duration, len(s.tasks))
+	for id, t := range s.tasks {
+		timeouts[id] = t.timeout
+	}
+	s.tasksMu.RUnlock()
+	for _, state := range states {
+		if err := recoverTaskState(s.db, state.ID, s.nodeID, now, taskLockLease(timeouts[state.ID])); err != nil {
+			s.logf("ERROR", "scheduler: failed to recover persisted task %q: %v", state.ID, err)
+		}
+	}
+	states, err = listTaskStates(s.db)
+	if err != nil {
+		s.logf("ERROR", "scheduler: catch-up: failed to reload recovered state: %v", err)
+		return
+	}
 	type missed struct {
 		id  string
 		due time.Time
 	}
 	var due []missed
 	for _, st := range states {
-		if !st.Enabled || st.NextRun.IsZero() {
+		if !st.Enabled {
+			continue
+		}
+		if st.LastStatus == "interrupted" {
+			if st.LockedBy != "" {
+				continue
+			}
+			due = append(due, missed{id: st.ID, due: now})
+			continue
+		}
+		if st.NextRun.IsZero() {
 			continue
 		}
 		if st.NextRun.Before(now) && now.Sub(st.NextRun) <= s.catchUpWindow {
@@ -544,7 +721,7 @@ func (s *Scheduler) catchUp() {
 		s.logf("INFO", "scheduler: catching up missed task %q (was due %s)", m.t.id, m.due.Format(time.RFC3339))
 		func() {
 			defer s.runWG.Done()
-			s.execute(m.t)
+			_ = s.execute(m.t)
 		}()
 	}
 }
@@ -616,8 +793,7 @@ func (s *Scheduler) RunNow(id string) error {
 		return fmt.Errorf("scheduler: unknown task %q", id)
 	}
 	defer s.runWG.Done()
-	s.execute(t)
-	return nil
+	return s.execute(t)
 }
 
 // Enable arms a task's cron entry and persists enabled=true.
@@ -700,6 +876,15 @@ func (s *Scheduler) StopScheduler() {
 			s.logf("WARN", "scheduler: shutdown timed out waiting for scheduler loop")
 		}
 	}
+	s.tasksMu.RLock()
+	for _, t := range s.tasks {
+		t.mu.Lock()
+		if t.runCancel != nil {
+			t.runCancel()
+		}
+		t.mu.Unlock()
+	}
+	s.tasksMu.RUnlock()
 	runDone := make(chan struct{})
 	go func() { s.runWG.Wait(); close(runDone) }()
 	runsFinished := false
@@ -715,7 +900,10 @@ func (s *Scheduler) StopScheduler() {
 	s.tasksMu.RLock()
 	for _, t := range s.tasks {
 		t.mu.Lock()
-		wasRunning := (t.running && !runsFinished) || t.retryPending || t.retryRunning || (s.stopped && t.retryAttempts > 0)
+		wasRunning := (t.running && !runsFinished) || t.runCancel != nil || t.retryPending || t.retryRunning || (s.stopped && t.retryAttempts > 0)
+		if t.runCancel != nil {
+			t.runCancel()
+		}
 		if t.retryTimer != nil {
 			// Stop returns true only if it prevented the timer from firing —
 			// in that case the AfterFunc goroutine (and its retryWG.Done())
@@ -737,7 +925,7 @@ func (s *Scheduler) StopScheduler() {
 	s.tasksMu.RUnlock()
 	if s.db != nil {
 		for _, t := range interrupted {
-			if err := updateNextRun(s.db, t.id, now); err != nil {
+			if err := markTaskInterrupted(s.db, t.id, s.nodeID, now); err != nil {
 				s.logf("ERROR", "scheduler: failed to persist interrupted task %q: %v", t.id, err)
 			}
 		}

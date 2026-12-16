@@ -116,21 +116,9 @@ server:
   baseurl: /
   address: "[::]"
   # With no port configured, the server selects and persists a 64xxx port.
-lang: auto
 i18n:
   default_language: en
   available_languages: [en, es, fr, ar, de, it, ja, zh]
-session:
-  cookie_name: session
-  # Browser-session lifetime.
-  max_age: 0s
-  # Follows the trusted request scheme and remains secure for Tor.
-  secure: auto
-  http_only: true
-  same_site: lax
-# Bind address.
-domain: ""
-timezone: America/New_York
 ```
 
 Only `default_language` and `available_languages` are configurable. `default_language` selects the language for operator email; web requests fall back to English. Internationalization is always enabled, and the language preference cookie is fixed as `lang` with a one-year lifetime.
@@ -158,8 +146,9 @@ web:
     rate_limit_per_ip_burst: 10
 ```
 
-Owner-token policy is stored in `server.d/security.yml`. Primary and linked
-tokens are encrypted at rest with `security.encryption_key`; the
+Owner-token policy uses the `token.*` keys in `server.yml` or an operator-chosen
+`server.d/*.yml` drop-in. The server never creates a fixed drop-in file.
+Primary and linked tokens are encrypted at rest with `security.encryption_key`; the
 owner-token cookie name is fixed per project. The default cookie lifetime is
 one year and slides forward when a valid primary token is used.
 
@@ -279,8 +268,10 @@ The AI discovery document is generated at `/.well-known/llms.txt` and `/llms.txt
 by default. Endpoint paths are collected from the registered API routes, and
 the current request hostname is used when building absolute URLs.
 
-Brand title, tagline, description, SEO tags, and the default theme live in
-`server.d/branding.yml`. The optional `web.ui.accent` value accepts `#RRGGBB`;
+Brand title, tagline, description, SEO tags, and the default theme use their
+canonical `branding.*` and `seo.*` keys in `server.yml` or an operator-chosen
+`server.d/*.yml` drop-in. The server never creates a fixed drop-in file. The
+optional `web.ui.accent` value accepts `#RRGGBB`;
 when valid, the server generates contrast-adjusted colors in
 `/static/css/accent.css`. Logo, favicon, and Open Graph images can be HTTPS
 URLs, validated image data URIs, or file names under `assets/`. Local image
@@ -389,8 +380,10 @@ apply. Rejections are logged as `contact.spam_blocked` with only a reason and
 client IP, never submitted content.
 
 The CLI binary endpoint serves only locally provisioned release files from
-`{data_dir}/cli/`. Configure the directory and optional authentication in
-`server.d/maintenance.yml`; the server validates each binary against
+`{data_dir}/cli/`. Configure the directory and optional authentication with
+the canonical `cli.binary_download.*` keys in `server.yml` or an
+operator-chosen `server.d/*.yml` drop-in; the server never creates a fixed
+drop-in file. It validates each binary against
 `sha256.txt` and publishes the version from `version.txt`:
 
 ```yaml
@@ -509,15 +502,15 @@ task reference cannot be disabled.
 The database stores runtime state such as owners, tokens, scheduler history,
 and audit events. Operator configuration stays in `server.yml`, `server.d/`,
 and `secrets.yml`; it is never stored in the database. SQLite is the default
-and writes `{data_dir}/db/server.db`. Remote libSQL/Turso is selected with
-`driver: libsql`; credentials belong in `secrets.yml`.
+and writes `{data_dir}/db/server.db`. Supported remote drivers are PostgreSQL,
+MySQL/MariaDB, MSSQL, and libSQL/Turso; credentials belong in `secrets.yml`.
 
 ```yaml
 db:
   driver: sqlite
   url: ""
   cache:
-    path: ""
+    path: "{data_dir}/db/cache.db"
     sync_interval: 30s
     max_age: 1h
   pool:
@@ -567,25 +560,27 @@ the local write; remote changes win conflicts. Once the journal is empty, the
 mirror receives a full sync before the server resumes remote writes. Without a
 usable mirror, the server remains in maintenance until the remote is available.
 
-`DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`, and the separate `CACHE_*`
-settings seed saved connections on first run only. The URL scheme selects the
-database driver or cache type; `CACHE_URL` takes precedence over all separate
-cache values. Without a cache URL, `CACHE_HOST` selects Valkey by default, and
-`CACHE_TYPE` can select Valkey, Redis, memory, or none. `CACHE_PORT` defaults
-to `6379`, and `CACHE_DB` defaults to `0`. A Unix socket can be supplied as
-`CACHE_HOST=unix:///run/valkey/valkey.sock`. `CACHE_USER` and `CACHE_PASSWORD`
-set ACL credentials, with the password saved in `secrets.yml`. Later changes
-must be made in the configuration files; a different environment value is
-ignored with a warning. `${NAME}` and `${NAME:-default}` references written
-inside configuration strings are expanded on each load and are not written
-back to disk.
-
-For first-run database settings, `DB_TYPE` selects SQLite or libSQL and
-`DB_HOST` supplies the SQLite file path or libSQL host. An absolute path or
-`file:` URL selects SQLite when `DB_TYPE` is unset; any other host requires
-`DB_TYPE`. Without it, startup reports the missing `DB_TYPE` and enters
-database maintenance instead of treating the host as a local SQLite file.
+`DATABASE_URL`, `DATABASE_DRIVER`, `DB_*`, `CACHE_URL`, and `CACHE_*` seed
+saved connections on first run only. `DATABASE_URL` wins over every `DB_*`
+variable; `CACHE_URL` wins over every `CACHE_*` variable. When a URL conflicts
+with separate values, the ignored variable names are reported once. A URL's
+scheme selects its driver or cache type. `DB_TYPE` accepts SQLite, PostgreSQL,
+MySQL/MariaDB, MSSQL, and libSQL/Turso names and aliases case-insensitively;
+`DATABASE_DRIVER` is its deprecated alias. A SQLite file path or `file:` URL
+can be inferred without `DB_TYPE`; a remote hostname or Unix socket requires
+it. PostgreSQL and MySQL/MariaDB accept their documented Unix socket forms.
+Without a URL or database settings, SQLite uses `{data_dir}/db/server.db`.
 `DB_TOKEN` supplies the libSQL token and is saved in `secrets.yml`.
+
+Without `CACHE_URL`, `CACHE_HOST` selects Valkey by default, and `CACHE_TYPE`
+can select Valkey, Redis, memory, or none. `CACHE_PORT` defaults to `6379`,
+and `CACHE_DB` defaults to `0`; `CACHE_PORT` is unused with a Unix socket such
+as `CACHE_HOST=unix:///run/valkey/valkey.sock`. `CACHE_USER` and
+`CACHE_PASSWORD` set ACL credentials, with the password saved in `secrets.yml`.
+Later changes must be made in the configuration files; a different
+environment value is ignored with a warning. `${NAME}` and `${NAME:-default}`
+references written inside configuration strings are expanded on each load
+and are not written back to disk.
 
 ## Backup and Restore
 
@@ -705,14 +700,14 @@ documented exception and is resolved whenever configuration is loaded.
 | `TERM` | `dumb` disables color and terminal controls and forces CLI mode |
 | `DOMAIN` | Highest-priority FQDN override |
 | `HOSTNAME` | OS/container hostname fallback after `os.Hostname()`; not an operator override |
-| `PORT` | Listener port; `--port` takes precedence, then `PORT`, then `server.port` |
+| `PORT` | Listener port; `--port` takes precedence, then `PORT`, then `server.port`, then the context default. Accepts one port or `{http},{https}` |
 | `LISTEN` | Listener address; `--address` takes precedence, then `LISTEN`, then `server.address` |
-| `MODE` | Selects `production`, `development`, or explicit `debug` mode |
+| `MODE` | Selects `production` (`prod`), `development` (`dev`, `devel`), or explicit `debug` mode |
 | `DEBUG` | Per-run debug flag; `--debug` wins, and `MODE=debug` defaults it on |
-| `PID_FILE` | PID file path; `--pid` takes precedence; not stored as a config key |
+| `PID_FILE` | PID file path; precedence is `--pid`, `PID_FILE`, then platform default; not stored as a config key |
 | `TZ` | Process timezone; defaults to `America/New_York` |
-| `AIRPORTS_OUTPUT_COLOR` | Terminal color for each binary (`auto` or a truthy/falsy value) |
-| `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji output for each binary |
+| `AIRPORTS_OUTPUT_COLOR` | `output.color` for each airports binary (`auto` or a truthy/falsy value); `--color=on` enables color only on a terminal |
+| `AIRPORTS_OUTPUT_EMOJI` | `output.emoji` terminal setting for each airports binary |
 
 `DEBUG` set to an empty string counts as unset. `MODE=debug DEBUG=false` selects
 debug mode with debug endpoints disabled. Debug endpoints also require the
@@ -754,7 +749,7 @@ over the default SQLite file path.
 | `CACHE_URL` | Cache connection; credential-bearing URLs are saved to `secrets.yml` |
 | `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | Separate cache settings when `CACHE_URL` is unset; password goes to `secrets.yml` |
 | `I2P_ENABLED` | `i2p.enabled` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `notify.email.smtp_host`, `.smtp_port`, `.smtp_username`, `.smtp_tls` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | SMTP connection settings under `notify.email.smtp_*` |
 | `SMTP_PASSWORD` | `notify.email.smtp_password` in `secrets.yml` |
 | `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `notify.email.from_name`, `.from_email` |
 
@@ -767,14 +762,14 @@ Configuration is `server.yml` + env vars + flags. `.env` files are **never** rea
 
 ## Boolean Parsing
 
-All boolean values use a tolerant parser that accepts: `true`, `false`, `yes`, `no`, `on`, `off`, `1`, `0`, `enabled`, `disabled`, and their case variants.
+Boolean values use `config.ParseBool` or `config.IsTruthy`, case-insensitively. Truthy values are `1`, `y`, `t`, `yes`, `true`, `on`, `ok`, `enable`, `enabled`, `yep`, `yup`, `yeah`, `aye`, `si`, `oui`, `da`, `hai`, `affirmative`, `accept`, `allow`, `grant`, `sure`, and `totally`. Falsy values are `0`, `n`, `f`, `no`, `false`, `off`, `disable`, `disabled`, `nope`, `nah`, `nay`, `nein`, `non`, `niet`, `iie`, `lie`, `negative`, `reject`, `block`, `revoke`, `deny`, `never`, and `noway`. Empty or unset values use the default. An invalid configuration value warns once and falls through to the next lower-priority layer; an invalid request value receives a validation error.
 
 ## Validation
 
 The server validates the merged configuration on startup:
 
 - Unknown keys in defined sections are ignored with one warning.
-- Invalid settings are logged as warnings and fall back to the lower-priority value, except for the security-critical `server.token` rules defined in the security configuration section.
+- Invalid settings are logged as warnings and fall back to the lower-priority value. A malformed non-empty `server.token` is preserved and does not stop startup; operator authentication fails closed and health reports `server_token_invalid`. To repair it, remove only that key from `secrets.yml` and restart to generate a replacement.
 - Missing files referenced by paths cause an error with a clear message.
 
 There is no separate configuration test command. Start the server with the intended configuration to validate it.

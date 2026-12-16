@@ -1,6 +1,7 @@
 package ssl
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -415,6 +417,15 @@ func TestRenewIfNeededDisabled(t *testing.T) {
 	}
 	if renewed {
 		t.Error("RenewIfNeeded(disabled) renewed = true, want false")
+	}
+}
+
+func TestRenewIfNeededContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := NewSSLManager(SSLManagerConfig{Enabled: false})
+	if renewed, err := m.RenewIfNeededContext(ctx, []string{"example.com"}); !errors.Is(err, context.Canceled) || renewed {
+		t.Fatalf("RenewIfNeededContext(canceled) = (%v, %v), want (false, context.Canceled)", renewed, err)
 	}
 }
 

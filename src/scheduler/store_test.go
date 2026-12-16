@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -12,7 +14,7 @@ import (
 func TestEnsureSchemaUsesCanonicalSchedulerColumns(t *testing.T) {
 	db := testDB(t)
 	for table, want := range map[string][]string{
-		"scheduler_tasks":   {"id", "name", "schedule", "last_run", "next_run"},
+		"scheduler_tasks":   {"id", "name", "schedule", "last_run", "next_run", "locked_by", "locked_at"},
 		"scheduler_history": {"task_id", "started_at", "finished_at", "status", "duration_ms", "error"},
 	} {
 		rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
@@ -167,8 +169,16 @@ func TestStoreFunctions_RespectContextTimeouts(t *testing.T) {
 		t.Fatalf("updateNextRun: %v", err)
 	}
 
-	if err := recordRun(db, "t1", "success", "", time.Now(), time.Now().Add(time.Hour), 42); err != nil {
+	acquired, err := acquireTaskLock(db, "t1", "node:test", time.Now(), 10*time.Minute)
+	if err != nil || !acquired {
+		t.Fatalf("acquireTaskLock() = %t, %v; want lock acquired", acquired, err)
+	}
+	if err := recordRun(db, "t1", "node:test", "success", "", time.Now(), time.Now().Add(time.Hour), 42); err != nil {
 		t.Fatalf("recordRun: %v", err)
+	}
+	state, err := loadTaskState(db, "t1")
+	if err != nil || state.LockedBy != "" || !state.LockedAt.IsZero() {
+		t.Fatalf("task lock after recordRun = %q at %v, %v; want released", state.LockedBy, state.LockedAt, err)
 	}
 
 	states, err := listTaskStates(db)
@@ -189,5 +199,112 @@ func TestStoreFunctions_RespectContextTimeouts(t *testing.T) {
 	}
 	if len(history) != 1 {
 		t.Fatalf("listHistory returned %d entries, want 1", len(history))
+	}
+}
+
+func TestTaskLockExcludesLiveRunsAndReclaimsExpiredLease(t *testing.T) {
+	db := testDB(t)
+	if err := upsertTaskDefault(db, "locked", "Locked", "@daily", true); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().UTC().Truncate(time.Second)
+	lease := 10 * time.Minute
+	if acquired, err := acquireTaskLock(db, "locked", "node:first", started, lease); err != nil || !acquired {
+		t.Fatalf("first acquire = %t, %v; want acquired", acquired, err)
+	}
+	if acquired, err := acquireTaskLock(db, "locked", "node:second", started.Add(lease/2), lease); err != nil || acquired {
+		t.Fatalf("live-lock acquire = %t, %v; want not acquired", acquired, err)
+	}
+	if acquired, err := acquireTaskLock(db, "locked", "node:second", started.Add(lease+time.Second), lease); err != nil || !acquired {
+		t.Fatalf("expired-lock acquire = %t, %v; want acquired", acquired, err)
+	}
+	state, err := loadTaskState(db, "locked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LockedBy != "node:second" || state.LastStatus != "running" || state.FailCount != 0 {
+		t.Fatalf("reclaimed task state = %+v; want second owner, running, and no failure", state)
+	}
+}
+
+func TestAcquireTaskLockRollsBackPartialClaim(t *testing.T) {
+	db := testDB(t)
+	if err := upsertTaskDefault(db, "rollback", "Rollback", "@daily", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER reject_running_status BEFORE UPDATE OF last_status ON scheduler_tasks
+		WHEN NEW.last_status = 'running' BEGIN SELECT RAISE(ABORT, 'test status failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if acquired, err := acquireTaskLock(db, "rollback", "node:test", time.Now(), time.Hour); err == nil || acquired {
+		t.Fatalf("failed status transition acquire = %t, %v; want rolled-back error", acquired, err)
+	}
+	state, err := loadTaskState(db, "rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LockedBy != "" || state.LastStatus != "skipped" {
+		t.Fatalf("partial lock claim was retained: %+v", state)
+	}
+}
+
+func TestMarkTaskInterruptedReleasesOwnedLockWithoutFailure(t *testing.T) {
+	db := testDB(t)
+	if err := upsertTaskDefault(db, "interrupted", "Interrupted", "@daily", true); err != nil {
+		t.Fatal(err)
+	}
+	if acquired, err := acquireTaskLock(db, "interrupted", "node:test", time.Now(), time.Hour); err != nil || !acquired {
+		t.Fatalf("acquireTaskLock() = %t, %v; want acquired", acquired, err)
+	}
+	if _, err := db.Exec(`UPDATE scheduler_tasks SET last_error = 'previous error', fail_count = 3 WHERE id = 'interrupted'`); err != nil {
+		t.Fatal(err)
+	}
+	next := time.Now().Add(-time.Second)
+	if err := markTaskInterrupted(db, "interrupted", "node:test", next); err != nil {
+		t.Fatalf("markTaskInterrupted: %v", err)
+	}
+	state, err := loadTaskState(db, "interrupted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LastStatus != "interrupted" || state.LastError != "previous error" || state.FailCount != 3 || state.LockedBy != "" || !state.LockedAt.IsZero() {
+		t.Fatalf("interrupted task state = %+v; want released lock and unchanged failure data", state)
+	}
+	if state.NextRun.Before(next.Add(-time.Second)) {
+		t.Fatalf("interrupted next_run = %v, want immediate retry at %v", state.NextRun, next)
+	}
+}
+
+func TestRecoverTaskStateRespectsLiveAndDeadCLIProcesses(t *testing.T) {
+	db := testDB(t)
+	if err := upsertTaskDefault(db, "cli-lock", "CLI Lock", "@daily", true); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().UTC().Truncate(time.Second)
+	if _, err := db.Exec(`UPDATE scheduler_tasks SET last_status = 'running', locked_by = ?, locked_at = ? WHERE id = ?`, fmt.Sprintf("cli:%d", os.Getpid()), started.Unix(), "cli-lock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverTaskState(db, "cli-lock", "node:server", started.Add(time.Minute), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadTaskState(db, "cli-lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LastStatus != "running" || state.LockedBy != fmt.Sprintf("cli:%d", os.Getpid()) {
+		t.Fatalf("live CLI task was recovered: %+v", state)
+	}
+	if _, err := db.Exec(`UPDATE scheduler_tasks SET locked_by = 'cli:999999', locked_at = ? WHERE id = ?`, started.Unix(), "cli-lock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverTaskState(db, "cli-lock", "node:server", started.Add(time.Minute), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	state, err = loadTaskState(db, "cli-lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LastStatus != "interrupted" || state.LockedBy != "" {
+		t.Fatalf("dead CLI task state = %+v; want interrupted with its lock cleared", state)
 	}
 }
