@@ -4014,11 +4014,29 @@ func replaceYAMLScalarText(data []byte, existing, replacement *yaml.Node) ([]byt
 }
 
 func replaceYAMLNodeText(data []byte, existing, replacement *yaml.Node) ([]byte, bool) {
-	if existing.Line < 1 || existing.Column < 1 {
+	if existing == nil || replacement == nil || existing.Line < 1 || existing.Column < 1 {
 		return data, false
 	}
-	if existing.Kind == yaml.MappingNode && existing.Style&yaml.FlowStyle != 0 && yamlNodeLastLine(existing) > existing.Line {
-		return data, false
+	if (existing.Kind == yaml.MappingNode || existing.Kind == yaml.SequenceNode) && existing.Style&yaml.FlowStyle != 0 {
+		lineStart, _ := yamlLineOffsets(data, existing.Line)
+		if lineStart < 0 {
+			return data, false
+		}
+		start := lineStart + existing.Column - 1
+		end, ok := yamlFlowCollectionEnd(data, start)
+		if !ok {
+			return data, false
+		}
+		replacement.Style |= yaml.FlowStyle
+		encoded, err := encodeYAMLNode(replacement)
+		if err != nil {
+			return data, false
+		}
+		updated := make([]byte, 0, len(data)+len(encoded)-(end-start))
+		updated = append(updated, data[:start]...)
+		updated = append(updated, encoded...)
+		updated = append(updated, data[end:]...)
+		return updated, true
 	}
 	start, end := yamlLineOffsets(data, existing.Line)
 	if start < 0 || end < start {
@@ -4064,17 +4082,100 @@ func replaceYAMLNodeText(data []byte, existing, replacement *yaml.Node) ([]byte,
 	return updated, true
 }
 
-func yamlNodeLastLine(node *yaml.Node) int {
-	if node == nil {
-		return 0
+func yamlFlowCollectionEnd(data []byte, start int) (int, bool) {
+	if start < 0 || start >= len(data) || (data[start] != '{' && data[start] != '[') {
+		return 0, false
 	}
-	last := node.Line
-	for _, child := range node.Content {
-		if childLine := yamlNodeLastLine(child); childLine > last {
-			last = childLine
+	stack := []byte{data[start]}
+	var quote byte
+	escaped := false
+	comment := false
+	scalarHasContent := false
+	propertyToken := false
+	propertyReady := false
+	for index := start + 1; index < len(data); index++ {
+		char := data[index]
+		if comment {
+			if char == '\n' {
+				comment = false
+			}
+			continue
+		}
+		if quote == '"' {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if char == '\\' {
+				escaped = true
+				continue
+			}
+			if char == quote {
+				quote = 0
+			}
+			continue
+		}
+		if quote == '\'' {
+			if char == '\'' {
+				if index+1 < len(data) && data[index+1] == '\'' {
+					index++
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		if propertyToken {
+			if char == ' ' || char == '\t' || char == '\r' || char == '\n' {
+				propertyToken = false
+				propertyReady = true
+			}
+			continue
+		}
+		if char == '#' && (index == start+1 || data[index-1] == ' ' || data[index-1] == '\t' || data[index-1] == '\n') {
+			comment = true
+			continue
+		}
+		if char == '"' || char == '\'' {
+			if scalarHasContent && !propertyReady {
+				continue
+			}
+			quote = char
+			propertyReady = false
+			continue
+		}
+		if (char == '!' || char == '&') && !scalarHasContent {
+			propertyToken = true
+			continue
+		}
+		if char == '{' || char == '[' {
+			stack = append(stack, char)
+			scalarHasContent = false
+			propertyReady = false
+			continue
+		}
+		if char == ',' || char == ':' {
+			scalarHasContent = false
+			propertyReady = false
+			continue
+		}
+		if char != '}' && char != ']' {
+			if char != ' ' && char != '\t' && char != '\r' && char != '\n' {
+				scalarHasContent = true
+				propertyReady = false
+			}
+			continue
+		}
+		if len(stack) == 0 || (char == '}' && stack[len(stack)-1] != '{') || (char == ']' && stack[len(stack)-1] != '[') {
+			return 0, false
+		}
+		stack = stack[:len(stack)-1]
+		scalarHasContent = true
+		if len(stack) == 0 {
+			return index + 1, true
 		}
 	}
-	return last
+	return 0, false
 }
 
 func encodeYAMLNode(value *yaml.Node) (string, error) {

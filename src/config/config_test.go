@@ -1471,8 +1471,8 @@ func TestConfigSourceFallbackKeepsLaterUpdates(t *testing.T) {
 	}
 }
 
-func TestMultilineFlowMappingSourceEditFallsBack(t *testing.T) {
-	original := []byte("settings: {\n  first: old,\n  second: keep\n}\n")
+func TestMultilineFlowMappingSourceEditPreservesUntouchedBytes(t *testing.T) {
+	original := []byte("# preserve header\nsettings: {\n  first: old,\n  second: keep,\n  author: O'Reilly,\n  typed: !!str \"value } kept\"\n}\nafter: 'exact'  # preserve suffix\n")
 	var document yaml.Node
 	if err := yaml.Unmarshal(original, &document); err != nil {
 		t.Fatal(err)
@@ -1481,8 +1481,19 @@ func TestMultilineFlowMappingSourceEditFallsBack(t *testing.T) {
 	settings := mappingValue(root, "settings")
 	updated := cloneYAMLNode(settings)
 	removeMappingValue(updated, "first")
-	if _, ok := replaceYAMLNodeText(original, settings, updated); ok {
-		t.Fatal("multiline flow mapping edit should fall back to document encoding")
+	saved, ok := replaceYAMLNodeText(original, settings, updated)
+	if !ok {
+		t.Fatal("multiline flow mapping edit did not use a source-preserving patch")
+	}
+	if !strings.HasPrefix(string(saved), "# preserve header\nsettings: ") || !strings.HasSuffix(string(saved), "\nafter: 'exact'  # preserve suffix\n") {
+		t.Fatalf("flow mapping edit changed bytes outside the affected mapping:\n%s", saved)
+	}
+	if strings.Contains(string(saved), "first: old") || !strings.Contains(string(saved), "second: keep") || !strings.Contains(string(saved), "author: O'Reilly") || !strings.Contains(string(saved), "typed: !!str \"value } kept\"") {
+		t.Fatalf("flow mapping replacement is incorrect:\n%s", saved)
+	}
+	var result yaml.Node
+	if err := yaml.Unmarshal(saved, &result); err != nil {
+		t.Fatalf("flow mapping edit produced invalid YAML: %v\n%s", err, saved)
 	}
 }
 
