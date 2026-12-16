@@ -8,7 +8,7 @@
 
 - Put inline YAML comments — always on the line ABOVE the setting (SHA-pin annotations are the only exception)
 - Use `strconv.ParseBool()` directly — always `config.ParseBool()` / `config.IsTruthy()` for every boolean source (env, config, CLI, API, form, query string)
-- Fail startup on an invalid config value — warn and replace with the default instead
+- Fail startup on an invalid config value — warn once and use the next lower-priority value instead
 - Let `--debug`/`DEBUG=true` bypass auth, TLS, CSRF, or any security check — debug affects verbosity/diagnostics ONLY, in every mode including production
 - Expose `/debug/*`, pprof, or expvar endpoints unless `--debug`/`DEBUG=true` is explicitly set — otherwise 404
 - Trust `X-Forwarded-*` headers from a peer not in `trusted_proxies` (private ranges + `additional` allow-list) — drop them and fall back to `r.Host`/`r.RemoteAddr`
@@ -19,7 +19,7 @@
 
 ## CRITICAL - ALWAYS DO
 
-- Validate every config value on load; on invalid input, log a warning and substitute the default — server must still start
+- Validate every effective config value on load; on invalid input, log one warning and use the next lower-priority value — server must still start
 - Accept the full truthy/falsy word set (yes/no, on/off, enable/disable, y/n, t/f, etc.), case-insensitive, via `config.ParseBool`/`config.IsTruthy`
 - Resolve mode as `--mode` CLI > `MODE` env > `server.mode` in `server.yml` > default `production`; resolve debug as `--debug` CLI > `DEBUG` env (truthy) > `--mode debug`/`MODE=debug` default-on behavior > default `false`
 - Treat `MODE=debug`/`--mode debug` as the distinct `debug` mode with diagnostics on by default; an explicitly set `DEBUG` env or `--debug` flag overrides the debug flag without changing the selected mode
@@ -30,6 +30,9 @@
 - Merge defaults < `server.yml` < ordered `server.d/*.yml`/`*.yaml` < `secrets.yml` < every-start environment < CLI flags; maps merge recursively and lists replace as a whole
 - Keep only process identity and address under `server`; use canonical top-level sections such as `db`, `cache`, `log`, `limit`, `notify`, `page`, `token`, and `proxy`
 - Migrate legacy `yaml.d/` by renaming it to `server.d/` when possible; if both exist, use `server.d/` and warn once, and on a read-only mount continue reading `yaml.d/`
+- Migrate legacy keys in place in the source file after making a byte-for-byte `.bak`; never move a non-secret setting between files
+- Write each server-changed setting to the file that supplies its effective value, preserving other keys, order, and comments; replace atomically with mode `0600` and refuse writes when that source is read-only
+- Move operator-set credentials to `secrets.yml` first, then back up and remove them from the source file; never leave plaintext credentials in `server.yml` or a drop-in
 - Enter maintenance mode (read-only, 503 writes) only for the two truly critical errors (DB connection failure, cannot write files); self-heal continuously and auto-recover
 - Resolve `contact.*` role emails/webhooks through their documented fallback chains (security→admin, abuse→general→admin, general→admin)
 - Sign every outbound webhook POST with `X-Webhook-Signature`/`X-Webhook-Timestamp`/`X-Webhook-ID`/`X-Webhook-Event`
@@ -50,6 +53,9 @@
 | Six operational states | Production, Production+Debug, Development, Development+Debug, Debug with diagnostics off, Debug with diagnostics on — see AI.md PART 6 behavior tables |
 | Config precedence | `--mode` > `MODE` > `server.mode` > default; `--debug` > `DEBUG` > debug-mode default > false; general configuration follows the file/environment/flag order above |
 | Config validation | Missing, null, empty, and invalid layer values fall through to the next lower layer; warn once and continue startup |
+| Setting writes | Persist only the changed key to its supplying file; preserve comments/order and replace atomically with mode `0600`; do not fall back to another file when unwritable |
+| Legacy keys | Migrate or remove keys in place after a byte-for-byte `.bak`; retain unresolved conflicts and report degraded migration health |
+| Secrets | Credentials live only in `secrets.yml`; hand off source-file credentials after writing them there and backing up the source |
 | SafePath | Configured path/base identifiers: lowercase `[a-z0-9_-]`; resource filenames may include case and dots, with traversal/containment checks |
 | Base URL | `baseurl` resolved: `X-Forwarded-Prefix` > `X-Forwarded-Path` > `X-Script-Name` > config/CLI `server.baseurl`/`--baseurl` > default `/` |
 | Trusted proxies | Private ranges + loopback + link-local always trusted; `proxy.additional` adds public IP/CIDR/DNS; ungated direct deployments should leave `additional: []` |
