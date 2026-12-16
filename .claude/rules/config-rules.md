@@ -50,7 +50,7 @@
 | Area | Rule |
 |------|------|
 | Config files/location | `server.yml`, ordered `server.d/` drop-ins, and `secrets.yml` (never `.yaml`); root `/etc/{internal_org}/{internal_name}/`, user `~/.config/{internal_org}/{internal_name}/`; auto-migrate legacy `server.yaml` → `server.yml` on startup |
-| Env var classes | Runtime vars (`NO_COLOR`, `TERM`, `DOMAIN`, `MODE`, `DATABASE_*`, `SMTP_*`) always re-checked; init-only vars (`CONFIG_DIR`, `DATA_DIR`, `LOG_DIR`, `PORT`, `LISTEN`, `APPLICATION_*`) apply once on first run only |
+| Env var classes | Every-start variables include `NO_COLOR`, `TERM`, `DOMAIN`, `PORT`, `LISTEN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ`, output settings, and directory variables (`CONFIG_DIR`, `DATA_DIR`, `LOG_DIR`, `DATABASE_DIR`, `BACKUP_DIR`, `CACHE_DIR`); init-only variables include `APPLICATION_*`, database seeds (`DB_*`, `DATABASE_URL`, deprecated `DATABASE_DRIVER`), cache seeds (`CACHE_*`), `I2P_ENABLED`, and `SMTP_*`; `DATABASE_DIR` is every-start; backup passwords are command-scoped |
 | Port default | Random unused port 64000-64999 on first run, then persisted; port 80/443 auto-enable Let's Encrypt/SSL; port 0 = OS-assigned |
 | Six operational states | Production, Production+Debug, Development, Development+Debug, Debug with diagnostics off, Debug with diagnostics on — see AI.md PART 6 behavior tables |
 | Config precedence | `--mode` > `MODE` > `server.mode` > default; `--debug` > `DEBUG` > debug-mode default > false; general configuration follows the file/environment/flag order above |

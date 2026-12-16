@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/apimgr/airports/src/i2p"
+	"github.com/apimgr/airports/src/scheduler"
 	"github.com/apimgr/airports/src/tor"
 )
 
@@ -715,20 +716,26 @@ type SchedulerConfig struct {
 // SchedulerTasks contains every built-in scheduled task's configuration,
 // per AI.md PART 18 "Built-in Tasks (Required)".
 type SchedulerTasks struct {
-	SSLRenewal      SSLRenewalConfig `yaml:"ssl_renewal"`
-	GeoIPUpdate     TaskConfig       `yaml:"geoip_update"`
-	PublicIPRefresh TaskConfig       `yaml:"public_ip_refresh"`
-	BlocklistUpdate TaskConfig       `yaml:"blocklist_update"`
-	CVEUpdate       TaskConfig       `yaml:"cve_update"`
-	UpdateCheck     TaskConfig       `yaml:"update_check"`
-	DiskCheck       TaskConfig       `yaml:"disk_check"`
-	DatabaseCheck   TaskConfig       `yaml:"database_check"`
-	TokenCleanup    TaskConfig       `yaml:"token_cleanup"`
-	LogRotation     TaskConfig       `yaml:"log_rotation"`
-	Backup          BackupTaskConfig `yaml:"backup"`
-	BackupHourly    TaskConfig       `yaml:"backup_hourly"`
-	HealthCheck     TaskConfig       `yaml:"health_check"`
-	TorHealth       TaskConfig       `yaml:"tor_health"`
+	SSLRenewal        SSLRenewalConfig `yaml:"ssl_renewal"`
+	GeoIPUpdate       TaskConfig       `yaml:"geoip_update"`
+	PublicIPRefresh   TaskConfig       `yaml:"public_ip_refresh"`
+	BlocklistUpdate   TaskConfig       `yaml:"blocklist_update"`
+	CVEUpdate         TaskConfig       `yaml:"cve_update"`
+	UpdateCheck       TaskConfig       `yaml:"update_check"`
+	DiskCheck         TaskConfig       `yaml:"disk_check"`
+	DatabaseCheck     TaskConfig       `yaml:"database_check"`
+	TokenCleanup      TaskConfig       `yaml:"token_cleanup"`
+	LogRotation       TaskConfig       `yaml:"log_rotation"`
+	Backup            BackupTaskConfig `yaml:"backup_daily"`
+	BackupHourly      TaskConfig       `yaml:"backup_hourly"`
+	HealthCheck       TaskConfig       `yaml:"healthcheck_self"`
+	TorHealth         TaskConfig       `yaml:"tor_health"`
+	CookieKeyRotation TaskConfig       `yaml:"cookie_key_rotation"`
+	KeyserverRetry    TaskConfig       `yaml:"keyserver_retry"`
+	SecurityCleanup   TaskConfig       `yaml:"security_cleanup"`
+	IPBlockCleanup    TaskConfig       `yaml:"ip_block_cleanup"`
+	HealthProbe       TaskConfig       `yaml:"health_probe"`
+	I2PHealth         TaskConfig       `yaml:"i2p_health"`
 }
 
 // TaskConfig is the common shape shared by most scheduled tasks
@@ -737,20 +744,25 @@ type TaskConfig struct {
 	Schedule    string `yaml:"schedule"`
 	RetryOnFail bool   `yaml:"retry_on_fail"`
 	RetryDelay  string `yaml:"retry_delay"`
+	Timeout     string `yaml:"timeout"`
 }
 
 // BackupTaskConfig is the scheduled backup task's configuration
 type BackupTaskConfig struct {
-	Enabled   bool   `yaml:"enabled"`
-	Schedule  string `yaml:"schedule"`
-	Retention int    `yaml:"retention"`
+	Enabled     bool   `yaml:"enabled"`
+	Schedule    string `yaml:"schedule"`
+	RetryOnFail bool   `yaml:"retry_on_fail"`
+	RetryDelay  string `yaml:"retry_delay"`
+	Timeout     string `yaml:"timeout"`
 }
 
 // SSLRenewalConfig is the scheduled SSL renewal task's configuration
 type SSLRenewalConfig struct {
 	Enabled     bool   `yaml:"enabled"`
 	Schedule    string `yaml:"schedule"`
-	RenewBefore string `yaml:"renew_before"`
+	RetryOnFail bool   `yaml:"retry_on_fail"`
+	RetryDelay  string `yaml:"retry_delay"`
+	Timeout     string `yaml:"timeout"`
 }
 
 // RateLimitConfig contains rate limiting settings
@@ -2237,15 +2249,24 @@ func migrateLegacySchedule(root *yaml.Node) {
 	if schedule == nil || schedule.Kind != yaml.MappingNode {
 		return
 	}
-	scheduler := ensureMappingValue(root, "scheduler")
+	schedulerConfig := ensureMappingValue(root, "scheduler")
+	knownTasks := yamlFieldNames(reflect.TypeOf(SchedulerTasks{}))
 	for index := 0; index+1 < len(schedule.Content); index += 2 {
 		key, value := schedule.Content[index], schedule.Content[index+1]
-		if value.Kind != yaml.ScalarNode || mappingValue(scheduler, key.Value) != nil {
+		if _, known := knownTasks[key.Value]; !known {
+			log.Printf("Warning: legacy scheduler task %q is unknown; preserving it in the configuration backup", key.Value)
+			continue
+		}
+		if value.Kind != yaml.ScalarNode || scheduler.ValidateTaskSchedule(value.Value) != nil {
+			log.Printf("Warning: legacy scheduler task %q has a malformed schedule; preserving it in the configuration backup", key.Value)
+			continue
+		}
+		if mappingValue(schedulerConfig, key.Value) != nil {
 			continue
 		}
 		task := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		appendMappingValue(task, "schedule", cloneYAMLNode(value))
-		appendMappingPair(scheduler, cloneYAMLNode(key), task)
+		appendMappingPair(schedulerConfig, cloneYAMLNode(key), task)
 	}
 	removeMappingValue(root, "schedule")
 }
@@ -2517,6 +2538,7 @@ func normalizeConfigNodeToRuntime(root *yaml.Node) {
 		root.Content = append(root.Content[:index], root.Content[index+2:]...)
 		index -= 2
 	}
+	normalizeSchedulerNodeToRuntime(server)
 	if web := mappingValue(root, "web"); web != nil && web.Kind == yaml.MappingNode {
 		for _, section := range []string{"cors", "csrf"} {
 			if value := mappingValue(web, section); value != nil {
@@ -4604,7 +4626,6 @@ server:
 
   # Built-in scheduler — never external cron
   scheduler:
-    enabled: %t
     # IANA timezone used to evaluate cron schedules
     timezone: "%s"
     # How long after restart a missed task may still run
@@ -4643,18 +4664,16 @@ server:
       token_cleanup:
         enabled: %t
         schedule: "%s"
-      backup:
+      backup_daily:
         enabled: %t
         schedule: "%s"
-        retention: %d
       backup_hourly:
         enabled: %t
         schedule: "%s"
       ssl_renewal:
         enabled: %t
         schedule: "%s"
-        renew_before: "%s"
-      health_check:
+      healthcheck_self:
         enabled: %t
         schedule: "%s"
       tor_health:
@@ -5108,7 +5127,6 @@ data:
 		cfg.Server.SSL.LetsEncrypt.DNSCredentials,
 		cfg.Server.SSL.LetsEncrypt.DNSCredentialsValidatedAt,
 		cfg.Server.SSL.LastExpiryWarningDays,
-		cfg.Server.Scheduler.Enabled,
 		cfg.Server.Scheduler.Timezone,
 		cfg.Server.Scheduler.CatchUpWindow,
 		cfg.Server.Scheduler.Tasks.GeoIPUpdate.Enabled,
@@ -5137,12 +5155,10 @@ data:
 		cfg.Server.Scheduler.Tasks.TokenCleanup.Schedule,
 		cfg.Server.Scheduler.Tasks.Backup.Enabled,
 		cfg.Server.Scheduler.Tasks.Backup.Schedule,
-		cfg.Server.Scheduler.Tasks.Backup.Retention,
 		cfg.Server.Scheduler.Tasks.BackupHourly.Enabled,
 		cfg.Server.Scheduler.Tasks.BackupHourly.Schedule,
 		cfg.Server.Scheduler.Tasks.SSLRenewal.Enabled,
 		cfg.Server.Scheduler.Tasks.SSLRenewal.Schedule,
-		cfg.Server.Scheduler.Tasks.SSLRenewal.RenewBefore,
 		cfg.Server.Scheduler.Tasks.HealthCheck.Enabled,
 		cfg.Server.Scheduler.Tasks.HealthCheck.Schedule,
 		cfg.Server.Scheduler.Tasks.TorHealth.Enabled,
@@ -5401,6 +5417,44 @@ func canonicalizeRuntimeConfigNode(root *yaml.Node) {
 		server.Content = append(server.Content[:index], server.Content[index+2:]...)
 		index -= 2
 	}
+	canonicalizeSchedulerNode(root)
+}
+
+func normalizeSchedulerNodeToRuntime(root *yaml.Node) {
+	schedulerNode := mappingValue(root, "scheduler")
+	if schedulerNode == nil || schedulerNode.Kind != yaml.MappingNode {
+		return
+	}
+	tasks := ensureMappingValue(schedulerNode, "tasks")
+	for index := 0; index+1 < len(schedulerNode.Content); index += 2 {
+		key, value := schedulerNode.Content[index], schedulerNode.Content[index+1]
+		if key.Value == "enabled" || key.Value == "timezone" || key.Value == "catch_up_window" || key.Value == "tasks" || value.Kind != yaml.MappingNode {
+			continue
+		}
+		if existing := mappingValue(tasks, key.Value); existing != nil {
+			mergeMappingOverride(existing, value)
+		} else {
+			appendMappingPair(tasks, key, value)
+		}
+		schedulerNode.Content = append(schedulerNode.Content[:index], schedulerNode.Content[index+2:]...)
+		index -= 2
+	}
+}
+
+func canonicalizeSchedulerNode(root *yaml.Node) {
+	schedulerNode := mappingValue(root, "scheduler")
+	if schedulerNode == nil || schedulerNode.Kind != yaml.MappingNode {
+		return
+	}
+	removeMappingValue(schedulerNode, "enabled")
+	tasks := mappingValue(schedulerNode, "tasks")
+	if tasks == nil || tasks.Kind != yaml.MappingNode {
+		return
+	}
+	for index := 0; index+1 < len(tasks.Content); index += 2 {
+		moveMappingValue(schedulerNode, tasks.Content[index].Value, tasks.Content[index+1])
+	}
+	removeMappingValue(schedulerNode, "tasks")
 }
 
 func renameMappingKey(mapping *yaml.Node, oldName, newName string) {

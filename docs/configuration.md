@@ -439,15 +439,13 @@ ssl:
     email: ""
     challenge: http-01
 scheduler:
-  enabled: true
   timezone: America/New_York
-  tasks:
-    geoip_update:
-      enabled: true
-      schedule: "0 3 * * 0"
-    backup:
-      enabled: false
-      schedule: "0 2 * * *"
+  geoip_update:
+    enabled: true
+    schedule: "0 3 * * 0"
+  backup_daily:
+    enabled: true
+    schedule: "0 2 * * *"
 tor:
   binary: ""
 ```
@@ -485,13 +483,12 @@ notify:
     failures: 3
     repeat: 24h
 scheduler:
-  tasks:
-    disk_check:
-      enabled: true
-      schedule: "@every 5m"
-    database_check:
-      enabled: true
-      schedule: "@every 1m"
+  disk_check:
+    enabled: true
+    schedule: "@every 5m"
+  database_check:
+    enabled: true
+    schedule: "@every 1m"
 ```
 
 ## Database and Cache

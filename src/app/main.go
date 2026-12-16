@@ -2673,25 +2673,25 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 	})
 
 	mustRegister("update_check", "Update check", tasks.UpdateCheck.Schedule,
-		tasks.UpdateCheck.Enabled, false, "",
+		tasks.UpdateCheck.Enabled, tasks.UpdateCheck.RetryOnFail, tasks.UpdateCheck.RetryDelay,
 		func() error {
 			return runScheduledUpdateCheckWithPaths(cfg, deps.configDir, deps.dataDir, deps.logsDir, deps.startedElevated, &http.Client{Timeout: 30 * time.Second})
 		})
 
 	mustRegister("disk_check", "Disk space low check", tasks.DiskCheck.Schedule,
-		tasks.DiskCheck.Enabled, false, "",
+		tasks.DiskCheck.Enabled, tasks.DiskCheck.RetryOnFail, tasks.DiskCheck.RetryDelay,
 		func() error {
 			return runDiskLowCheck(cfg, deps.configDir, []string{deps.dataDir, deps.logsDir, deps.backupDir}, time.Now())
 		})
 
 	mustRegister("database_check", "Database connection probe", tasks.DatabaseCheck.Schedule,
-		tasks.DatabaseCheck.Enabled, false, "",
+		tasks.DatabaseCheck.Enabled, tasks.DatabaseCheck.RetryOnFail, tasks.DatabaseCheck.RetryDelay,
 		func() error {
 			return runDatabaseConnectionCheck(deps.db, cfg, deps.configDir, time.Now())
 		})
 
 	mustRegister("token_cleanup", "Expired token cleanup", tasks.TokenCleanup.Schedule,
-		tasks.TokenCleanup.Enabled, false, "",
+		tasks.TokenCleanup.Enabled, tasks.TokenCleanup.RetryOnFail, tasks.TokenCleanup.RetryDelay,
 		func() error {
 			if err := server.CleanupExpiredContactChallenges(deps.db, time.Now()); err != nil {
 				return err
@@ -2699,18 +2699,37 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 			return server.CleanupOwnerTokenData(deps.db, cfg.Server.Tokens.IdlePurgeDays, time.Now())
 		})
 
-	mustRegister("security_cleanup", "Security report and retired PGP key cleanup", "30 3 * * *", true, true, "5m",
+	mustRegister("security_cleanup", "Security report and retired PGP key cleanup", tasks.SecurityCleanup.Schedule,
+		tasks.SecurityCleanup.Enabled, tasks.SecurityCleanup.RetryOnFail, tasks.SecurityCleanup.RetryDelay,
 		func() error {
 			return CleanupSecurityReports(deps.db, deps.configDir, time.Now().UTC(), cfg.Server.Security.Reports.RetentionDays)
 		})
 
-	mustRegister("keyserver_retry", "PGP keyserver retry", "@every 15m", true, true, "15m",
+	mustRegister("keyserver_retry", "PGP keyserver retry", tasks.KeyserverRetry.Schedule,
+		tasks.KeyserverRetry.Enabled, tasks.KeyserverRetry.RetryOnFail, tasks.KeyserverRetry.RetryDelay,
 		func() error {
 			return retryPendingPGPKeyservers(deps.db, deps.configDir, cfg.Web.Security.Keyservers, deps.logMgr, time.Now().UTC())
 		})
 
+	mustRegister("ip_block_cleanup", "Expired IP block cleanup", tasks.IPBlockCleanup.Schedule,
+		tasks.IPBlockCleanup.Enabled, tasks.IPBlockCleanup.RetryOnFail, tasks.IPBlockCleanup.RetryDelay,
+		func() error {
+			if deps.blockStore == nil {
+				return fmt.Errorf("IP block store unavailable")
+			}
+			deps.blockStore.ReleaseExpired(server.NewAllowlistLookup(cfg.Server.Security.Allowlist))
+			return nil
+		})
+
+	mustRegister("health_probe", "Application health probe", tasks.HealthProbe.Schedule,
+		tasks.HealthProbe.Enabled, tasks.HealthProbe.RetryOnFail, tasks.HealthProbe.RetryDelay,
+		func() error {
+			server.RefreshHealthChecks()
+			return nil
+		})
+
 	mustRegister("log_rotation", "Log rotation", tasks.LogRotation.Schedule,
-		tasks.LogRotation.Enabled, false, "",
+		tasks.LogRotation.Enabled, tasks.LogRotation.RetryOnFail, tasks.LogRotation.RetryDelay,
 		func() error {
 			if deps.logMgr == nil {
 				return fmt.Errorf("log manager unavailable")
@@ -2719,19 +2738,19 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 		}, time.UTC)
 
 	mustRegister("backup_daily", "Daily backup", cfg.Server.Scheduler.Tasks.Backup.Schedule,
-		cfg.Server.Scheduler.Tasks.Backup.Enabled, false, "",
+		cfg.Server.Scheduler.Tasks.Backup.Enabled, cfg.Server.Scheduler.Tasks.Backup.RetryOnFail, cfg.Server.Scheduler.Tasks.Backup.RetryDelay,
 		func() error {
 			return createBackup("", false)
 		})
 
 	mustRegister("backup_hourly", "Hourly incremental backup", tasks.BackupHourly.Schedule,
-		tasks.BackupHourly.Enabled, false, "",
+		tasks.BackupHourly.Enabled, tasks.BackupHourly.RetryOnFail, tasks.BackupHourly.RetryDelay,
 		func() error {
 			return createIncrementalBackup("hourly")
 		})
 
 	mustRegister("ssl_renewal", "SSL certificate renewal", tasks.SSLRenewal.Schedule,
-		tasks.SSLRenewal.Enabled, false, "",
+		tasks.SSLRenewal.Enabled, tasks.SSLRenewal.RetryOnFail, tasks.SSLRenewal.RetryDelay,
 		func() error {
 			if deps.sslMgr == nil || deps.fqdn == "" {
 				return nil
@@ -2810,7 +2829,7 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 		})
 
 	mustRegister("healthcheck_self", "Self health check", tasks.HealthCheck.Schedule,
-		tasks.HealthCheck.Enabled, false, "",
+		tasks.HealthCheck.Enabled, tasks.HealthCheck.RetryOnFail, tasks.HealthCheck.RetryDelay,
 		func() error {
 			if deps.healthURL == "" {
 				return nil
@@ -2836,12 +2855,13 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 			return deps.torMgr.HealthCheck()
 		})
 	if cfg.Server.I2P.Enabled {
-		mustRegister("i2p_health", "I2P eepsite health check", "@every 10m", true, true, "1m", func() error {
-			if deps.i2pMgr == nil {
-				return fmt.Errorf("I2P manager is unavailable")
-			}
-			return deps.i2pMgr.HealthCheck()
-		})
+		mustRegister("i2p_health", "I2P eepsite health check", tasks.I2PHealth.Schedule,
+			tasks.I2PHealth.Enabled, tasks.I2PHealth.RetryOnFail, tasks.I2PHealth.RetryDelay, func() error {
+				if deps.i2pMgr == nil {
+					return fmt.Errorf("I2P manager is unavailable")
+				}
+				return deps.i2pMgr.HealthCheck()
+			})
 	}
 }
 

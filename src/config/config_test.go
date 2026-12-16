@@ -1139,6 +1139,80 @@ func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) 
 	}
 }
 
+func TestLegacyScheduleMigrationWarnsForUnknownAndMalformedTasks(t *testing.T) {
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("schedule:\n  unknown_task: \"0 0 * * *\"\n  geoip_update: {}\n  public_ip_refresh: \"0 5 * * *\"\n  backup_daily: \"0 2 * * *\"\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var warnings bytes.Buffer
+	previousOutput := log.Writer()
+	log.SetOutput(&warnings)
+	t.Cleanup(func() { log.SetOutput(previousOutput) })
+	migrated := migrateLegacyConfigYAML(path, original)
+	if strings.Contains(string(migrated), "\nschedule:\n") {
+		t.Fatalf("legacy schedule keys remain after migration:\n%s", migrated)
+	}
+	if !strings.Contains(string(migrated), "public_ip_refresh:\n    schedule: \"0 5 * * *\"") {
+		t.Fatalf("valid legacy schedule was not migrated to the canonical flat task shape:\n%s", migrated)
+	}
+	if !strings.Contains(string(migrated), "backup_daily:\n    schedule: \"0 2 * * *\"") {
+		t.Fatalf("valid backup_daily schedule was not migrated:\n%s", migrated)
+	}
+	for _, warning := range []string{"legacy scheduler task \"unknown_task\" is unknown", "legacy scheduler task \"geoip_update\" has a malformed schedule"} {
+		if !strings.Contains(warnings.String(), warning) {
+			t.Errorf("migration warnings do not include %q:\n%s", warning, warnings.String())
+		}
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read migration backup: %v", err)
+	}
+	if !bytes.Equal(backup, original) {
+		t.Fatalf("migration backup differs from original bytes:\n%s", backup)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(migrated, &document); err != nil {
+		t.Fatalf("parse migrated scheduler config: %v", err)
+	}
+	normalizeConfigNodeToRuntime(document.Content[0])
+	var cfg ApplicationConfig
+	if err := document.Content[0].Decode(&cfg); err != nil {
+		t.Fatalf("decode migrated scheduler config: %v", err)
+	}
+	if got := cfg.Server.Scheduler.Tasks.PublicIPRefresh.Schedule; got != "0 5 * * *" {
+		t.Fatalf("decoded migrated schedule = %q, want %q", got, "0 5 * * *")
+	}
+	if got := cfg.Server.Scheduler.Tasks.Backup.Schedule; got != "0 2 * * *" {
+		t.Fatalf("decoded backup_daily schedule = %q, want %q", got, "0 2 * * *")
+	}
+}
+
+func TestCanonicalSchedulerTaskShapeMapsToRuntime(t *testing.T) {
+	data := []byte("scheduler:\n  enabled: true\n  tasks:\n    geoip_update:\n      enabled: true\n      schedule: \"0 3 * * 0\"\n  geoip_update:\n    enabled: false\n    schedule: \"0 4 * * *\"\n")
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	normalizeConfigNodeToRuntime(document.Content[0])
+	var cfg ApplicationConfig
+	if err := document.Content[0].Decode(&cfg); err != nil {
+		t.Fatalf("decode canonical scheduler config: %v", err)
+	}
+	if got := cfg.Server.Scheduler.Tasks.GeoIPUpdate.Schedule; got != "0 4 * * *" {
+		t.Fatalf("decoded schedule = %q, want %q", got, "0 4 * * *")
+	}
+	if cfg.Server.Scheduler.Tasks.GeoIPUpdate.Enabled {
+		t.Fatal("canonical task enabled=false was not applied")
+	}
+	canonicalizeRuntimeConfigNode(document.Content[0])
+	if mappingValue(mappingValue(document.Content[0], "scheduler"), "tasks") != nil {
+		encoded, _ := yaml.Marshal(document.Content[0])
+		t.Fatalf("canonical YAML contains the noncanonical scheduler.tasks nesting:\n%s", encoded)
+	}
+}
+
 func TestSecretHandoffPreservesUnrelatedSourceBytes(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
@@ -2015,24 +2089,44 @@ func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 	cfg.Server.Metrics.IncludeRuntime = false
 	cfg.Server.Metrics.Loki = MetricsLokiConfig{MaxEntries: 47, MaxAge: "15m"}
 
-	yaml := generateConfigYAML(cfg)
-	if strings.Contains(yaml, "compliance:\n    enabled:") {
+	generatedYAML := generateConfigYAML(cfg)
+	var generatedDocument yaml.Node
+	if err := yaml.Unmarshal([]byte(generatedYAML), &generatedDocument); err != nil || len(generatedDocument.Content) == 0 {
+		t.Fatalf("parse generated server.yml: %v", err)
+	}
+	schedulerNode := mappingValue(generatedDocument.Content[0], "scheduler")
+	if mappingValue(schedulerNode, "tasks") != nil || mappingValue(schedulerNode, "enabled") != nil {
+		t.Fatalf("generated scheduler config contains removed or nested keys:\n%s", generatedYAML)
+	}
+	for _, task := range []string{"backup_daily", "healthcheck_self", "cookie_key_rotation", "keyserver_retry", "security_cleanup", "ip_block_cleanup", "health_probe", "i2p_health"} {
+		taskNode := mappingValue(schedulerNode, task)
+		if taskNode == nil {
+			t.Errorf("generated scheduler config missing task %q", task)
+			continue
+		}
+		for _, key := range []string{"enabled", "schedule", "retry_on_fail", "retry_delay", "timeout"} {
+			if mappingValue(taskNode, key) == nil {
+				t.Errorf("generated scheduler task %q missing required key %q", task, key)
+			}
+		}
+	}
+	if strings.Contains(generatedYAML, "compliance:\n    enabled:") {
 		t.Error("generated server.yml contains a separate compliance-mode switch")
 	}
 	for _, expected := range []string{"baseurl: /", "db:", "cache:", "path: \"\"", "sync_interval: 30s", "max_age: 1h", "ssl:", "proxy:"} {
-		if !strings.Contains(yaml, expected) {
-			t.Errorf("generated server.yml missing node setting %q:\n%s", expected, yaml)
+		if !strings.Contains(generatedYAML, expected) {
+			t.Errorf("generated server.yml missing node setting %q:\n%s", expected, generatedYAML)
 		}
 	}
-	if strings.Contains(yaml, "offline_mode:") || strings.Contains(yaml, "cache:\n    enabled:") {
-		t.Errorf("generated server.yml contains removed database-cache switches:\n%s", yaml)
+	if strings.Contains(generatedYAML, "offline_mode:") || strings.Contains(generatedYAML, "cache:\n    enabled:") {
+		t.Errorf("generated server.yml contains removed database-cache switches:\n%s", generatedYAML)
 	}
 	for _, key := range []string{"metrics:", "scheduler:", "i18n:", "session:", "cli:", "output:", "web:"} {
-		if !strings.Contains(yaml, key) {
+		if !strings.Contains(generatedYAML, key) {
 			t.Errorf("generated server.yml omitted setting %q", key)
 		}
 	}
-	if strings.Contains(yaml, "prom-token") || strings.Contains(yaml, "graf-token") || strings.Contains(yaml, "loki-token") {
+	if strings.Contains(generatedYAML, "prom-token") || strings.Contains(generatedYAML, "graf-token") || strings.Contains(generatedYAML, "loki-token") {
 		t.Error("generated server.yml contains metrics secrets")
 	}
 }

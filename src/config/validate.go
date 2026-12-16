@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -843,7 +844,7 @@ func validAPIVersion(value string) bool {
 func validateSchedulerSchedules(tasks *SchedulerTasks, defaults SchedulerTasks) {
 	validate := func(name string, schedule *string, fallback string) {
 		if err := scheduler.ValidateTaskSchedule(*schedule); err != nil {
-			log.Printf("warning: invalid server.scheduler.tasks.%s.schedule %q, using default %q", name, *schedule, fallback)
+			log.Printf("warning: invalid server.scheduler.%s.schedule %q, using default %q", name, *schedule, fallback)
 			*schedule = fallback
 		}
 	}
@@ -856,10 +857,38 @@ func validateSchedulerSchedules(tasks *SchedulerTasks, defaults SchedulerTasks) 
 	validate("database_check", &tasks.DatabaseCheck.Schedule, defaults.DatabaseCheck.Schedule)
 	validate("token_cleanup", &tasks.TokenCleanup.Schedule, defaults.TokenCleanup.Schedule)
 	validate("log_rotation", &tasks.LogRotation.Schedule, defaults.LogRotation.Schedule)
-	validate("backup", &tasks.Backup.Schedule, defaults.Backup.Schedule)
+	validate("backup_daily", &tasks.Backup.Schedule, defaults.Backup.Schedule)
 	validate("backup_hourly", &tasks.BackupHourly.Schedule, defaults.BackupHourly.Schedule)
-	validate("health_check", &tasks.HealthCheck.Schedule, defaults.HealthCheck.Schedule)
+	validate("healthcheck_self", &tasks.HealthCheck.Schedule, defaults.HealthCheck.Schedule)
 	validate("tor_health", &tasks.TorHealth.Schedule, defaults.TorHealth.Schedule)
+	validate("cookie_key_rotation", &tasks.CookieKeyRotation.Schedule, defaults.CookieKeyRotation.Schedule)
+	validate("keyserver_retry", &tasks.KeyserverRetry.Schedule, defaults.KeyserverRetry.Schedule)
+	validate("security_cleanup", &tasks.SecurityCleanup.Schedule, defaults.SecurityCleanup.Schedule)
+	validate("ip_block_cleanup", &tasks.IPBlockCleanup.Schedule, defaults.IPBlockCleanup.Schedule)
+	validate("health_probe", &tasks.HealthProbe.Schedule, defaults.HealthProbe.Schedule)
+	validate("i2p_health", &tasks.I2PHealth.Schedule, defaults.I2PHealth.Schedule)
+	currentTasks := reflect.ValueOf(tasks).Elem()
+	defaultTasks := reflect.ValueOf(defaults)
+	taskType := currentTasks.Type()
+	for index := 0; index < currentTasks.NumField(); index++ {
+		name := strings.Split(taskType.Field(index).Tag.Get("yaml"), ",")[0]
+		currentTask := currentTasks.Field(index)
+		defaultTask := defaultTasks.Field(index)
+		timeout := currentTask.FieldByName("Timeout")
+		defaultTimeout := defaultTask.FieldByName("Timeout").String()
+		if parsed, err := time.ParseDuration(timeout.String()); err != nil || parsed <= 0 {
+			log.Printf("warning: invalid server.scheduler.%s.timeout %q, using default %q", name, timeout.String(), defaultTimeout)
+			timeout.SetString(defaultTimeout)
+		}
+		retryDelay := currentTask.FieldByName("RetryDelay")
+		if retryDelay.String() != "" {
+			if parsed, err := time.ParseDuration(retryDelay.String()); err != nil || parsed <= 0 {
+				fallback := defaultTask.FieldByName("RetryDelay").String()
+				log.Printf("warning: invalid server.scheduler.%s.retry_delay %q, using default %q", name, retryDelay.String(), fallback)
+				retryDelay.SetString(fallback)
+			}
+		}
+	}
 }
 
 func validateDiskLowConfig(cfg *DiskLowConfig, defaults DiskLowConfig) {

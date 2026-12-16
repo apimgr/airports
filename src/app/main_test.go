@@ -21,6 +21,7 @@ import (
 	"github.com/apimgr/airports/src/db"
 	"github.com/apimgr/airports/src/logging"
 	"github.com/apimgr/airports/src/paths"
+	"github.com/apimgr/airports/src/scheduler"
 )
 
 // newMainTestDir creates an isolated project-scoped temp directory and removes
@@ -35,6 +36,24 @@ func newMainTestDir(t *testing.T) string {
 		_ = os.RemoveAll(dir)
 	})
 	return dir
+}
+
+func TestRegisterSchedulerTasksIncludesConfiguredMaintenanceTasks(t *testing.T) {
+	cfg := config.DefaultApplicationConfig()
+	cfg.Server.I2P.Enabled = true
+	sched := scheduler.NewScheduler(nil, time.Hour)
+
+	registerSchedulerTasks(sched, cfg, schedulerDeps{})
+
+	registered := make(map[string]bool)
+	for _, id := range sched.RegisteredTaskIDs() {
+		registered[id] = true
+	}
+	for _, id := range []string{"security_cleanup", "keyserver_retry", "ip_block_cleanup", "health_probe", "i2p_health"} {
+		if !registered[id] {
+			t.Errorf("configured scheduler task %q was not registered", id)
+		}
+	}
 }
 
 func TestFormatStartupDatetimeDoesNotZeroPadDay(t *testing.T) {
