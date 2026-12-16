@@ -1752,12 +1752,12 @@ func recordConfigValueSources(data []byte, source string, cfg *ApplicationConfig
 	}
 	normalizeConfigNodeToRuntime(sourceDocument.Content[0])
 	normalizeBooleanConfigNodes(sourceDocument.Content[0], reflect.TypeOf(*cfg), nil)
-	canonicalizeRuntimeConfigNode(sourceDocument.Content[0])
+	canonicalizeRuntimeConfigNode(sourceDocument.Content[0], source)
 	configData, err := yaml.Marshal(cfg)
 	if err != nil || yaml.Unmarshal(configData, &configDocument) != nil || len(configDocument.Content) == 0 {
 		return
 	}
-	canonicalizeRuntimeConfigNode(configDocument.Content[0])
+	canonicalizeRuntimeConfigNode(configDocument.Content[0], source)
 	rawPaths := make([][]string, 0)
 	collectYAMLLeafPaths(originalDocument.Content[0], nil, &rawPaths)
 	for _, rawPath := range rawPaths {
@@ -1816,7 +1816,7 @@ func migrateLegacyConfigYAML(path string, data []byte) []byte {
 	}
 	root := document.Content[0]
 	before := yamlNodeFingerprint(root)
-	canonicalizeRuntimeConfigNode(root)
+	canonicalizeRuntimeConfigNode(root, path)
 	migrateLegacyConfigPaths(root)
 	if before == yamlNodeFingerprint(root) {
 		return data
@@ -5379,12 +5379,13 @@ func mergeMappingOverride(target, overlay *yaml.Node) {
 	}
 }
 
-func canonicalizeRuntimeConfigNode(root *yaml.Node) {
+func canonicalizeRuntimeConfigNode(root *yaml.Node, sources ...string) {
 	if root == nil || root.Kind != yaml.MappingNode {
 		return
 	}
 	server := mappingValue(root, "server")
 	if server == nil || server.Kind != yaml.MappingNode {
+		canonicalizeSchedulerNode(root, sources...)
 		return
 	}
 	for index := 0; index+1 < len(server.Content); index += 2 {
@@ -5420,7 +5421,7 @@ func canonicalizeRuntimeConfigNode(root *yaml.Node) {
 		server.Content = append(server.Content[:index], server.Content[index+2:]...)
 		index -= 2
 	}
-	canonicalizeSchedulerNode(root)
+	canonicalizeSchedulerNode(root, sources...)
 }
 
 func normalizeSchedulerNodeToRuntime(root *yaml.Node) {
@@ -5444,7 +5445,7 @@ func normalizeSchedulerNodeToRuntime(root *yaml.Node) {
 	}
 }
 
-func canonicalizeSchedulerNode(root *yaml.Node) {
+func canonicalizeSchedulerNode(root *yaml.Node, sources ...string) {
 	schedulerNode := mappingValue(root, "scheduler")
 	if schedulerNode == nil || schedulerNode.Kind != yaml.MappingNode {
 		return
@@ -5452,12 +5453,67 @@ func canonicalizeSchedulerNode(root *yaml.Node) {
 	removeMappingValue(schedulerNode, "enabled")
 	tasks := mappingValue(schedulerNode, "tasks")
 	if tasks == nil || tasks.Kind != yaml.MappingNode {
-		return
+		tasks = nil
+	} else {
+		for index := 0; index+1 < len(tasks.Content); index += 2 {
+			moveMappingValue(schedulerNode, tasks.Content[index].Value, tasks.Content[index+1])
+		}
+		removeMappingValue(schedulerNode, "tasks")
 	}
-	for index := 0; index+1 < len(tasks.Content); index += 2 {
-		moveMappingValue(schedulerNode, tasks.Content[index].Value, tasks.Content[index+1])
+	knownTasks := yamlFieldNames(reflect.TypeOf(SchedulerTasks{}))
+	defaultTasks := defaultSchedulerTaskNodes()
+	source := "configuration"
+	if len(sources) > 0 && sources[0] != "" {
+		source = sources[0]
 	}
-	removeMappingValue(schedulerNode, "tasks")
+	for index := 0; index+1 < len(schedulerNode.Content); index += 2 {
+		key, task := schedulerNode.Content[index], schedulerNode.Content[index+1]
+		if !knownTasks[key.Value] || task.Kind != yaml.MappingNode {
+			continue
+		}
+		defaultTask := defaultTasks[key.Value]
+		isDefault := true
+		for fieldIndex := 0; fieldIndex+1 < len(task.Content); {
+			field, value := task.Content[fieldIndex], task.Content[fieldIndex+1]
+			if !schedulerTaskConfigKeys[field.Value] {
+				log.Printf("Warning: unknown scheduler task key %q in %s at line %d ignored", key.Value+"."+field.Value, source, field.Line)
+				task.Content = append(task.Content[:fieldIndex], task.Content[fieldIndex+2:]...)
+				continue
+			}
+			if yamlConfigValueFingerprint(value) != yamlConfigValueFingerprint(mappingValue(defaultTask, field.Value)) {
+				isDefault = false
+			}
+			fieldIndex += 2
+		}
+		if isDefault {
+			schedulerNode.Content = append(schedulerNode.Content[:index], schedulerNode.Content[index+2:]...)
+			index -= 2
+		}
+	}
+}
+
+var schedulerTaskConfigKeys = map[string]bool{
+	"enabled": true, "schedule": true, "retry_on_fail": true, "retry_delay": true, "timeout": true,
+}
+
+func defaultSchedulerTaskNodes() map[string]*yaml.Node {
+	data, err := yaml.Marshal(DefaultApplicationConfig())
+	if err != nil {
+		return nil
+	}
+	var document yaml.Node
+	if yaml.Unmarshal(data, &document) != nil || len(document.Content) == 0 {
+		return nil
+	}
+	schedulerNode := yamlNodeAtPath(document.Content[0], []string{"server", "scheduler"})
+	tasks := mappingValue(schedulerNode, "tasks")
+	defaults := make(map[string]*yaml.Node)
+	if tasks != nil && tasks.Kind == yaml.MappingNode {
+		for index := 0; index+1 < len(tasks.Content); index += 2 {
+			defaults[tasks.Content[index].Value] = tasks.Content[index+1]
+		}
+	}
+	return defaults
 }
 
 func renameMappingKey(mapping *yaml.Node, oldName, newName string) {

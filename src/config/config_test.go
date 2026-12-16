@@ -1298,6 +1298,34 @@ func TestCanonicalSchedulerTaskShapeMapsToRuntime(t *testing.T) {
 	}
 }
 
+func TestCanonicalizeSchedulerTasksPrunesUnknownKeysAndDefaultTasks(t *testing.T) {
+	content := "scheduler:\n  geoip_update:\n    enabled: true\n    schedule: \"0 4 * * 0\"\n    retry_on_fail: true\n    retry_delay: 1h\n    timeout: 1h\n    obsolete: remove-me\n  token_cleanup:\n    enabled: true\n    schedule: \"@every 15m\"\n    retry_on_fail: false\n    retry_delay: \"\"\n    timeout: 1h\n"
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(content), &document); err != nil || len(document.Content) == 0 {
+		t.Fatalf("parse scheduler config: %v", err)
+	}
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	canonicalizeSchedulerNode(document.Content[0], "server.yml")
+	schedulerNode := mappingValue(document.Content[0], "scheduler")
+	geoIPTask := mappingValue(schedulerNode, "geoip_update")
+	if geoIPTask == nil {
+		t.Fatal("non-default geoip_update task was removed")
+	}
+	if mappingValue(geoIPTask, "obsolete") != nil {
+		t.Fatal("unknown scheduler task key was retained")
+	}
+	if mappingValue(schedulerNode, "token_cleanup") != nil {
+		t.Fatal("default token_cleanup task was written")
+	}
+	if !strings.Contains(output.String(), `geoip_update.obsolete`) || !strings.Contains(output.String(), "server.yml") || !strings.Contains(output.String(), "at line 8") {
+		t.Errorf("unknown scheduler key warning omitted key, file, or line: %q", output.String())
+	}
+}
+
 func TestSecretHandoffPreservesUnrelatedSourceBytes(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
@@ -2173,6 +2201,7 @@ func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 	cfg.Server.Metrics.Auth.Tokens = MetricsTokensConfig{Prometheus: "prom-token", Grafana: "graf-token", Loki: "loki-token"}
 	cfg.Server.Metrics.IncludeRuntime = false
 	cfg.Server.Metrics.Loki = MetricsLokiConfig{MaxEntries: 47, MaxAge: "15m"}
+	cfg.Server.Scheduler.Tasks.GeoIPUpdate.Schedule = "0 2 * * 0"
 
 	generatedYAML := generateConfigYAML(cfg)
 	var generatedDocument yaml.Node
@@ -2183,16 +2212,23 @@ func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 	if mappingValue(schedulerNode, "tasks") != nil || mappingValue(schedulerNode, "enabled") != nil {
 		t.Fatalf("generated scheduler config contains removed or nested keys:\n%s", generatedYAML)
 	}
-	for _, task := range []string{"backup_daily", "healthcheck_self", "cookie_key_rotation", "keyserver_retry", "security_cleanup", "ip_block_cleanup", "health_probe", "i2p_health"} {
-		taskNode := mappingValue(schedulerNode, task)
-		if taskNode == nil {
-			t.Errorf("generated scheduler config missing task %q", task)
-			continue
+	geoIPTask := mappingValue(schedulerNode, "geoip_update")
+	if geoIPTask == nil {
+		t.Fatalf("generated scheduler config missing non-default geoip_update task:\n%s", generatedYAML)
+	}
+	for _, key := range []string{"enabled", "schedule", "retry_on_fail", "retry_delay", "timeout"} {
+		if mappingValue(geoIPTask, key) == nil {
+			t.Errorf("generated scheduler task geoip_update missing required key %q", key)
 		}
-		for _, key := range []string{"enabled", "schedule", "retry_on_fail", "retry_delay", "timeout"} {
-			if mappingValue(taskNode, key) == nil {
-				t.Errorf("generated scheduler task %q missing required key %q", task, key)
-			}
+	}
+	for _, task := range []string{
+		"ssl_renewal", "public_ip_refresh", "blocklist_update", "cve_update", "update_check",
+		"disk_check", "database_check", "token_cleanup", "log_rotation", "backup_daily",
+		"backup_hourly", "healthcheck_self", "tor_health", "cookie_key_rotation",
+		"keyserver_retry", "security_cleanup", "ip_block_cleanup", "health_probe", "i2p_health",
+	} {
+		if mappingValue(schedulerNode, task) != nil {
+			t.Errorf("default scheduler task %q was written to generated config", task)
 		}
 	}
 	if strings.Contains(generatedYAML, "compliance:\n    enabled:") {
