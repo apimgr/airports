@@ -1752,10 +1752,10 @@ func recordConfigValueSources(data []byte, source string, cfg *ApplicationConfig
 		path := canonicalConfigPath(rawPath)
 		provided := yamlNodeAtPath(sourceDocument.Content[0], path)
 		applied := yamlNodeAtPath(configDocument.Content[0], path)
-		if provided == nil || applied == nil || yamlNodeFingerprint(provided) != yamlNodeFingerprint(applied) {
+		if provided == nil || applied == nil || yamlConfigValueFingerprint(provided) != yamlConfigValueFingerprint(applied) {
 			continue
 		}
-		configSources[strings.Join(path, ".")] = configValueSource{file: source, value: yamlNodeFingerprint(provided), yamlPath: rawPath}
+		configSources[strings.Join(path, ".")] = configValueSource{file: source, value: yamlConfigValueFingerprint(provided), yamlPath: rawPath}
 	}
 }
 
@@ -1821,6 +1821,20 @@ func migrateLegacyConfigYAML(path string, data []byte) []byte {
 		return data
 	}
 	migrated := []byte(output.String())
+	preserved, ok := rewriteYAMLSourceDiff(data, rootBeforeMigration(data), root)
+	if !ok {
+		log.Printf("Warning: legacy config in %s could not be rewritten without changing unrelated source bytes", path)
+		return migrated
+	}
+	migrated = preserved
+	var validated yaml.Node
+	if err := yaml.Unmarshal(migrated, &validated); err != nil || len(validated.Content) == 0 {
+		if err == nil {
+			err = fmt.Errorf("empty YAML document")
+		}
+		log.Printf("Warning: migrated config in %s was not valid YAML: %v", path, err)
+		return data
+	}
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		log.Printf("Warning: legacy config in %s was normalized in memory because the source cannot be safely rewritten", path)
@@ -1835,6 +1849,202 @@ func migrateLegacyConfigYAML(path string, data []byte) []byte {
 		return migrated
 	}
 	return migrated
+}
+
+type yamlSourceEdit struct {
+	kind       byte
+	path       []string
+	parentPath []string
+	value      *yaml.Node
+}
+
+func rootBeforeMigration(data []byte) *yaml.Node {
+	var document yaml.Node
+	if yaml.Unmarshal(data, &document) != nil || len(document.Content) == 0 {
+		return nil
+	}
+	return document.Content[0]
+}
+
+func rewriteYAMLSourceDiff(data []byte, original, updated *yaml.Node) ([]byte, bool) {
+	if original == nil || updated == nil {
+		return data, false
+	}
+	var edits []yamlSourceEdit
+	if !collectYAMLSourceEdits(original, updated, nil, &edits) {
+		return data, false
+	}
+	priority := map[byte]int{'a': 0, 'r': 1, 's': 2, 'd': 3}
+	sort.SliceStable(edits, func(left, right int) bool {
+		return priority[edits[left].kind] < priority[edits[right].kind]
+	})
+	result := append([]byte(nil), data...)
+	for _, edit := range edits {
+		var document yaml.Node
+		parseErr := yaml.Unmarshal(result, &document)
+		if parseErr != nil || len(document.Content) == 0 {
+			return data, false
+		}
+		root := document.Content[0]
+		switch edit.kind {
+		case 'd':
+			var ok bool
+			result, ok, _ = removeYAMLSourcePath(result, root, edit.path)
+			if !ok {
+				return data, false
+			}
+		case 's':
+			node := yamlNodeAtPath(root, edit.path)
+			if node == nil {
+				return data, false
+			}
+			replacement, ok, err := replaceYAMLScalarText(result, node, edit.value)
+			if err != nil || !ok {
+				return data, false
+			}
+			result = replacement
+		case 'r':
+			var ok bool
+			result, ok, _ = removeYAMLSourcePath(result, root, edit.path)
+			if !ok {
+				return data, false
+			}
+			var nextDocument yaml.Node
+			if yaml.Unmarshal(result, &nextDocument) != nil || len(nextDocument.Content) == 0 {
+				return data, false
+			}
+			result, ok = appendYAMLSourceMappingEntry(result, nextDocument.Content[0], edit.parentPath, edit.path[len(edit.path)-1], edit.value)
+			if !ok {
+				return data, false
+			}
+		case 'a':
+			var ok bool
+			result, ok = appendYAMLSourceMappingEntry(result, root, edit.parentPath, edit.path[len(edit.path)-1], edit.value)
+			if !ok {
+				return data, false
+			}
+		}
+	}
+	return result, true
+}
+
+func collectYAMLSourceEdits(original, updated *yaml.Node, parent []string, edits *[]yamlSourceEdit) bool {
+	if original.Kind != yaml.MappingNode || updated.Kind != yaml.MappingNode {
+		return false
+	}
+	seen := make(map[string]bool)
+	for index := 0; index+1 < len(original.Content); index += 2 {
+		name := original.Content[index].Value
+		oldValue := original.Content[index+1]
+		newValue := mappingValue(updated, name)
+		path := append(append([]string(nil), parent...), name)
+		if newValue == nil {
+			*edits = append(*edits, yamlSourceEdit{kind: 'd', path: path})
+			continue
+		}
+		seen[name] = true
+		if oldValue.Kind == yaml.MappingNode && newValue.Kind == yaml.MappingNode {
+			if len(newValue.Content) == 0 {
+				*edits = append(*edits, yamlSourceEdit{kind: 'd', path: path})
+				continue
+			}
+			if !collectYAMLSourceEdits(oldValue, newValue, path, edits) {
+				return false
+			}
+			continue
+		}
+		if yamlConfigValueFingerprint(oldValue) == yamlConfigValueFingerprint(newValue) {
+			continue
+		}
+		if oldValue.Kind == yaml.ScalarNode && newValue.Kind == yaml.ScalarNode {
+			*edits = append(*edits, yamlSourceEdit{kind: 's', path: path, value: newValue})
+			continue
+		}
+		*edits = append(*edits, yamlSourceEdit{kind: 'r', path: path, parentPath: append([]string(nil), parent...), value: newValue})
+	}
+	for index := 0; index+1 < len(updated.Content); index += 2 {
+		name := updated.Content[index].Value
+		if seen[name] || mappingValue(original, name) != nil {
+			continue
+		}
+		path := append(append([]string(nil), parent...), name)
+		*edits = append(*edits, yamlSourceEdit{kind: 'a', parentPath: append([]string(nil), parent...), path: path, value: updated.Content[index+1]})
+	}
+	return true
+}
+
+func appendYAMLSourceMappingEntry(data []byte, root *yaml.Node, parentPath []string, name string, value *yaml.Node) ([]byte, bool) {
+	parent := yamlNodeAtPath(root, parentPath)
+	if parent == nil || parent.Kind != yaml.MappingNode {
+		return data, false
+	}
+	if parent.Style&yaml.FlowStyle != 0 {
+		updated := cloneYAMLNode(parent)
+		appendMappingValue(updated, name, cloneYAMLNode(value))
+		replacement, ok := replaceYAMLNodeText(data, parent, updated)
+		return replacement, ok
+	}
+	indent := 0
+	if len(parentPath) > 0 {
+		key := mappingKey(yamlNodeAtPath(root, parentPath[:len(parentPath)-1]), parentPath[len(parentPath)-1])
+		if key == nil {
+			return data, false
+		}
+		lineStart, lineEnd := yamlLineOffsets(data, key.Line)
+		if lineStart < 0 {
+			return data, false
+		}
+		for lineStart+indent < lineEnd && (data[lineStart+indent] == ' ' || data[lineStart+indent] == '\t') {
+			indent++
+		}
+	}
+	insertAt := len(data)
+	if len(parentPath) > 0 {
+		for line := parent.Line + 1; ; line++ {
+			lineStart, lineEnd := yamlLineOffsets(data, line)
+			if lineStart < 0 {
+				break
+			}
+			content := data[lineStart:lineEnd]
+			spaces := 0
+			for spaces < len(content) && (content[spaces] == ' ' || content[spaces] == '\t') {
+				spaces++
+			}
+			if spaces < len(content) && spaces <= indent {
+				insertAt = lineStart
+				break
+			}
+		}
+	}
+	entry := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, cloneYAMLNode(value)}}
+	var encoded strings.Builder
+	encoder := yaml.NewEncoder(&encoded)
+	encoder.SetIndent(2)
+	if encoder.Encode(entry) != nil || encoder.Close() != nil {
+		return data, false
+	}
+	lines := strings.Split(strings.TrimSuffix(encoded.String(), "\n"), "\n")
+	childIndent := indent + 2
+	if len(parentPath) == 0 {
+		childIndent = 0
+	}
+	prefix := strings.Repeat(" ", childIndent)
+	for index := range lines {
+		lines[index] = prefix + lines[index]
+	}
+	newline := "\n"
+	if strings.Contains(string(data), "\r\n") {
+		newline = "\r\n"
+	}
+	text := strings.Join(lines, newline) + newline
+	if insertAt > 0 && data[insertAt-1] != '\n' {
+		text = newline + text
+	}
+	result := make([]byte, 0, len(data)+len(text))
+	result = append(result, data[:insertAt]...)
+	result = append(result, text...)
+	result = append(result, data[insertAt:]...)
+	return result, true
 }
 
 func migrateLegacyConfigPaths(root *yaml.Node) {
@@ -2117,7 +2327,7 @@ func pruneConfigValueSources(cfg *ApplicationConfig) {
 	canonicalizeRuntimeConfigNode(document.Content[0])
 	for path, source := range configSources {
 		node := yamlNodeAtPath(document.Content[0], strings.Split(path, "."))
-		if node == nil || source.value != yamlNodeFingerprint(node) {
+		if node == nil || source.value != yamlConfigValueFingerprint(node) {
 			delete(configSources, path)
 		}
 	}
@@ -2162,6 +2372,36 @@ func yamlNodeFingerprint(node *yaml.Node) string {
 		return ""
 	}
 	return string(data)
+}
+
+func yamlConfigValueFingerprint(node *yaml.Node) string {
+	if node == nil {
+		return ""
+	}
+	copyNode := cloneConfigFingerprintNode(node)
+	data, err := yaml.Marshal(copyNode)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func cloneConfigFingerprintNode(node *yaml.Node) *yaml.Node {
+	if node == nil {
+		return nil
+	}
+	copyNode := *node
+	copyNode.Style = 0
+	copyNode.Line = 0
+	copyNode.Column = 0
+	copyNode.HeadComment = ""
+	copyNode.LineComment = ""
+	copyNode.FootComment = ""
+	copyNode.Content = make([]*yaml.Node, len(node.Content))
+	for index, child := range node.Content {
+		copyNode.Content[index] = cloneConfigFingerprintNode(child)
+	}
+	return &copyNode
 }
 
 func normalizeBooleanConfigNodes(node *yaml.Node, target reflect.Type, parent []string) {
@@ -3623,11 +3863,13 @@ func writeConfigSourceChanges(path string, changes map[string][]string, values *
 		return fmt.Errorf("cannot inspect configuration source %s: %w", path, err)
 	}
 	root := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	var sourceData []byte
 	if err == nil {
 		data, readErr := os.ReadFile(path)
 		if readErr != nil {
 			return fmt.Errorf("cannot read configuration source %s: %w", path, readErr)
 		}
+		sourceData = data
 		var document yaml.Node
 		if parseErr := yaml.Unmarshal(data, &document); parseErr != nil || len(document.Content) == 0 {
 			if parseErr == nil {
@@ -3640,6 +3882,7 @@ func writeConfigSourceChanges(path string, changes map[string][]string, values *
 	keys := make([]string, 0, len(changes))
 	updatedSources := make(map[string]configValueSource, len(changes))
 	removedSources := make([]string, 0)
+	requiresEncoding := false
 	for key := range changes {
 		keys = append(keys, key)
 	}
@@ -3651,13 +3894,70 @@ func writeConfigSourceChanges(path string, changes map[string][]string, values *
 		if source, ok := configSources[key]; ok && source.file == path && len(source.yamlPath) > 0 {
 			yamlPath = source.yamlPath
 		}
+		if requiresEncoding {
+			if value == nil {
+				removeYAMLPath(root, yamlPath)
+				removedSources = append(removedSources, key)
+				continue
+			}
+			setYAMLPath(root, yamlPath, cloneYAMLNode(value))
+			updatedSources[key] = configValueSource{file: path, value: yamlConfigValueFingerprint(value), yamlPath: append([]string(nil), yamlPath...)}
+			continue
+		}
 		if value == nil {
-			removeYAMLPath(root, yamlPath)
+			updated, ok, removeErr := removeYAMLSourcePath(sourceData, root, yamlPath)
+			if removeErr != nil {
+				return fmt.Errorf("cannot update configuration source %s: %w", path, removeErr)
+			}
+			if ok {
+				sourceData = updated
+				var document yaml.Node
+				if err := yaml.Unmarshal(sourceData, &document); err != nil || len(document.Content) == 0 {
+					if err == nil {
+						err = fmt.Errorf("empty YAML document")
+					}
+					return fmt.Errorf("cannot update configuration source %s: %w", path, err)
+				}
+				root = document.Content[0]
+			} else {
+				removeYAMLPath(root, yamlPath)
+				requiresEncoding = true
+			}
 			removedSources = append(removedSources, key)
 			continue
 		}
+		updated, ok, patchErr := setYAMLSourcePath(sourceData, root, yamlPath, value)
+		if patchErr != nil {
+			return fmt.Errorf("cannot update configuration source %s: %w", path, patchErr)
+		}
+		if ok {
+			sourceData = updated
+			var document yaml.Node
+			if err := yaml.Unmarshal(sourceData, &document); err != nil || len(document.Content) == 0 {
+				if err == nil {
+					err = fmt.Errorf("empty YAML document")
+				}
+				return fmt.Errorf("cannot update configuration source %s: %w", path, err)
+			}
+			root = document.Content[0]
+			updatedSources[key] = configValueSource{file: path, value: yamlConfigValueFingerprint(value), yamlPath: append([]string(nil), yamlPath...)}
+			continue
+		}
 		setYAMLPath(root, yamlPath, cloneYAMLNode(value))
-		updatedSources[key] = configValueSource{file: path, value: yamlNodeFingerprint(value), yamlPath: append([]string(nil), yamlPath...)}
+		updatedSources[key] = configValueSource{file: path, value: yamlConfigValueFingerprint(value), yamlPath: append([]string(nil), yamlPath...)}
+		requiresEncoding = true
+	}
+	if !requiresEncoding {
+		if err := writePrivateConfigFile(path, sourceData); err != nil {
+			return fmt.Errorf("cannot write configuration source %s: %w", path, err)
+		}
+		for key, source := range updatedSources {
+			configSources[key] = source
+		}
+		for _, key := range removedSources {
+			delete(configSources, key)
+		}
+		return nil
 	}
 	var output strings.Builder
 	encoder := yaml.NewEncoder(&output)
@@ -3678,6 +3978,259 @@ func writeConfigSourceChanges(path string, changes map[string][]string, values *
 		configSources[key] = source
 	}
 	return nil
+}
+
+func replaceYAMLScalarText(data []byte, existing, replacement *yaml.Node) ([]byte, bool, error) {
+	if existing.Line < 1 || existing.Column < 1 || existing.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+		return data, false, nil
+	}
+	updated, ok := replaceYAMLNodeText(data, existing, replacement)
+	return updated, ok, nil
+}
+
+func replaceYAMLNodeText(data []byte, existing, replacement *yaml.Node) ([]byte, bool) {
+	if existing.Line < 1 || existing.Column < 1 {
+		return data, false
+	}
+	if existing.Kind == yaml.MappingNode && existing.Style&yaml.FlowStyle != 0 && yamlNodeLastLine(existing) > existing.Line {
+		return data, false
+	}
+	start, end := yamlLineOffsets(data, existing.Line)
+	if start < 0 || end < start {
+		return data, false
+	}
+	line := data[start:end]
+	valueStart := existing.Column - 1
+	if valueStart < 0 || valueStart >= len(line) {
+		return data, false
+	}
+	encoded, err := encodeYAMLNode(replacement)
+	if err != nil {
+		return data, false
+	}
+	if strings.ContainsAny(encoded, "\r\n") {
+		return data, false
+	}
+	contentEnd := len(line)
+	if contentEnd > 0 && line[contentEnd-1] == '\r' {
+		contentEnd--
+	}
+	content := line[:contentEnd]
+	valueEnd := contentEnd
+	comment := yamlInlineCommentOffset(content, valueStart)
+	if comment >= 0 {
+		valueEnd = comment
+		for valueEnd > valueStart && (line[valueEnd-1] == ' ' || line[valueEnd-1] == '\t') {
+			valueEnd--
+		}
+	} else {
+		for valueEnd > valueStart && (line[valueEnd-1] == ' ' || line[valueEnd-1] == '\t') {
+			valueEnd--
+		}
+	}
+	updatedLine := make([]byte, 0, len(line)+len(encoded))
+	updatedLine = append(updatedLine, line[:valueStart]...)
+	updatedLine = append(updatedLine, encoded...)
+	updatedLine = append(updatedLine, line[valueEnd:]...)
+	updated := make([]byte, 0, len(data)+len(encoded))
+	updated = append(updated, data[:start]...)
+	updated = append(updated, updatedLine...)
+	updated = append(updated, data[end:]...)
+	return updated, true
+}
+
+func yamlNodeLastLine(node *yaml.Node) int {
+	if node == nil {
+		return 0
+	}
+	last := node.Line
+	for _, child := range node.Content {
+		if childLine := yamlNodeLastLine(child); childLine > last {
+			last = childLine
+		}
+	}
+	return last
+}
+
+func encodeYAMLNode(value *yaml.Node) (string, error) {
+	var output strings.Builder
+	encoder := yaml.NewEncoder(&output)
+	if err := encoder.Encode(value); err != nil {
+		return "", err
+	}
+	if err := encoder.Close(); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(output.String(), "\n"), "\r"), nil
+}
+
+func yamlLineOffsets(data []byte, targetLine int) (int, int) {
+	line, start := 1, 0
+	for index, char := range data {
+		if line == targetLine && char == '\n' {
+			return start, index
+		}
+		if char == '\n' {
+			line++
+			start = index + 1
+		}
+	}
+	if line == targetLine {
+		return start, len(data)
+	}
+	return -1, -1
+}
+
+func yamlInlineCommentOffset(line []byte, start int) int {
+	var quote byte
+	escaped := false
+	for index := start; index < len(line); index++ {
+		char := line[index]
+		if quote == '"' {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if char == '\\' {
+				escaped = true
+				continue
+			}
+			if char == '"' {
+				quote = 0
+			}
+			continue
+		}
+		if quote == '\'' {
+			if char == '\'' {
+				if index+1 < len(line) && line[index+1] == '\'' {
+					index++
+				} else {
+					quote = 0
+				}
+			}
+			continue
+		}
+		if char == '"' || char == '\'' {
+			quote = char
+			continue
+		}
+		if char == '#' && (index == start || line[index-1] == ' ' || line[index-1] == '\t') {
+			for index > start && (line[index-1] == ' ' || line[index-1] == '\t') {
+				index--
+			}
+			return index
+		}
+	}
+	return -1
+}
+
+func removeYAMLSourcePath(data []byte, root *yaml.Node, path []string) ([]byte, bool, error) {
+	if len(path) == 0 {
+		return data, false, nil
+	}
+	parent := yamlNodeAtPath(root, path[:len(path)-1])
+	if parent == nil || parent.Kind != yaml.MappingNode {
+		return data, false, nil
+	}
+	if parent.Style&yaml.FlowStyle != 0 {
+		updated := cloneYAMLNode(parent)
+		removeMappingValue(updated, path[len(path)-1])
+		patched, ok := replaceYAMLNodeText(data, parent, updated)
+		return patched, ok, nil
+	}
+	key := mappingKey(parent, path[len(path)-1])
+	if key == nil || key.Line < 1 {
+		return data, false, nil
+	}
+	start, end := yamlLineOffsets(data, key.Line)
+	if start < 0 {
+		return data, false, nil
+	}
+	lineStart := start
+	for lineStart > 0 && data[lineStart-1] != '\n' {
+		lineStart--
+	}
+	indent := 0
+	for lineStart+indent < end && (data[lineStart+indent] == ' ' || data[lineStart+indent] == '\t') {
+		indent++
+	}
+	endLine := key.Line
+	for line := key.Line + 1; ; line++ {
+		nextStart, nextEnd := yamlLineOffsets(data, line)
+		if nextStart < 0 {
+			break
+		}
+		content := data[nextStart:nextEnd]
+		spaces := 0
+		for spaces < len(content) && (content[spaces] == ' ' || content[spaces] == '\t') {
+			spaces++
+		}
+		if spaces < len(content) && spaces <= indent {
+			break
+		}
+		endLine = line
+	}
+	_, endOffset := yamlLineOffsets(data, endLine)
+	if endOffset < len(data) && data[endOffset] == '\n' {
+		endOffset++
+	}
+	return append(append([]byte(nil), data[:lineStart]...), data[endOffset:]...), true, nil
+}
+
+func mappingKey(node *yaml.Node, name string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		if node.Content[index].Value == name {
+			return node.Content[index]
+		}
+	}
+	return nil
+}
+
+func setYAMLSourcePath(data []byte, root *yaml.Node, path []string, value *yaml.Node) ([]byte, bool, error) {
+	if len(path) == 0 || value == nil {
+		return data, false, nil
+	}
+	existing := yamlNodeAtPath(root, path)
+	if existing != nil && existing.Kind == yaml.ScalarNode && value.Kind == yaml.ScalarNode {
+		updated, ok, err := replaceYAMLScalarText(data, existing, value)
+		if err != nil || ok {
+			return updated, ok, err
+		}
+	}
+	if existing != nil {
+		updated, ok, err := removeYAMLSourcePath(data, root, path)
+		if err != nil || !ok {
+			return data, false, err
+		}
+		var document yaml.Node
+		updatedRoot := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		if yaml.Unmarshal(updated, &document) == nil && len(document.Content) > 0 {
+			updatedRoot = document.Content[0]
+		}
+		return appendYAMLSourcePath(updated, updatedRoot, path, value)
+	}
+	return appendYAMLSourcePath(data, root, path, value)
+}
+
+func appendYAMLSourcePath(data []byte, root *yaml.Node, path []string, value *yaml.Node) ([]byte, bool, error) {
+	for parentLength := len(path) - 1; parentLength >= 0; parentLength-- {
+		parent := yamlNodeAtPath(root, path[:parentLength])
+		if parent == nil || parent.Kind != yaml.MappingNode {
+			continue
+		}
+		nested := cloneYAMLNode(value)
+		for index := len(path) - 1; index > parentLength; index-- {
+			mapping := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			appendMappingValue(mapping, path[index], nested)
+			nested = mapping
+		}
+		updated, ok := appendYAMLSourceMappingEntry(data, root, path[:parentLength], path[parentLength], nested)
+		return updated, ok, nil
+	}
+	return data, false, nil
 }
 
 func isSecretConfigValue(path string, value *yaml.Node) bool {
@@ -3735,19 +4288,45 @@ func migrateConfigSecretsFromSources(cfg *ApplicationConfig) error {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
+		updated := original
+		root := document.Content[0]
+		requiresEncoding := false
 		for _, key := range keys {
-			removeYAMLPath(document.Content[0], files[path][key])
+			var ok bool
+			updated, ok, err = removeYAMLSourcePath(updated, root, files[path][key])
+			if err != nil {
+				return fmt.Errorf("cannot remove secret from %s: %w", path, err)
+			}
+			if !ok {
+				removeYAMLPath(root, files[path][key])
+				requiresEncoding = true
+				continue
+			}
+			if requiresEncoding {
+				removeYAMLPath(root, files[path][key])
+				continue
+			}
+			if err := yaml.Unmarshal(updated, &document); err != nil || len(document.Content) == 0 {
+				if err == nil {
+					err = fmt.Errorf("empty YAML document")
+				}
+				return fmt.Errorf("cannot remove secret from %s: %w", path, err)
+			}
+			root = document.Content[0]
 		}
-		var output strings.Builder
-		encoder := yaml.NewEncoder(&output)
-		encoder.SetIndent(2)
-		if err := encoder.Encode(document.Content[0]); err != nil {
-			return fmt.Errorf("encode secret source %s: %w", path, err)
+		if requiresEncoding {
+			var output strings.Builder
+			encoder := yaml.NewEncoder(&output)
+			encoder.SetIndent(2)
+			if err := encoder.Encode(root); err != nil {
+				return fmt.Errorf("encode secret source %s: %w", path, err)
+			}
+			if err := encoder.Close(); err != nil {
+				return fmt.Errorf("encode secret source %s: %w", path, err)
+			}
+			updated = []byte(output.String())
 		}
-		if err := encoder.Close(); err != nil {
-			return fmt.Errorf("encode secret source %s: %w", path, err)
-		}
-		if err := writePrivateConfigFile(path, []byte(output.String())); err != nil {
+		if err := writePrivateConfigFile(path, updated); err != nil {
 			return fmt.Errorf("cannot remove secrets from source %s: %w", path, err)
 		}
 		for _, key := range keys {

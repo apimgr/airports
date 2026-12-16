@@ -172,7 +172,7 @@ func TestConfigUpdateWritesBackToSupplyingDropIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropInPath := filepath.Join(dropInDir, "20-branding.yml")
-	dropInYAML := "# Managed branding\nbranding:\n  # Product title\n  title: Drop-in title\n"
+	dropInYAML := "# Managed branding\nbranding:\n  # Product title\n  title: Drop-in title   # keep this inline exactly\nweb:\n  ui:\n    theme: 'dark'  # preserve exact style\n"
 	if err := os.WriteFile(dropInPath, []byte(dropInYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,10 @@ func TestConfigUpdateWritesBackToSupplyingDropIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(dropInData), "# Managed branding") || !strings.Contains(string(dropInData), "# Product title") || !strings.Contains(string(dropInData), "title: Updated title") {
+	if !strings.Contains(string(dropInData), "# Managed branding") || !strings.Contains(string(dropInData), "# Product title") || !strings.Contains(string(dropInData), "title: Updated title   # keep this inline exactly") {
 		t.Fatalf("drop-in update did not preserve comments and update the source key:\n%s", dropInData)
+	}
+	if !strings.Contains(string(dropInData), "theme: 'dark'  # preserve exact style\n") {
+		t.Fatalf("drop-in update changed unrelated source bytes:\n%s", dropInData)
 	}
 }

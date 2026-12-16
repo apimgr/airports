@@ -22,7 +22,9 @@
 - Validate every effective config value on load; on invalid input, log one warning and use the next lower-priority value — server must still start
 - Accept the full truthy/falsy word set (yes/no, on/off, enable/disable, y/n, t/f, etc.), case-insensitive, via `config.ParseBool`/`config.IsTruthy`
 - Resolve mode as `--mode` CLI > `MODE` env > `server.mode` in `server.yml` > default `production`; resolve debug as `--debug` CLI > `DEBUG` env (truthy) > `--mode debug`/`MODE=debug` default-on behavior > default `false`
+- Treat a set-but-empty `DEBUG` as unset; a nonempty `DEBUG=false` or `--debug=false` overrides the debug-mode default, so `MODE=debug DEBUG=false` selects Debug mode with debug endpoints off.
 - Treat `MODE=debug`/`--mode debug` as the distinct `debug` mode with diagnostics on by default; an explicitly set `DEBUG` env or `--debug` flag overrides the debug flag without changing the selected mode
+- Keep the selected mode as one of `production`, `development`, or `debug`; debug mode behaves as development for application defaults, while the separate debug flag controls diagnostics and security checks stay enforced.
 - Keep debug endpoints (`/debug/pprof/*`, `/debug/vars`, `/debug/config`, `/debug/routes`, `/debug/cache`, `/debug/db`, `/debug/scheduler`) gated strictly behind the debug flag, never behind `development` mode alone
 - Sanitize any config dumped via `/debug/config` (redact secrets)
 - Resolve FQDN/proto/port/baseurl in reverse-proxy-preferred order, honoring proxy headers only from trusted peers; Tor requests are priority-0 and bypass the trust gate entirely

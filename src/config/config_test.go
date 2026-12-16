@@ -1106,7 +1106,7 @@ func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) 
 	resetGlobalState(t)
 	dir := newTestDir(t)
 	path := filepath.Join(dir, "server.yml")
-	original := []byte("server:\n  tor:\n    binary: /usr/bin/tor\n  notifications:\n    email:\n      smtp:\n        host: mail.example.test\n")
+	original := []byte("# keep this file header\nserver:\n  # preserve the active tor source\n  tor:\n    binary: /usr/bin/tor   # retain inline spacing\n  notifications:\n    email:\n      smtp:\n        host: 'mail.example.test' # retain source quoting\nweb:\n  ui:\n    theme: 'dark'  # keep unrelated bytes\n")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1124,13 +1124,202 @@ func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"tor:\n  binary: /usr/bin/tor", "smtp_host: mail.example.test"} {
+	for _, expected := range []string{"tor:\n  binary: /usr/bin/tor", "smtp_host: 'mail.example.test'"} {
 		if !strings.Contains(string(migrated), expected) {
 			t.Errorf("migrated config does not contain %q:\n%s", expected, migrated)
 		}
 	}
 	if strings.Contains(string(migrated), "notifications:") || strings.Contains(string(migrated), "smtp:\n") {
 		t.Errorf("legacy config keys remain after migration:\n%s", migrated)
+	}
+	for _, preserved := range []string{"# keep this file header\n", "theme: 'dark'  # keep unrelated bytes\n"} {
+		if !strings.Contains(string(migrated), preserved) {
+			t.Errorf("migration changed unrelated source bytes %q:\n%s", preserved, migrated)
+		}
+	}
+}
+
+func TestSecretHandoffPreservesUnrelatedSourceBytes(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	sourcePath := filepath.Join(dir, "server.yml")
+	original := []byte("# operator settings\nnotify:\n  email:\n    smtp_password: old-secret   # remove this credential\n    smtp_host: \"mail.example.test\"  # preserve exact style\nweb:\n  ui:\n    theme: 'dark'\n")
+	if err := os.WriteFile(sourcePath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("notify:\n  email:\n    smtp_password: old-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configSources["notify.email.smtp_password"] = configValueSource{
+		file:     sourcePath,
+		yamlPath: []string{"notify", "email", "smtp_password"},
+	}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Notifications.Email.SMTP.Password = "old-secret"
+	if err := migrateConfigSecretsFromSources(cfg); err != nil {
+		t.Fatalf("migrateConfigSecretsFromSources() error = %v", err)
+	}
+	saved, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "old-secret") {
+		t.Fatalf("source credential was not removed:\n%s", saved)
+	}
+	for _, preserved := range []string{"# operator settings\n", "smtp_host: \"mail.example.test\"  # preserve exact style\n", "theme: 'dark'\n"} {
+		if !strings.Contains(string(saved), preserved) {
+			t.Errorf("source bytes %q were not preserved:\n%s", preserved, saved)
+		}
+	}
+	backup, err := os.ReadFile(sourcePath + ".bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(backup) != string(original) {
+		t.Fatalf("source backup differs from original bytes:\n%s", backup)
+	}
+}
+
+func TestSecretHandoffFallbackRemovesAllSourceCredentials(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	sourcePath := filepath.Join(dir, "server.yml")
+	original := []byte("notify:\n  email: {\n    smtp_password: first-secret,\n    smtp_host: mail.example.test\n  }\nserver:\n  token: second-secret\n")
+	if err := os.WriteFile(sourcePath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configSources["notify.email.smtp_password"] = configValueSource{file: sourcePath, yamlPath: []string{"notify", "email", "smtp_password"}}
+	configSources["server.token"] = configValueSource{file: sourcePath, yamlPath: []string{"server", "token"}}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Notifications.Email.SMTP.Password = "first-secret"
+	cfg.Server.Token = "second-secret"
+	if err := migrateConfigSecretsFromSources(cfg); err != nil {
+		t.Fatalf("migrateConfigSecretsFromSources() error = %v", err)
+	}
+	saved, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "first-secret") || strings.Contains(string(saved), "second-secret") {
+		t.Fatalf("secret fallback left a credential in the source file:\n%s", saved)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(saved, &document); err != nil {
+		t.Fatalf("secret fallback produced invalid YAML: %v\n%s", err, saved)
+	}
+}
+
+func TestConfigSourceMapUpdatePreservesUntouchedBytes(t *testing.T) {
+	original := []byte("# keep this header\nbranding:\n  content:\n    footer:\n      format: html\n      body: old body\nweb:\n  ui:\n    theme: 'dark'  # keep exact style\n")
+	var document yaml.Node
+	if err := yaml.Unmarshal(original, &document); err != nil || len(document.Content) == 0 {
+		t.Fatalf("parse source YAML: %v", err)
+	}
+	var replacementDocument yaml.Node
+	if err := yaml.Unmarshal([]byte("format: md\nbody: new body\n"), &replacementDocument); err != nil || len(replacementDocument.Content) == 0 {
+		t.Fatalf("parse replacement YAML: %v", err)
+	}
+	updated, ok, err := setYAMLSourcePath(original, document.Content[0], []string{"branding", "content", "footer"}, replacementDocument.Content[0])
+	if err != nil || !ok {
+		t.Fatalf("setYAMLSourcePath() = %v, %v; want successful source update", ok, err)
+	}
+	if !strings.Contains(string(updated), "theme: 'dark'  # keep exact style\n") || !strings.Contains(string(updated), "# keep this header\n") {
+		t.Fatalf("map update changed unrelated source bytes:\n%s", updated)
+	}
+	var result yaml.Node
+	if err := yaml.Unmarshal(updated, &result); err != nil {
+		t.Fatalf("updated source is invalid YAML: %v\n%s", err, updated)
+	}
+}
+
+func TestConfigSourceRemovalClearsSourceAttribution(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(path, []byte("branding:\n  title: old title\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configSources["branding.title"] = configValueSource{file: path, yamlPath: []string{"branding", "title"}}
+	values := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if err := writeConfigSourceChanges(path, map[string][]string{"branding.title": {"branding", "title"}}, values); err != nil {
+		t.Fatalf("writeConfigSourceChanges() error = %v", err)
+	}
+	if _, exists := configSources["branding.title"]; exists {
+		t.Fatal("removed configuration value retained stale source attribution")
+	}
+}
+
+func TestConfigSourceFallbackKeepsLaterUpdates(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("values:\n  first: |\n    old text\n  second: old\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var valuesDocument yaml.Node
+	if err := yaml.Unmarshal([]byte("values:\n  first: |\n    new text\n  second: new\n"), &valuesDocument); err != nil {
+		t.Fatal(err)
+	}
+	changes := map[string][]string{
+		"values.first":  {"values", "first"},
+		"values.second": {"values", "second"},
+	}
+	if err := writeConfigSourceChanges(path, changes, valuesDocument.Content[0]); err != nil {
+		t.Fatalf("writeConfigSourceChanges() error = %v", err)
+	}
+	var saved yaml.Node
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(data, &saved); err != nil {
+		t.Fatalf("saved configuration is invalid YAML: %v", err)
+	}
+	for key, want := range map[string]string{"first": "new text\n", "second": "new"} {
+		got := mappingValue(mappingValue(saved.Content[0], "values"), key)
+		if got == nil || got.Value != want {
+			t.Errorf("saved values.%s = %v, want %q", key, got, want)
+		}
+	}
+}
+
+func TestMultilineFlowMappingSourceEditFallsBack(t *testing.T) {
+	original := []byte("settings: {\n  first: old,\n  second: keep\n}\n")
+	var document yaml.Node
+	if err := yaml.Unmarshal(original, &document); err != nil {
+		t.Fatal(err)
+	}
+	root := document.Content[0]
+	settings := mappingValue(root, "settings")
+	updated := cloneYAMLNode(settings)
+	removeMappingValue(updated, "first")
+	if _, ok := replaceYAMLNodeText(original, settings, updated); ok {
+		t.Fatal("multiline flow mapping edit should fall back to document encoding")
+	}
+}
+
+func TestConfigSourceScalarUpdatePreservesCRLF(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("branding:\r\n  title: old title\r\n  tagline: 'keep style'\r\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var valuesDocument yaml.Node
+	if err := yaml.Unmarshal([]byte("branding:\n  title: new title\n  tagline: 'keep style'\n"), &valuesDocument); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeConfigSourceChanges(path, map[string][]string{"branding.title": {"branding", "title"}}, valuesDocument.Content[0]); err != nil {
+		t.Fatalf("writeConfigSourceChanges() error = %v", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(saved, []byte("title: new title\r\n")) || !bytes.Contains(saved, []byte("tagline: 'keep style'\r\n")) {
+		t.Fatalf("scalar update did not preserve CRLF source bytes:\n%q", saved)
 	}
 }
 

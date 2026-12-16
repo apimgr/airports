@@ -667,48 +667,75 @@ effective configured requirements.
 
 ## Environment Variables
 
-The variables below are the ones the server actually reads (this list is
-not a generic "any config key maps to an env var" mapping).
+Environment variables use a closed list; a config key does not automatically
+create an environment override. Every-start values override file values and
+are never saved. Init-only values seed the files on the first run and are
+ignored after that. A `${NAME}` reference inside a config value is the
+documented exception and is resolved whenever configuration is loaded.
 
-| Env Var | Maps To |
-|---------|---------|
-| `MODE` | `server.mode` |
-| `PORT` | `server.port` |
-| `LISTEN` | `server.address` |
-| `CONFIG_DIR` | `paths.config_dir` |
-| `DATA_DIR` | `paths.data_dir` |
-| `LOG_DIR` | `paths.log_dir` |
-| `CACHE_DIR` | `paths.cache_dir` |
-| `BACKUP_DIR` | `paths.backup_dir` |
-| `DATABASE_DIR` | SQLite database directory (overrides the OS-default `paths.db_dir`) |
-| `DATABASE_DRIVER` | First-run database driver when `DATABASE_URL` does not select one |
-| `DATABASE_URL` | First-run database connection; its URL scheme selects the driver |
-| `DB_TYPE`, `DB_HOST`, `DB_TOKEN` | First-run separate database settings when `DATABASE_URL` is unset; `DB_TOKEN` is saved in `secrets.yml` and used only for libSQL |
-| `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Ignored with one warning because no supported database driver uses these fields |
-| `CACHE_URL` | First-run cache connection; its URL scheme selects the cache type (`unix://` selects Valkey over a Unix socket) |
-| `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | First-run separate cache settings when `CACHE_URL` is unset; `CACHE_PASSWORD` is saved in `secrets.yml` |
-| `AIRPORTS_OUTPUT_COLOR` | Terminal color setting for each binary (`auto` or a truthy/falsey value such as `on`/`off`) |
-| `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji setting for each binary (`yes`/`true` or `no`/`false`) |
-| `I2P_ENABLED` | First-run seed for `i2p.enabled`; later starts use the saved config (use `--i2p` for a per-start override) |
-| `PID_FILE` | `paths.pid_file` |
-| `DEBUG` | (independent toggle for pprof/verbose logs) |
-| `NO_COLOR` | (disables ANSI color in CLI/log output) |
-| `DOMAIN` | `server.fqdn` (comma-separated list, first entry wins; highest-priority override) |
-| `HOSTNAME` | Operating-system/container hostname fallback for URL generation, after `os.Hostname()`; not an operator override |
-| `TZ` | Process/server timezone (IANA name, e.g. `America/New_York`); also the fallback when `scheduler.timezone` is unset |
-| `SMTP_HOST` | `notify.email.smtp.host` |
-| `SMTP_PORT` | `notify.email.smtp.port` |
-| `SMTP_USERNAME` | `notify.email.smtp.username` |
-| `SMTP_PASSWORD` | `notify.email.smtp.password` |
-| `SMTP_TLS` | `notify.email.smtp.tls` |
-| `SMTP_FROM_NAME` | `notify.email.from.name` |
-| `SMTP_FROM_EMAIL` | `notify.email.from.email` |
+### Every-Start Variables
 
-`LOG_LEVEL` and `ENABLE_TOR` are intentionally **not** implemented: AI.md's
-canonical env var table (PART 8 "Environment Variables") does not list
-`LOG_LEVEL` at all (log level comes from `log.level` only), and
-PART 31 states explicitly "No `ENABLE_TOR` flag needed" — Tor auto-enables
-whenever the `tor` binary is present.
+| Variable | Behavior |
+|----------|----------|
+| `NO_COLOR` | Disables ANSI color when set and non-empty |
+| `TERM` | `dumb` disables color and terminal controls and forces CLI mode |
+| `DOMAIN` | Highest-priority FQDN override |
+| `HOSTNAME` | OS/container hostname fallback after `os.Hostname()`; not an operator override |
+| `PORT` | Listener port; `--port` takes precedence, then `PORT`, then `server.port` |
+| `LISTEN` | Listener address; `--address` takes precedence, then `LISTEN`, then `server.address` |
+| `MODE` | Selects `production`, `development`, or explicit `debug` mode |
+| `DEBUG` | Per-run debug flag; `--debug` wins, and `MODE=debug` defaults it on |
+| `PID_FILE` | PID file path; `--pid` takes precedence; not stored as a config key |
+| `TZ` | Process timezone; defaults to `America/New_York` |
+| `AIRPORTS_OUTPUT_COLOR` | Terminal color for each binary (`auto` or a truthy/falsy value) |
+| `AIRPORTS_OUTPUT_EMOJI` | Terminal emoji output for each binary |
+
+`DEBUG` set to an empty string counts as unset. `MODE=debug DEBUG=false` selects
+debug mode with debug endpoints disabled. Debug endpoints also require the
+operator Bearer token; the debug flag never bypasses authentication or other
+security checks.
+
+### Directory Variables (Every Startup)
+
+| Variable | Flag | Behavior |
+|----------|------|----------|
+| `CONFIG_DIR` | `--config` | Locates `server.yml`; there is no `config.dir` override |
+| `DATA_DIR` | `--data` | Data directory |
+| `LOG_DIR` | `--log` | Log directory |
+| `DATABASE_DIR` | None | SQLite database directory; there is no config key |
+| `BACKUP_DIR` | `--backup` | Backup directory |
+| `CACHE_DIR` | `--cache` | Cache directory |
+
+For directory settings with a config key, precedence is flag, environment,
+config key, then platform default. `DATABASE_DIR` overrides the SQLite
+directory (`{data_dir}/db` by default); a configured `db.url` takes precedence
+over the default SQLite file path.
+
+### Command-Scoped Variables
+
+| Variable | Read by | Behavior |
+|----------|---------|----------|
+| `AIRPORTS_BACKUP_PASSWORD` | `--maintenance restore`, `--maintenance backup test` | Archive password; never logged |
+| `AIRPORTS_BACKUP_PASSWORD_NEW` | `--maintenance restore` | New scheduled-backup password required by an encrypted restore; never logged |
+| `AIRPORTS_UPDATE_ATTEMPT` | Re-executed update candidate only | Internal updater marker, not an operator setting |
+
+### Init-Only Variables (First Run)
+
+| Variable | Seeds |
+|----------|-------|
+| `APPLICATION_NAME`, `APPLICATION_TAGLINE` | `branding.title`, `branding.tagline` |
+| `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_TOKEN` | Separate database settings when `DATABASE_URL` is unset; credentials go to `secrets.yml` |
+| `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE` |
+| `DATABASE_URL` | Database connection; credential-bearing URLs are saved to `secrets.yml` |
+| `CACHE_URL` | Cache connection; credential-bearing URLs are saved to `secrets.yml` |
+| `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | Separate cache settings when `CACHE_URL` is unset; password goes to `secrets.yml` |
+| `I2P_ENABLED` | `i2p.enabled` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | `notify.email.smtp_host`, `.smtp_port`, `.smtp_username`, `.smtp_tls` |
+| `SMTP_PASSWORD` | `notify.email.smtp_password` in `secrets.yml` |
+| `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | `notify.email.from_name`, `.from_email` |
+
+Init-only values have no effect after the first run; change the saved config
+files instead. SMTP autodetection remains enabled when `SMTP_HOST` is unset.
 
 ## No `.env` Files
 

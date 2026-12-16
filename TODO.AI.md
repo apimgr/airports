@@ -2,8 +2,8 @@
 
 ## Remaining work from AI.md PARTS 0–6
 
-- [ ] Complete byte-preserving configuration source edits. Source tracking, atomic private writes, comments, key order, and read-only refusal are implemented; untouched YAML spacing and quoting can still change during re-encoding.
-- [ ] Implement the complete AI.md PART 5 legacy-key migration table in place, including byte-for-byte `.bak` files, conflict handling, read-only fallback, and migration health warnings.
-- [ ] Complete the PART 5 secret hand-off with byte-preserving source edits. Credentials are persisted to `secrets.yml` before source backup/removal, but the source is currently re-encoded.
-- [ ] Refresh the `.claude/rules/*.md` files required by AI.md PART 0 and verify each rule file against its mapped spec section.
-- [ ] Finish the `docs/configuration.md` PART 5 audit. The merge precedence, write-back, migration, secret hand-off, permission, and reload rules are documented; reconcile the remaining key-specific operator details and environment-variable entries against the full spec.
+- [ ] Finish byte-preserving configuration edits for every supported YAML shape. Scalar and map updates, migration renames/removals, and secret removals now preserve untouched bytes; a whole-document encoder fallback remains for unsupported or unlocatable source paths.
+- [ ] Complete the AI.md PART 5 legacy-key migration table against the runtime config model. Metrics aliases and flat DNS credential aliases cannot be enabled safely until the model supports the spec's canonical metrics-token and DNS-credential shapes; DNS provider conflicts, encrypted DNS credential migration, legacy database-secret imports, malformed/unknown migration cases, and migration health reporting also remain incomplete.
+- [ ] Finish the PART 5 secret hand-off fallback behavior. Credentials are written to `secrets.yml` before source backups/removal, exact source backups are tested, and ordinary removals preserve unrelated bytes; unsupported or unlocatable source paths can still reach whole-document re-encoding.
+- [ ] Refresh and verify the PART 0 mapped `.claude/rules/*.md` files for PARTS 0–6. `config-rules.md` now covers the explicit `MODE=debug`/`DEBUG=false` behavior; audit the AI, project, and configuration summaries against their complete mapped sections.
+- [ ] Finish the `docs/configuration.md` PART 5 audit. Merge precedence, write-back, migration, secret hand-off, permission, reload, and environment-variable classes are documented; reconcile the remaining key-specific operator details against the full spec.
