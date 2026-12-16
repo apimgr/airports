@@ -1871,6 +1871,37 @@ func TestConfigSourceUnsupportedReplacementLeavesSourceUntouched(t *testing.T) {
 	}
 }
 
+func TestConfigSourceScalarToSequencePreservesCommentsAndUntouchedBytes(t *testing.T) {
+	original := []byte("# retain header\nvalues:\n  items: old # retain key comment\nafter: 'keep style'\n")
+	var before, after yaml.Node
+	if err := yaml.Unmarshal(original, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte("values:\n  items:\n    - first\n    - second\nafter: keep style\n"), &after); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok, err := rewriteYAMLSourceDiff(original, before.Content[0], after.Content[0])
+	if err != nil {
+		t.Fatalf("rewriteYAMLSourceDiff() error = %v", err)
+	}
+	if !ok {
+		t.Fatal("scalar-to-sequence source edit was not supported")
+	}
+	for _, preserved := range []string{"# retain header\n", "items:  # retain key comment\n", "after: 'keep style'\n"} {
+		if !bytes.Contains(saved, []byte(preserved)) {
+			t.Errorf("source bytes %q were not preserved:\n%s", preserved, saved)
+		}
+	}
+	var result yaml.Node
+	if err := yaml.Unmarshal(saved, &result); err != nil {
+		t.Fatalf("source edit produced invalid YAML: %v\n%s", err, saved)
+	}
+	items := mappingValue(mappingValue(result.Content[0], "values"), "items")
+	if items == nil || items.Kind != yaml.SequenceNode || len(items.Content) != 2 || items.Content[0].Value != "first" || items.Content[1].Value != "second" {
+		t.Fatalf("saved values.items = %v, want the two replacement sequence entries", items)
+	}
+}
+
 func TestConfigSourceBlockScalarUpdatePreservesUntouchedBytes(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
