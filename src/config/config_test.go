@@ -1245,6 +1245,34 @@ func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) 
 	}
 }
 
+func TestMalformedLegacyHTTPSPortIsRemovedAfterExactBackup(t *testing.T) {
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  port: 8080\n  https_port: invalid\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrated := migrateLegacyConfigYAML(path, original)
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read migration backup: %v", err)
+	}
+	if !bytes.Equal(backup, original) {
+		t.Fatalf("migration backup differs from original bytes:\n%s", backup)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(migrated, &document); err != nil || len(document.Content) == 0 {
+		t.Fatalf("parse migrated legacy HTTPS port: %v\n%s", err, migrated)
+	}
+	root := document.Content[0]
+	if yamlNodeAtPath(root, []string{"server", "https_port"}) != nil {
+		t.Fatalf("malformed legacy HTTPS port remains after its backup was written:\n%s", migrated)
+	}
+	if port := yamlNodeAtPath(root, []string{"server", "port"}); port == nil || port.Value != "8080" {
+		t.Fatalf("server.port = %v, want the original HTTP port 8080", port)
+	}
+}
+
 func TestLegacyDeepConfigPathTailJoinsWithUnderscores(t *testing.T) {
 	original := []byte("server:\n  web:\n    cache:\n      static:\n        max:\n          age: 30\n")
 	migrated := migrateLegacyConfigYAML("server.yml", original)
