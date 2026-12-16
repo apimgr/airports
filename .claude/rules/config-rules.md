@@ -41,6 +41,8 @@
 - Treat configured trusted-proxy listen addresses as trusted only when they are in the same IPv4 `/24` or IPv6 `/64`; do not broaden trust to the entire private range by inference.
 - Use SafePath validation with lowercase `[a-z0-9_-]` for configured path/base identifiers; use SafeResourcePath for filenames that preserve case and dots, with traversal and containment checks.
 - Never put secrets, contact details, ciphertext, or full security report bodies in webhook payloads; security webhooks receive summaries only.
+- Give every scheduler task exactly `enabled`, `schedule`, `retry_on_fail`, `retry_delay`, and `timeout`; `timeout` defaults to `1h`, limits the run, and determines a lease of twice the timeout with a 10-minute minimum (PART 18).
+- Persist scheduler locks atomically; a live lock prevents a second server or CLI run, while a stale run is marked `interrupted` and retried without incrementing failures.
 
 - Before the first `server.yml` read or child-process start, enforce `0700` directories/`0600` files recursively on the private config/data trees, including `tor/site`; repair wrong permissions and reject symlinks.
 - Read the `DATABASE_DIR` runtime override on every startup and use it for the SQLite database directory.
@@ -69,5 +71,6 @@
 | Cache config | `cache.type`: none/memory (default)/valkey/redis; `url` takes precedence over host/port/password fields |
 | Privacy/consent | GDPR/CCPA cookie banner config under `privacy.*`; non-essential categories stay off until the visitor consents; essential cookies always on; policy version defaults to `1` and is recorded in consent audit events |
 | Request limits | `limit.{max_body_size,read_timeout,write_timeout,idle_timeout}`; defaults 10MB/30s/30s/120s |
+| Scheduler task keys | Exactly `enabled`, `schedule`, `retry_on_fail`, `retry_delay`, and `timeout`; default timeout `1h`, lock lease twice timeout with a 10-minute minimum |
 
 For complete details, see AI.md PART 5, PART 6, PART 12.

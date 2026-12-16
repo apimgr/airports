@@ -22,6 +22,11 @@
 - Embed third-party datasets only with publisher, retrieval/version, checksum, license, and transformation provenance.
 - Keep the fixed directory exceptions `src/paths/` and `src/server/metrics/` when implementing the mandated project layout.
 - Keep Windows user-mode runtime paths under the user's profile; system-mode private paths under ProgramData receive only the service, SYSTEM, and Administrators ACL.
+- Review the exact license and integration obligations before adding dependencies; attribution alone does not satisfy GPL-family distribution obligations.
+- Resolve `{project_name}` and `{project_org}` in this order: `IDEA.md` project variables, Git remote, then directory path. Never infer a rename from the repository slug once IDEA.md defines the value.
+- Keep `{internal_name}` stable after first setup; change it only for an explicitly directed repository/org rename or a fork's first setup.
+- Keep OS-specific data, cache, logs, backups, PID, SSL and security paths consistent with PART 4; user mode must use the user's profile and never write privileged paths.
+- Preserve required license notices and attribution in `LICENSE.md`; for BSD-3-Clause include the non-endorsement clause, and include an Apache NOTICE when the dependency supplies one.
 
 ## Key Rules Summary
 
@@ -38,5 +43,8 @@
 | Fixed directory exceptions | `src/paths/` and `src/server/metrics/` are retained as explicitly specified directory locations |
 | Required root files | `AI.md`, `IDEA.md`, `README.md`, `LICENSE.md`, `CLAUDE.md`, `.gitignore`, `release.txt` |
 | Team AI configuration | `.claude/rules/`, `.claude/memory/`, `.claude/CLAUDE.md`, `.cursor/rules/`, and `.windsurf/rules/` are committed; personal overrides, credentials, cache, and lock files are gitignored |
+| Variable resolution | IDEA.md project variables > Git remote > directory path; `{internal_name}` remains stable after first setup |
+| Dependency licensing | Review license plus integration/distribution terms; third-party notices belong in `LICENSE.md` |
+| Windows private paths | User-mode data stays in the profile; ProgramData private state permits only service, SYSTEM, and Administrators |
 
 For complete details, see AI.md PART 2, PART 3, PART 4.

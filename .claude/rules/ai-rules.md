@@ -32,6 +32,10 @@
 
 - During an explicit audit, walk every AI.md PART line by line before forming compliance findings; fix verified gaps directly and use `AUDIT.AI.md` only when more than five issues were found.
 - Keep all 13 `.claude/rules/*.md` files current whenever AI.md is newer, following PART 0's file-to-PART mapping and required section order.
+- Treat `AI.md` as read-only implementation authority; update `IDEA.md` only when project behavior or business logic changes.
+- Work through each applicable PART in order, including its cross-references, and finish the current task before starting unrelated work.
+- If a required behavior is unclear or conflicts with another spec section, isolate that decision and ask; continue independent work.
+- Remove each resolved `TODO.AI.md` item in the same commit that implements it; preserve unfinished items.
 - Store assistant-wide COMMIT/NEVER/MUST memory in the assistant's session memory only; do not duplicate it in project `.claude/memory/`, which is reserved for project-specific discoveries.
 - Record only verified defects in AI.md itself in the parent template inbox; project implementation tasks belong in `TODO.AI.md`.
 
