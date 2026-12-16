@@ -173,7 +173,6 @@ func DefaultApplicationConfig() *ApplicationConfig {
 			Metrics: MetricsConfig{
 				Enabled:         true,
 				IncludeSystem:   true,
-				Auth:            MetricsAuthConfig{Tokens: MetricsTokensConfig{}},
 				Root:            MetricsRootConfig{Enabled: true},
 				IncludeRuntime:  true,
 				Loki:            MetricsLokiConfig{MaxEntries: 1000, MaxAge: "1h"},

@@ -606,10 +606,11 @@ backup, restore, retention, and recovery operations.
 
 ## Metrics
 
-Metrics are internal operational endpoints. Each service has an independent
-bearer token, generated into `secrets.yml` when missing. Keep authentication
-enabled on public networks; `allow_unauthenticated` is intended only behind a
-firewall.
+Metrics are internal operational endpoints. Prometheus, Grafana, and Loki pull
+bearer tokens are generated into `secrets.yml` when missing. Loki push tokens,
+usernames, and passwords are credentials issued by the remote Loki service and
+must be set by the operator. Keep authentication enabled on public networks;
+`allow_unauthenticated` is intended only behind a firewall.
 
 ```yaml
 metrics:

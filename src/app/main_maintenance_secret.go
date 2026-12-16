@@ -103,11 +103,11 @@ func rotateMetricsServiceToken(cfg *config.ApplicationConfig, configDir, logsDir
 	}
 	switch service {
 	case "prometheus":
-		cfg.Server.Metrics.Auth.Tokens.Prometheus = token
+		cfg.Server.Metrics.Prometheus.Token = token
 	case "grafana":
-		cfg.Server.Metrics.Auth.Tokens.Grafana = token
+		cfg.Server.Metrics.Grafana.Token = token
 	case "loki":
-		cfg.Server.Metrics.Auth.Tokens.Loki = token
+		cfg.Server.Metrics.Loki.Token.Pull = token
 	default:
 		return errors.New("unsupported metrics service")
 	}

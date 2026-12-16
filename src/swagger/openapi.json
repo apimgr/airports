@@ -4292,14 +4292,14 @@
         ]
       }
     },
-    "/server/preferences/tokens/{id}": {
+    "/server/preferences/tokens/{token_id}": {
       "delete": {
         "description": "Operation generated from the routes active on this server.",
-        "operationId": "deleteServerPreferencesTokensId",
+        "operationId": "deleteServerPreferencesTokensTokenId",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "token_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -4319,18 +4319,18 @@
             "BearerAuth": []
           }
         ],
-        "summary": "DELETE /server/preferences/tokens/{id}",
+        "summary": "DELETE /server/preferences/tokens/{token_id}",
         "tags": [
           "server"
         ]
       },
       "patch": {
         "description": "Operation generated from the routes active on this server.",
-        "operationId": "patchServerPreferencesTokensId",
+        "operationId": "patchServerPreferencesTokensTokenId",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "token_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -4361,20 +4361,20 @@
             "BearerAuth": []
           }
         ],
-        "summary": "PATCH /server/preferences/tokens/{id}",
+        "summary": "PATCH /server/preferences/tokens/{token_id}",
         "tags": [
           "server"
         ]
       }
     },
-    "/server/preferences/tokens/{id}/reveal": {
+    "/server/preferences/tokens/{token_id}/reveal": {
       "post": {
         "description": "Operation generated from the routes active on this server.",
-        "operationId": "postServerPreferencesTokensIdReveal",
+        "operationId": "postServerPreferencesTokensTokenIdReveal",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "token_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -4405,20 +4405,20 @@
             "BearerAuth": []
           }
         ],
-        "summary": "POST /server/preferences/tokens/{id}/reveal",
+        "summary": "POST /server/preferences/tokens/{token_id}/reveal",
         "tags": [
           "server"
         ]
       }
     },
-    "/server/preferences/tokens/{id}/rotate": {
+    "/server/preferences/tokens/{token_id}/rotate": {
       "post": {
         "description": "Operation generated from the routes active on this server.",
-        "operationId": "postServerPreferencesTokensIdRotate",
+        "operationId": "postServerPreferencesTokensTokenIdRotate",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "token_id",
             "required": true,
             "schema": {
               "type": "string"
@@ -4449,7 +4449,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "POST /server/preferences/tokens/{id}/rotate",
+        "summary": "POST /server/preferences/tokens/{token_id}/rotate",
         "tags": [
           "server"
         ]

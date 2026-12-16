@@ -1753,7 +1753,7 @@ func (s *Server) handleOwnerTokenLinkedActionAPI(w http.ResponseWriter, r *http.
 		s.ownerTokenForbidden(w, r)
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id := chi.URLParam(r, "token_id")
 	if !validOwnerTokenID(id) {
 		s.ownerTokenBadInput(w, r)
 		return
@@ -2186,7 +2186,7 @@ func (s *Server) handleOwnerTokenLinkedActionWeb(w http.ResponseWriter, r *http.
 		return
 	}
 	s.setOwnerCookie(w, r, primary)
-	id := chi.URLParam(r, "id")
+	id := chi.URLParam(r, "token_id")
 	if !validOwnerTokenID(id) {
 		s.renderErrorPage(w, r, http.StatusBadRequest)
 		return

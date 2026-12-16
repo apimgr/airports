@@ -18,6 +18,23 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
+func TestMetricsServiceTokenReadsCanonicalConfigPaths(t *testing.T) {
+	cfg := config.MetricsConfig{
+		Prometheus: config.MetricsTokenConfig{Token: "prometheus-token"},
+		Grafana:    config.MetricsTokenConfig{Token: "grafana-token"},
+		Loki:       config.MetricsLokiConfig{Token: config.MetricsLokiTokenConfig{Pull: "loki-pull-token", Push: "loki-push-token"}},
+	}
+	for service, want := range map[string]string{
+		"prometheus": "prometheus-token",
+		"grafana":    "grafana-token",
+		"loki":       "loki-pull-token",
+	} {
+		if got := metricsServiceToken(cfg, service); got != want {
+			t.Errorf("metricsServiceToken(%q) = %q, want %q", service, got, want)
+		}
+	}
+}
+
 func TestContactBlockedMetricUsesReasonLabel(t *testing.T) {
 	m := newMetrics(config.MetricsConfig{}, buildInfo{}, time.Now(), "")
 	m.recordContactBlocked("markup")

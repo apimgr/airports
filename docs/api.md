@@ -494,10 +494,10 @@ POST /api/{api_version}/server/preferences/tokens/primary/reveal
 POST /api/{api_version}/server/preferences/tokens/primary/rotate
 DELETE /api/{api_version}/server/preferences/tokens/primary
 POST /api/{api_version}/server/preferences/tokens
-POST /api/{api_version}/server/preferences/tokens/{id}/reveal
-POST /api/{api_version}/server/preferences/tokens/{id}/rotate
-PATCH /api/{api_version}/server/preferences/tokens/{id}
-DELETE /api/{api_version}/server/preferences/tokens/{id}
+POST /api/{api_version}/server/preferences/tokens/{token_id}/reveal
+POST /api/{api_version}/server/preferences/tokens/{token_id}/rotate
+PATCH /api/{api_version}/server/preferences/tokens/{token_id}
+DELETE /api/{api_version}/server/preferences/tokens/{token_id}
 GET /api/{api_version}/server/help/mcp
 GET /api/{api_version}/server/security
 GET /api/{api_version}/server/security/policy

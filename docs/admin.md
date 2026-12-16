@@ -170,8 +170,10 @@ requires explicit confirmation.
 
 Metrics are internal operational endpoints. Restrict them to the monitoring network
 with a firewall or reverse-proxy rule; do not expose `/metrics` or `/server/metrics`
-publicly. Each service uses its own bearer token, generated into `secrets.yml` at
-startup when missing. Rotate one with
+publicly. Prometheus, Grafana, and Loki pull use independent bearer tokens,
+generated into `secrets.yml` at startup when missing. Loki push credentials are
+issued by the remote service and must be set by the operator. Rotate a generated
+token with
 `airports --maintenance secret rotate metrics.{prometheus|grafana|loki}`; the
 replacement is written to `secrets.yml` and is not printed. Send the token in
 `Authorization: Bearer <token>`; query-string tokens are not accepted.

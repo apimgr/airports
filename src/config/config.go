@@ -855,13 +855,16 @@ type GeoIPConfig struct {
 
 // MetricsConfig contains metrics settings
 type MetricsConfig struct {
-	Enabled        bool              `yaml:"enabled"`        // Enable metrics
-	IncludeSystem  bool              `yaml:"include_system"` // Include system metrics
-	Auth           MetricsAuthConfig `yaml:"auth"`
-	Root           MetricsRootConfig `yaml:"root"`
-	IncludeRuntime bool              `yaml:"include_runtime"`
-	Loki           MetricsLokiConfig `yaml:"loki"`
-	Token          string            `yaml:"token,omitempty"`
+	// Enabled controls the metrics endpoint.
+	Enabled bool `yaml:"enabled"`
+	// IncludeSystem controls system metrics collection.
+	IncludeSystem        bool               `yaml:"include_system"`
+	AllowUnauthenticated bool               `yaml:"allow_unauthenticated"`
+	Prometheus           MetricsTokenConfig `yaml:"prometheus"`
+	Grafana              MetricsTokenConfig `yaml:"grafana"`
+	Root                 MetricsRootConfig  `yaml:"root"`
+	IncludeRuntime       bool               `yaml:"include_runtime"`
+	Loki                 MetricsLokiConfig  `yaml:"loki"`
 	// DurationBuckets overrides the histogram buckets (seconds) used for
 	// *_http_request_duration_seconds per AI.md PART 20 "Configuration".
 	DurationBuckets []float64 `yaml:"duration_buckets"`
@@ -876,21 +879,27 @@ type MetricsRootConfig struct {
 }
 
 type MetricsLokiConfig struct {
-	MaxEntries int    `yaml:"max_entries"`
-	MaxAge     string `yaml:"max_age"`
+	Enabled     bool                   `yaml:"enabled"`
+	URL         string                 `yaml:"url"`
+	Debug       bool                   `yaml:"debug"`
+	Tenant      string                 `yaml:"tenant"`
+	Username    string                 `yaml:"username"`
+	Password    string                 `yaml:"password"`
+	Environment string                 `yaml:"environment"`
+	Token       MetricsLokiTokenConfig `yaml:"token"`
+	MaxEntries  int                    `yaml:"max_entries"`
+	MaxAge      string                 `yaml:"max_age"`
 }
 
-// MetricsAuthConfig controls access to each metrics service.
-type MetricsAuthConfig struct {
-	AllowUnauthenticated bool                `yaml:"allow_unauthenticated"`
-	Tokens               MetricsTokensConfig `yaml:"tokens"`
+// MetricsTokenConfig stores one service's bearer token.
+type MetricsTokenConfig struct {
+	Token string `yaml:"token"`
 }
 
-// MetricsTokensConfig stores independent bearer tokens for metrics services.
-type MetricsTokensConfig struct {
-	Prometheus string `yaml:"prometheus"`
-	Grafana    string `yaml:"grafana"`
-	Loki       string `yaml:"loki"`
+// MetricsLokiTokenConfig stores independent push and pull tokens.
+type MetricsLokiTokenConfig struct {
+	Push string `yaml:"push"`
+	Pull string `yaml:"pull"`
 }
 
 // LoggingConfig contains logging settings
@@ -1482,11 +1491,6 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	}
 	if cfg.Server.Update.Branch != originalUpdateBranch {
 		configNeedsPersist = true
-	}
-	if cfg.Server.Metrics.Token != "" && cfg.Server.Metrics.Auth.Tokens.Prometheus == "" {
-		cfg.Server.Metrics.Auth.Tokens.Prometheus = cfg.Server.Metrics.Token
-		cfg.Server.Metrics.Token = ""
-		needsPersist = true
 	}
 	if legacyCVEKey != "" {
 		needsPersist = true
@@ -2112,7 +2116,44 @@ func migrateLegacyConfigPaths(root *yaml.Node) {
 	migrateLegacyBranding(root)
 	migrateLegacyPages(root)
 	migrateLegacyHTTPSPort(root)
+	migrateLegacyMetrics(root)
 	migrateLegacyRemovedKeys(root)
+}
+
+func migrateLegacyMetrics(root *yaml.Node) {
+	if token := yamlNodeAtPath(root, []string{"metrics", "loki", "token"}); token != nil && token.Kind == yaml.ScalarNode {
+		loki := ensureMappingValue(mappingValue(root, "metrics"), "loki")
+		legacyToken := cloneYAMLNode(token)
+		removeMappingValue(loki, "token")
+		pushPull := ensureMappingValue(loki, "token")
+		if mappingValue(pushPull, "push") == nil {
+			appendMappingValue(pushPull, "push", legacyToken)
+		}
+	}
+	for _, move := range []struct{ from, to []string }{
+		{[]string{"metrics", "token"}, []string{"metrics", "prometheus", "token"}},
+		{[]string{"metrics", "auth", "allow_unauthenticated"}, []string{"metrics", "allow_unauthenticated"}},
+		{[]string{"metrics", "auth", "tokens", "prometheus"}, []string{"metrics", "prometheus", "token"}},
+		{[]string{"metrics", "auth", "tokens", "grafana"}, []string{"metrics", "grafana", "token"}},
+		{[]string{"metrics", "auth", "tokens", "loki"}, []string{"metrics", "loki", "token", "pull"}},
+		{[]string{"log", "loki", "push_url"}, []string{"metrics", "loki", "url"}},
+		{[]string{"log", "loki", "tenant_id"}, []string{"metrics", "loki", "tenant"}},
+		{[]string{"log", "loki", "auth_bearer_token"}, []string{"metrics", "loki", "token", "push"}},
+	} {
+		moveLegacyYAMLPath(root, move.from, move.to)
+	}
+	if tokens := yamlNodeAtPath(root, []string{"metrics", "auth", "tokens"}); tokens != nil && tokens.Kind == yaml.MappingNode && len(tokens.Content) == 0 {
+		removeYAMLPath(root, []string{"metrics", "auth", "tokens"})
+	}
+	if auth := yamlNodeAtPath(root, []string{"metrics", "auth"}); auth != nil && auth.Kind == yaml.MappingNode && len(auth.Content) == 0 {
+		removeYAMLPath(root, []string{"metrics", "auth"})
+	}
+	if loki := yamlNodeAtPath(root, []string{"log", "loki"}); loki != nil && loki.Kind == yaml.MappingNode && len(loki.Content) == 0 {
+		removeYAMLPath(root, []string{"log", "loki"})
+	}
+	if logging := mappingValue(root, "log"); logging != nil && logging.Kind == yaml.MappingNode && len(logging.Content) == 0 {
+		removeMappingValue(root, "log")
+	}
 }
 
 func moveLegacyYAMLPath(root *yaml.Node, from, to []string) {
@@ -3448,28 +3489,28 @@ func validOperatorToken(token string) bool {
 
 func ensureMetricsTokens(cfg *ApplicationConfig) (bool, error) {
 	changed := false
-	if cfg.Server.Metrics.Auth.Tokens.Prometheus == "" {
+	if cfg.Server.Metrics.Prometheus.Token == "" {
 		token, err := randomBase62Token("mtr_")
 		if err != nil {
 			return changed, fmt.Errorf("generate prometheus metrics token: %w", err)
 		}
-		cfg.Server.Metrics.Auth.Tokens.Prometheus = token
+		cfg.Server.Metrics.Prometheus.Token = token
 		changed = true
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Grafana == "" {
+	if cfg.Server.Metrics.Grafana.Token == "" {
 		token, err := randomBase62Token("mtr_")
 		if err != nil {
 			return changed, fmt.Errorf("generate grafana metrics token: %w", err)
 		}
-		cfg.Server.Metrics.Auth.Tokens.Grafana = token
+		cfg.Server.Metrics.Grafana.Token = token
 		changed = true
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Loki == "" {
+	if cfg.Server.Metrics.Loki.Token.Pull == "" {
 		token, err := randomBase62Token("mtr_")
 		if err != nil {
 			return changed, fmt.Errorf("generate loki metrics token: %w", err)
 		}
-		cfg.Server.Metrics.Auth.Tokens.Loki = token
+		cfg.Server.Metrics.Loki.Token.Pull = token
 		changed = true
 	}
 	return changed, nil
@@ -3477,14 +3518,14 @@ func ensureMetricsTokens(cfg *ApplicationConfig) (bool, error) {
 
 func missingMetricsTokenPaths(cfg *ApplicationConfig) []string {
 	missing := make([]string, 0, 3)
-	if cfg.Server.Metrics.Auth.Tokens.Prometheus == "" {
-		missing = append(missing, "server.metrics.auth.tokens.prometheus")
+	if cfg.Server.Metrics.Prometheus.Token == "" {
+		missing = append(missing, "metrics.prometheus.token")
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Grafana == "" {
-		missing = append(missing, "server.metrics.auth.tokens.grafana")
+	if cfg.Server.Metrics.Grafana.Token == "" {
+		missing = append(missing, "metrics.grafana.token")
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Loki == "" {
-		missing = append(missing, "server.metrics.auth.tokens.loki")
+	if cfg.Server.Metrics.Loki.Token.Pull == "" {
+		missing = append(missing, "metrics.loki.token.pull")
 	}
 	return missing
 }
@@ -3682,17 +3723,23 @@ func GetSanitizedApplicationConfig() *ApplicationConfig {
 	if cfg.Server.Pages.Contact.CaptchaSecretKey != "" {
 		cfg.Server.Pages.Contact.CaptchaSecretKey = redactedValue
 	}
-	if cfg.Server.Metrics.Token != "" {
-		cfg.Server.Metrics.Token = redactedValue
+	if cfg.Server.Metrics.Prometheus.Token != "" {
+		cfg.Server.Metrics.Prometheus.Token = redactedValue
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Prometheus != "" {
-		cfg.Server.Metrics.Auth.Tokens.Prometheus = redactedValue
+	if cfg.Server.Metrics.Grafana.Token != "" {
+		cfg.Server.Metrics.Grafana.Token = redactedValue
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Grafana != "" {
-		cfg.Server.Metrics.Auth.Tokens.Grafana = redactedValue
+	if cfg.Server.Metrics.Loki.Token.Pull != "" {
+		cfg.Server.Metrics.Loki.Token.Pull = redactedValue
 	}
-	if cfg.Server.Metrics.Auth.Tokens.Loki != "" {
-		cfg.Server.Metrics.Auth.Tokens.Loki = redactedValue
+	if cfg.Server.Metrics.Loki.Token.Push != "" {
+		cfg.Server.Metrics.Loki.Token.Push = redactedValue
+	}
+	if cfg.Server.Metrics.Loki.Username != "" {
+		cfg.Server.Metrics.Loki.Username = redactedValue
+	}
+	if cfg.Server.Metrics.Loki.Password != "" {
+		cfg.Server.Metrics.Loki.Password = redactedValue
 	}
 	redactContactWebhooks(&cfg.Server.Contact)
 	return &cfg
@@ -3865,7 +3912,9 @@ func isSecretConfigPath(path string) bool {
 		"db.password", "db.token", "page.contact.captcha_secret_key",
 		"ssl.letsencrypt.dns_credentials", "data.cve.api_key", "backup.encryption.password",
 		"metrics.prometheus.token", "metrics.grafana.token", "metrics.loki.token.pull",
-		"metrics.loki.token.push", "metrics.loki.username", "metrics.loki.password":
+		"metrics.loki.token.push", "metrics.loki.username", "metrics.loki.password",
+		"metrics.auth.tokens.prometheus", "metrics.auth.tokens.grafana",
+		"metrics.auth.tokens.loki", "log.loki.auth_bearer_token":
 		return true
 	}
 	return strings.HasPrefix(path, "contact.admin.webhooks_") ||
@@ -4605,8 +4654,11 @@ func generateConfigYAMLWithBranding(cfg *ApplicationConfig, includeBranding bool
 	configCopy.Server.CVE.APIKey = ""
 	configCopy.Data.CVE.APIKey = ""
 	configCopy.Server.Backup.EncryptionPassword = ""
-	configCopy.Server.Metrics.Token = ""
-	configCopy.Server.Metrics.Auth.Tokens = MetricsTokensConfig{}
+	configCopy.Server.Metrics.Prometheus.Token = ""
+	configCopy.Server.Metrics.Grafana.Token = ""
+	configCopy.Server.Metrics.Loki.Token = MetricsLokiTokenConfig{}
+	configCopy.Server.Metrics.Loki.Username = ""
+	configCopy.Server.Metrics.Loki.Password = ""
 	configCopy.Server.Contact.Admin.Webhooks = nil
 	configCopy.Server.Contact.Security.Webhooks = nil
 	configCopy.Server.Contact.Abuse.Webhooks = nil
@@ -4896,19 +4948,27 @@ server:
     enabled: %t
     # Include CPU, memory, disk metrics
     include_system: %t
-    # Metrics authentication is mandatory unless the server is firewalled.
+    allow_unauthenticated: %t
     root:
       enabled: %t
-    auth:
-      allow_unauthenticated: %t
-      tokens:
-        prometheus: "%s"
-        grafana: "%s"
-        loki: "%s"
+    prometheus:
+      token: "%s"
+    grafana:
+      token: "%s"
     include_runtime: %t
     loki:
+      enabled: %t
+      url: %q
+      debug: %t
+      tenant: %q
+      username: %q
+      password: %q
+      environment: %q
+      token:
+        push: %q
+        pull: %q
       max_entries: %d
-      max_age: "%s"
+      max_age: %q
     # Histogram buckets for request duration (seconds)
     duration_buckets: %s
     # Histogram buckets for request size (bytes)
@@ -5316,12 +5376,20 @@ data:
 		cfg.Server.GeoIP.TorBehavior,
 		cfg.Server.Metrics.Enabled,
 		cfg.Server.Metrics.IncludeSystem,
+		cfg.Server.Metrics.AllowUnauthenticated,
 		cfg.Server.Metrics.Root.Enabled,
-		cfg.Server.Metrics.Auth.AllowUnauthenticated,
-		cfg.Server.Metrics.Auth.Tokens.Prometheus,
-		cfg.Server.Metrics.Auth.Tokens.Grafana,
-		cfg.Server.Metrics.Auth.Tokens.Loki,
+		cfg.Server.Metrics.Prometheus.Token,
+		cfg.Server.Metrics.Grafana.Token,
 		cfg.Server.Metrics.IncludeRuntime,
+		cfg.Server.Metrics.Loki.Enabled,
+		cfg.Server.Metrics.Loki.URL,
+		cfg.Server.Metrics.Loki.Debug,
+		cfg.Server.Metrics.Loki.Tenant,
+		cfg.Server.Metrics.Loki.Username,
+		cfg.Server.Metrics.Loki.Password,
+		cfg.Server.Metrics.Loki.Environment,
+		cfg.Server.Metrics.Loki.Token.Push,
+		cfg.Server.Metrics.Loki.Token.Pull,
 		cfg.Server.Metrics.Loki.MaxEntries,
 		cfg.Server.Metrics.Loki.MaxAge,
 		formatFloatSlice(cfg.Server.Metrics.DurationBuckets),
@@ -5671,9 +5739,18 @@ func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
 		return false, fmt.Errorf("failed to parse YAML: %w", err)
 	}
 	if len(sourceDocument.Content) > 0 {
-		warnNonSecretSecretKeys(sourceDocument.Content[0], nil, path)
+		root := sourceDocument.Content[0]
+		warnNonSecretSecretKeys(root, nil, path)
+		migrateLegacyMetrics(root)
+		if server := mappingValue(root, "server"); server != nil {
+			migrateLegacyMetrics(server)
+		}
 	}
-	data, err := normalizeConfigYAMLData(sourceData)
+	data, err := yaml.Marshal(&sourceDocument)
+	if err != nil {
+		return false, fmt.Errorf("failed to encode migrated secrets file: %w", err)
+	}
+	data, err = normalizeConfigYAMLData(data)
 	if err != nil {
 		return false, fmt.Errorf("failed to normalize secrets file: %w", err)
 	}
@@ -5831,9 +5908,12 @@ func secretConfigValues(cfg *ApplicationConfig) map[string]interface{} {
 		{"server.ssl.letsencrypt.dns_credentials", cfg.Server.SSL.LetsEncrypt.DNSCredentials},
 		{"data.cve.api_key", cfg.Data.CVE.APIKey},
 		{"server.backup.encryption_password", cfg.Server.Backup.EncryptionPassword},
-		{"server.metrics.auth.tokens.prometheus", cfg.Server.Metrics.Auth.Tokens.Prometheus},
-		{"server.metrics.auth.tokens.grafana", cfg.Server.Metrics.Auth.Tokens.Grafana},
-		{"server.metrics.auth.tokens.loki", cfg.Server.Metrics.Auth.Tokens.Loki},
+		{"metrics.prometheus.token", cfg.Server.Metrics.Prometheus.Token},
+		{"metrics.grafana.token", cfg.Server.Metrics.Grafana.Token},
+		{"metrics.loki.token.pull", cfg.Server.Metrics.Loki.Token.Pull},
+		{"metrics.loki.token.push", cfg.Server.Metrics.Loki.Token.Push},
+		{"metrics.loki.username", cfg.Server.Metrics.Loki.Username},
+		{"metrics.loki.password", cfg.Server.Metrics.Loki.Password},
 	}
 	for _, entry := range values {
 		if valueIsSet(entry.value) {
@@ -5944,6 +6024,9 @@ func filterSecretValues(value interface{}, prefix string) map[string]interface{}
 }
 
 func secretPathAllowed(path string) bool {
+	if strings.HasPrefix(path, "server.metrics.") {
+		path = strings.TrimPrefix(path, "server.")
+	}
 	switch path {
 	case "server.token",
 		"server.security.encryption_key",
@@ -5955,9 +6038,12 @@ func secretPathAllowed(path string) bool {
 		"server.ssl.letsencrypt.dns_credentials",
 		"data.cve.api_key",
 		"server.backup.encryption_password",
-		"server.metrics.auth.tokens.prometheus",
-		"server.metrics.auth.tokens.grafana",
-		"server.metrics.auth.tokens.loki":
+		"metrics.prometheus.token",
+		"metrics.grafana.token",
+		"metrics.loki.token.pull",
+		"metrics.loki.token.push",
+		"metrics.loki.username",
+		"metrics.loki.password":
 		return true
 	}
 	return strings.HasPrefix(path, "server.contact.admin.webhooks.") ||

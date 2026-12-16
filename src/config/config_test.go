@@ -316,6 +316,16 @@ func TestLoadGeneratesAndPersistsWebhookSigningSecret(t *testing.T) {
 	if !strings.Contains(string(secrets), "generic_secret") || !strings.Contains(string(secrets), secret) || !strings.Contains(string(secrets), endpoint) {
 		t.Fatalf("secrets.yml does not contain the webhook URL and signing key")
 	}
+	var secretDocument yaml.Node
+	if err := yaml.Unmarshal(secrets, &secretDocument); err != nil || len(secretDocument.Content) == 0 {
+		t.Fatalf("parse generated secrets.yml: %v", err)
+	}
+	secretRoot := secretDocument.Content[0]
+	for _, secretPath := range [][]string{{"metrics", "prometheus", "token"}, {"metrics", "grafana", "token"}, {"metrics", "loki", "token", "pull"}} {
+		if value := yamlNodeAtPath(secretRoot, secretPath); value == nil || value.Value == "" {
+			t.Errorf("generated metrics secret %s is absent or empty", strings.Join(secretPath, "."))
+		}
+	}
 	serverYAML, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read server.yml: %v", err)
@@ -331,6 +341,11 @@ func TestLoadGeneratesAndPersistsWebhookSigningSecret(t *testing.T) {
 	}
 	if second.Server.Contact.Abuse.Webhooks["generic_secret"] != secret {
 		t.Fatal("webhook signing secret changed during reload")
+	}
+	if second.Server.Metrics.Prometheus.Token != first.Server.Metrics.Prometheus.Token ||
+		second.Server.Metrics.Grafana.Token != first.Server.Metrics.Grafana.Token ||
+		second.Server.Metrics.Loki.Token.Pull != first.Server.Metrics.Loki.Token.Pull {
+		t.Fatal("metrics secrets changed during reload")
 	}
 	if second.Server.Contact.ResolveWebhook("abuse", "generic") != endpoint || second.Server.Contact.ResolveWebhookSigningSecret("abuse", "generic") != secret {
 		t.Fatal("webhook URL and signing secret did not resolve as a pair")
@@ -1220,6 +1235,113 @@ func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) 
 	for _, preserved := range []string{"# keep this file header\n", "theme: 'dark'  # keep unrelated bytes\n"} {
 		if !strings.Contains(string(migrated), preserved) {
 			t.Errorf("migration changed unrelated source bytes %q:\n%s", preserved, migrated)
+		}
+	}
+}
+
+func TestLegacyMetricsAliasesMigrateToCanonicalServicePaths(t *testing.T) {
+	original := []byte("server:\n  metrics:\n    prometheus:\n      token: canonical-prometheus\n    auth:\n      allow_unauthenticated: true\n      tokens:\n        prometheus: prom-legacy\n        grafana: graf-legacy\n        loki: loki-pull-legacy\n    loki:\n      token: loki-push-legacy\nlogs:\n  loki:\n    push_url: https://logs.example.test/api/v1/push\n    tenant_id: tenant-legacy\n    auth_bearer_token: duplicate-push\n")
+	migrated := migrateLegacyConfigYAML("server.yml", original)
+	var document yaml.Node
+	if err := yaml.Unmarshal(migrated, &document); err != nil {
+		t.Fatalf("parse migrated metrics config: %v\n%s", err, migrated)
+	}
+	root := document.Content[0]
+	metrics := mappingValue(root, "metrics")
+	for _, entry := range []struct {
+		path []string
+		want string
+	}{
+		{[]string{"prometheus", "token"}, "canonical-prometheus"},
+		{[]string{"grafana", "token"}, "graf-legacy"},
+		{[]string{"loki", "token", "pull"}, "loki-pull-legacy"},
+		{[]string{"loki", "token", "push"}, "loki-push-legacy"},
+		{[]string{"loki", "url"}, "https://logs.example.test/api/v1/push"},
+		{[]string{"loki", "tenant"}, "tenant-legacy"},
+	} {
+		value := yamlNodeAtPath(metrics, entry.path)
+		if value == nil || value.Value != entry.want {
+			t.Errorf("migrated metrics.%s = %v, want %q\n%s", strings.Join(entry.path, "."), value, entry.want, migrated)
+		}
+	}
+	if value := yamlNodeAtPath(metrics, []string{"allow_unauthenticated"}); value == nil || value.Value != "true" {
+		t.Errorf("migrated metrics.allow_unauthenticated = %v, want true", value)
+	}
+	if strings.Contains(string(migrated), "auth_bearer_token") || strings.Contains(string(migrated), "prometheus: prom-legacy") {
+		t.Fatalf("legacy metrics aliases remain after migration:\n%s", migrated)
+	}
+	normalizeConfigNodeToRuntime(root)
+	var cfg ApplicationConfig
+	if err := root.Decode(&cfg); err != nil {
+		t.Fatalf("decode canonical metrics config: %v\n%s", err, migrated)
+	}
+	if cfg.Server.Metrics.Prometheus.Token != "canonical-prometheus" || cfg.Server.Metrics.Grafana.Token != "graf-legacy" ||
+		cfg.Server.Metrics.Loki.Token.Pull != "loki-pull-legacy" || cfg.Server.Metrics.Loki.Token.Push != "loki-push-legacy" ||
+		cfg.Server.Metrics.Loki.URL != "https://logs.example.test/api/v1/push" || cfg.Server.Metrics.Loki.Tenant != "tenant-legacy" {
+		t.Fatalf("decoded migrated metrics config = %+v", cfg.Server.Metrics)
+	}
+}
+
+func TestLegacyMetricsTokensMoveToSecretsAtCanonicalPaths(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  metrics:\n    auth:\n      tokens:\n        prometheus: prometheus-legacy-secret\nlogs:\n  loki:\n    auth_bearer_token: loki-legacy-secret\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatalf("write legacy metrics config: %v", err)
+	}
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("load legacy metrics config: %v", err)
+	}
+	if cfg.Server.Metrics.Prometheus.Token != "prometheus-legacy-secret" || cfg.Server.Metrics.Loki.Token.Push != "loki-legacy-secret" {
+		t.Fatalf("loaded canonical metrics secrets = %+v", cfg.Server.Metrics)
+	}
+	migrated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read migrated server.yml: %v", err)
+	}
+	for _, secret := range []string{"prometheus-legacy-secret", "loki-legacy-secret"} {
+		if strings.Contains(string(migrated), secret) {
+			t.Errorf("server.yml retains migrated metrics credential %q", secret)
+		}
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read exact migration backup: %v", err)
+	}
+	wantBackup := migrateLegacyConfigYAML(filepath.Join(dir, "migration-preview.yml"), original)
+	if !bytes.Equal(backup, wantBackup) {
+		t.Fatal("legacy metrics migration backup differs from the bytes before secret hand-off")
+	}
+	legacySecretsPath := filepath.Join(dir, "legacy-secrets.yml")
+	if err := os.WriteFile(legacySecretsPath, []byte("metrics:\n  auth:\n    tokens:\n      prometheus: legacy-secret-from-secrets\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var legacySecrets ApplicationConfig
+	loaded, err := loadSecrets(legacySecretsPath, &legacySecrets)
+	if err != nil || !loaded || legacySecrets.Server.Metrics.Prometheus.Token != "legacy-secret-from-secrets" {
+		t.Fatalf("legacy metrics secret was not migrated in memory: loaded=%t token=%q err=%v", loaded, legacySecrets.Server.Metrics.Prometheus.Token, err)
+	}
+	secretData, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read canonical secrets.yml: %v", err)
+	}
+	var secretDocument yaml.Node
+	if err := yaml.Unmarshal(secretData, &secretDocument); err != nil || len(secretDocument.Content) == 0 {
+		t.Fatalf("parse canonical secrets.yml: %v", err)
+	}
+	secretRoot := secretDocument.Content[0]
+	for _, entry := range []struct {
+		path []string
+		want string
+	}{
+		{[]string{"metrics", "prometheus", "token"}, "prometheus-legacy-secret"},
+		{[]string{"metrics", "loki", "token", "push"}, "loki-legacy-secret"},
+	} {
+		value := yamlNodeAtPath(secretRoot, entry.path)
+		if value == nil || value.Value != entry.want {
+			t.Errorf("secrets.yml %s = %v, want configured credential", strings.Join(entry.path, "."), value)
 		}
 	}
 }
@@ -2136,7 +2258,9 @@ func TestSanitizedRedactsSMTPPassword(t *testing.T) {
 	cfg.Server.Notifications.Email.SMTP.Password = "s3cret"
 	cfg.Server.Pages.Contact.CaptchaSecretKey = "captcha-secret"
 	cfg.Server.Token = "operator-token"
-	cfg.Server.Metrics.Auth.Tokens = MetricsTokensConfig{Prometheus: "prom-token", Grafana: "graf-token", Loki: "loki-token"}
+	cfg.Server.Metrics.Prometheus.Token = "prom-token"
+	cfg.Server.Metrics.Grafana.Token = "graf-token"
+	cfg.Server.Metrics.Loki.Token.Pull = "loki-token"
 	mu.Lock()
 	current = cfg
 	mu.Unlock()
@@ -2150,15 +2274,15 @@ func TestSanitizedRedactsSMTPPassword(t *testing.T) {
 		t.Errorf("Sanitized contact CAPTCHA secret = %q, want redacted", sanitized.Server.Pages.Contact.CaptchaSecretKey)
 	}
 	if sanitized.Server.Token != redactedValue ||
-		sanitized.Server.Metrics.Auth.Tokens.Prometheus != redactedValue ||
-		sanitized.Server.Metrics.Auth.Tokens.Grafana != redactedValue ||
-		sanitized.Server.Metrics.Auth.Tokens.Loki != redactedValue {
-		t.Errorf("GetSanitizedApplicationConfig() leaked an operator or metrics token: %+v", sanitized.Server.Metrics.Auth.Tokens)
+		sanitized.Server.Metrics.Prometheus.Token != redactedValue ||
+		sanitized.Server.Metrics.Grafana.Token != redactedValue ||
+		sanitized.Server.Metrics.Loki.Token.Pull != redactedValue {
+		t.Error("GetSanitizedApplicationConfig() leaked an operator or metrics token")
 	}
 	if cfg.Server.Notifications.Email.SMTP.Password != "s3cret" || cfg.Server.Pages.Contact.CaptchaSecretKey != "captcha-secret" {
 		t.Error("GetSanitizedApplicationConfig() must not mutate the original config's password")
 	}
-	if cfg.Server.Token != "operator-token" || cfg.Server.Metrics.Auth.Tokens.Prometheus != "prom-token" {
+	if cfg.Server.Token != "operator-token" || cfg.Server.Metrics.Prometheus.Token != "prom-token" {
 		t.Error("GetSanitizedApplicationConfig() must not mutate the original config's tokens")
 	}
 }
@@ -2208,10 +2332,17 @@ func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 	cfg.CLI.BinaryDownload.RequireAuth = true
 	cfg.Server.Update.CLIMinVersion = "1.2.3"
 	cfg.Server.Metrics.Root.Enabled = false
-	cfg.Server.Metrics.Auth.AllowUnauthenticated = true
-	cfg.Server.Metrics.Auth.Tokens = MetricsTokensConfig{Prometheus: "prom-token", Grafana: "graf-token", Loki: "loki-token"}
+	cfg.Server.Metrics.AllowUnauthenticated = true
+	cfg.Server.Metrics.Prometheus.Token = "prom-token"
+	cfg.Server.Metrics.Grafana.Token = "graf-token"
+	cfg.Server.Metrics.Loki.Token.Pull = "loki-token"
 	cfg.Server.Metrics.IncludeRuntime = false
-	cfg.Server.Metrics.Loki = MetricsLokiConfig{MaxEntries: 47, MaxAge: "15m"}
+	cfg.Server.Metrics.Loki = MetricsLokiConfig{
+		Enabled: true, URL: "https://logs.example.test/api/v1/push", Debug: true,
+		Tenant: "example-tenant", Username: "loki-user", Password: "loki-password",
+		Environment: "test", Token: MetricsLokiTokenConfig{Push: "push-token", Pull: "loki-token"},
+		MaxEntries: 47, MaxAge: "15m",
+	}
 	cfg.Server.Scheduler.Tasks.GeoIPUpdate.Schedule = "0 2 * * 0"
 
 	generatedYAML := generateConfigYAML(cfg)
@@ -2260,6 +2391,15 @@ func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 	}
 	if strings.Contains(generatedYAML, "prom-token") || strings.Contains(generatedYAML, "graf-token") || strings.Contains(generatedYAML, "loki-token") {
 		t.Error("generated server.yml contains metrics secrets")
+	}
+	metricsNode := mappingValue(generatedDocument.Content[0], "metrics")
+	if metricsNode == nil || mappingValue(metricsNode, "auth") != nil {
+		t.Fatalf("generated metrics config does not use canonical service keys:\n%s", generatedYAML)
+	}
+	for _, path := range [][]string{{"prometheus", "token"}, {"grafana", "token"}, {"loki", "token", "push"}, {"loki", "token", "pull"}} {
+		if value := yamlNodeAtPath(metricsNode, path); value == nil || value.Value != "" {
+			t.Errorf("generated metrics.%s = %v, want an empty secret value", strings.Join(path, "."), value)
+		}
 	}
 }
 

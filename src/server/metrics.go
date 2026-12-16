@@ -776,19 +776,16 @@ func grafanaMetricsDashboard() map[string]interface{} {
 func metricsServiceToken(cfg config.MetricsConfig, service string) string {
 	switch service {
 	case "grafana":
-		return cfg.Auth.Tokens.Grafana
+		return cfg.Grafana.Token
 	case "loki":
-		return cfg.Auth.Tokens.Loki
+		return cfg.Loki.Token.Pull
 	default:
 		return metricsPrometheusToken(cfg)
 	}
 }
 
 func metricsPrometheusToken(cfg config.MetricsConfig) string {
-	if cfg.Auth.Tokens.Prometheus != "" {
-		return cfg.Auth.Tokens.Prometheus
-	}
-	return cfg.Token
+	return cfg.Prometheus.Token
 }
 
 // metricsAuthMiddleware requires a service token unless the operator has

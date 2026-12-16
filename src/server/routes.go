@@ -21,7 +21,7 @@ func (s *Server) setupRouter() {
 	registerMetrics := func(_ chi.Router, path, service string) {
 		metricsHandler := metricsAuthMiddleware(
 			metricsServiceToken(s.config.Server.Metrics, service),
-			s.config.Server.Metrics.Auth.AllowUnauthenticated,
+			s.config.Server.Metrics.AllowUnauthenticated,
 			s.metrics,
 			s.metrics.serviceHandler(service),
 		)
@@ -156,10 +156,10 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	r.Post("/server/preferences/token/rotate", s.handleOwnerTokenPrimaryRotateWeb)
 	r.Post("/server/preferences/token/revoke", s.handleOwnerTokenPrimaryRevokeWeb)
 	r.Post("/server/preferences/tokens", s.handleOwnerTokenCreateLinkedWeb)
-	r.Post("/server/preferences/tokens/{id}/reveal", s.handleOwnerTokenLinkedActionWeb)
-	r.Post("/server/preferences/tokens/{id}/rotate", s.handleOwnerTokenLinkedActionWeb)
-	r.Post("/server/preferences/tokens/{id}/update", s.handleOwnerTokenLinkedActionWeb)
-	r.Post("/server/preferences/tokens/{id}/revoke", s.handleOwnerTokenLinkedActionWeb)
+	r.Post("/server/preferences/tokens/{token_id}/reveal", s.handleOwnerTokenLinkedActionWeb)
+	r.Post("/server/preferences/tokens/{token_id}/rotate", s.handleOwnerTokenLinkedActionWeb)
+	r.Post("/server/preferences/tokens/{token_id}/update", s.handleOwnerTokenLinkedActionWeb)
+	r.Post("/server/preferences/tokens/{token_id}/revoke", s.handleOwnerTokenLinkedActionWeb)
 	r.Get("/server/dpo", s.handleServerDPO)
 	r.Get("/server/terms", s.handleServerTerms)
 	r.Get("/server/contact", s.handleServerContact)
@@ -271,10 +271,10 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	registerVersioned(http.MethodPost, "/server/preferences/tokens/primary/rotate", "owner", s.handleOwnerTokenPrimaryRotateAPI)
 	registerVersioned(http.MethodDelete, "/server/preferences/tokens/primary", "owner", s.handleOwnerTokenPrimaryRevokeAPI)
 	registerVersioned(http.MethodPost, "/server/preferences/tokens", "owner", s.handleOwnerTokenCreateLinkedAPI)
-	registerVersioned(http.MethodPost, "/server/preferences/tokens/{id}/reveal", "owner", s.handleOwnerTokenLinkedActionAPI)
-	registerVersioned(http.MethodPost, "/server/preferences/tokens/{id}/rotate", "owner", s.handleOwnerTokenLinkedActionAPI)
-	registerVersioned(http.MethodPatch, "/server/preferences/tokens/{id}", "owner", s.handleOwnerTokenLinkedActionAPI)
-	registerVersioned(http.MethodDelete, "/server/preferences/tokens/{id}", "owner", s.handleOwnerTokenLinkedActionAPI)
+	registerVersioned(http.MethodPost, "/server/preferences/tokens/{token_id}/reveal", "owner", s.handleOwnerTokenLinkedActionAPI)
+	registerVersioned(http.MethodPost, "/server/preferences/tokens/{token_id}/rotate", "owner", s.handleOwnerTokenLinkedActionAPI)
+	registerVersioned(http.MethodPatch, "/server/preferences/tokens/{token_id}", "owner", s.handleOwnerTokenLinkedActionAPI)
+	registerVersioned(http.MethodDelete, "/server/preferences/tokens/{token_id}", "owner", s.handleOwnerTokenLinkedActionAPI)
 	registerVersioned(http.MethodGet, "/server/dpo", "none", s.handleServerDPOAPI)
 	registerVersioned(http.MethodGet, "/server/terms", "none", s.handleServerTermsAPI)
 	registerVersioned(http.MethodGet, "/server/contact", "none", s.handleServerContactAPI)
