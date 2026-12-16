@@ -738,6 +738,9 @@ func buildHealthResponse(s *Server) HealthResponse {
 	if s.config.Server.SecretsUnreadable {
 		response.DegradedReasons = append(response.DegradedReasons, "secrets_unreadable")
 	}
+	if s.config.Server.ConfigConflict {
+		response.DegradedReasons = append(response.DegradedReasons, "config_conflict")
+	}
 	if len(response.DegradedReasons) > 0 && (response.Status == "healthy" || response.Status == "restart_required") {
 		response.Status = "degraded"
 	}
@@ -956,7 +959,7 @@ func humanFeatureStatus(lang, status, hostname string) string {
 }
 
 func humanDegradedReason(lang, reason string) string {
-	key := "health.degraded_reason_" + reason
+	key := "health.degraded_reasons." + reason
 	label := i18n.TranslateText(lang, key)
 	if label == key {
 		return reason

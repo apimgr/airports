@@ -25,7 +25,7 @@
 - Treat a set-but-empty `DEBUG` as unset; a nonempty `DEBUG=false` or `--debug=false` overrides the debug-mode default, so `MODE=debug DEBUG=false` selects Debug mode with debug endpoints off.
 - Treat `MODE=debug`/`--mode debug` as the distinct `debug` mode with diagnostics on by default; an explicitly set `DEBUG` env or `--debug` flag overrides the debug flag without changing the selected mode
 - Keep the selected mode as one of `production`, `development`, or `debug`; debug mode behaves as development for application defaults, while the separate debug flag controls diagnostics and security checks stay enforced.
-- Keep debug endpoints (`/debug/pprof/*`, `/debug/vars`, `/debug/config`, `/debug/routes`, `/debug/cache`, `/debug/db`, `/debug/scheduler`) gated strictly behind the debug flag, never behind `development` mode alone
+- Keep debug endpoints (`/debug/pprof/*`, `/debug/vars`, `/debug/config`, `/debug/routes`, `/debug/cache`, `/debug/db`, `/debug/scheduler`, `/debug/memory`, `/debug/goroutines`) gated strictly behind the debug flag, never behind `development` mode alone
 - Sanitize any config dumped via `/debug/config` (redact secrets)
 - Resolve FQDN/proto/port/baseurl in reverse-proxy-preferred order, honoring proxy headers only from trusted peers; Tor requests are priority-0 and bypass the trust gate entirely
 - Keep operator configuration in `server.yml`, byte-sorted `server.d/` drop-ins, and `secrets.yml`; `server.yml` may hold any setting, the server never splits settings or creates drop-ins, and the database holds resource state rather than operator-editable configuration

@@ -41,6 +41,9 @@ func resetGlobalState(t *testing.T) {
 	configPath = ""
 	configSources = make(map[string]configValueSource)
 	persistedConfig = nil
+	configConflict = false
+	configConflictWarningLogged = false
+	configMigrationBackupNeeded = false
 	mu.Unlock()
 	t.Cleanup(func() {
 		mu.Lock()
@@ -48,6 +51,9 @@ func resetGlobalState(t *testing.T) {
 		configPath = ""
 		configSources = make(map[string]configValueSource)
 		persistedConfig = nil
+		configConflict = false
+		configConflictWarningLogged = false
+		configMigrationBackupNeeded = false
 		mu.Unlock()
 	})
 }
@@ -1239,6 +1245,27 @@ func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) 
 	}
 }
 
+func TestLegacyDeepConfigPathTailJoinsWithUnderscores(t *testing.T) {
+	original := []byte("server:\n  web:\n    cache:\n      static:\n        max:\n          age: 30\n")
+	migrated := migrateLegacyConfigYAML("server.yml", original)
+	var document yaml.Node
+	if err := yaml.Unmarshal(migrated, &document); err != nil || len(document.Content) == 0 {
+		t.Fatalf("parse migrated deep config path: %v\n%s", err, migrated)
+	}
+	value := yamlNodeAtPath(document.Content[0], []string{"web", "cache", "static", "max_age"})
+	if value == nil || value.Value != "30" {
+		t.Fatalf("migrated web.cache.static.max_age = %v, want 30\n%s", value, migrated)
+	}
+	if yamlNodeAtPath(document.Content[0], []string{"web", "cache", "static", "max", "age"}) != nil {
+		t.Fatalf("deep legacy path remains after migration:\n%s", migrated)
+	}
+	canonical := []byte("web:\n  cache:\n    static:\n      max:\n        age: 30\n")
+	unchanged := migrateLegacyConfigYAML("server.yml", canonical)
+	if !bytes.Equal(unchanged, canonical) {
+		t.Fatalf("canonical top-level deep path was rewritten:\n%s", unchanged)
+	}
+}
+
 func TestLegacyMetricsAliasesMigrateToCanonicalServicePaths(t *testing.T) {
 	original := []byte("server:\n  metrics:\n    prometheus:\n      token: canonical-prometheus\n    auth:\n      allow_unauthenticated: true\n      tokens:\n        prometheus: prom-legacy\n        grafana: graf-legacy\n        loki: loki-pull-legacy\n    loki:\n      token: loki-push-legacy\nlogs:\n  loki:\n    push_url: https://logs.example.test/api/v1/push\n    tenant_id: tenant-legacy\n    auth_bearer_token: duplicate-push\n")
 	migrated := migrateLegacyConfigYAML("server.yml", original)
@@ -1279,6 +1306,57 @@ func TestLegacyMetricsAliasesMigrateToCanonicalServicePaths(t *testing.T) {
 		cfg.Server.Metrics.Loki.Token.Pull != "loki-pull-legacy" || cfg.Server.Metrics.Loki.Token.Push != "loki-push-legacy" ||
 		cfg.Server.Metrics.Loki.URL != "https://logs.example.test/api/v1/push" || cfg.Server.Metrics.Loki.Tenant != "tenant-legacy" {
 		t.Fatalf("decoded migrated metrics config = %+v", cfg.Server.Metrics)
+	}
+}
+
+func TestConflictingLegacyDNSProviderAliasesDegradeConfiguration(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  ssl:\n    dns01:\n      provider: cloudflare\n    letsencrypt:\n      provider: route53\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("load conflicting legacy DNS provider aliases: %v", err)
+	}
+	if !cfg.Server.ConfigConflict {
+		t.Fatal("conflicting DNS provider aliases did not mark configuration conflict")
+	}
+	if cfg.Server.SSL.LetsEncrypt.DNSProvider != "" {
+		t.Errorf("ambiguous DNS provider = %q, want unset", cfg.Server.SSL.LetsEncrypt.DNSProvider)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{"provider: cloudflare", "provider: route53"} {
+		if !strings.Contains(string(data), alias) {
+			t.Errorf("conflicting source alias %q was not preserved:\n%s", alias, data)
+		}
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read preserved conflict backup: %v", err)
+	}
+	if !bytes.Equal(backup, original) {
+		t.Fatalf("conflicting aliases were not preserved in an exact backup:\n%s", backup)
+	}
+}
+
+func TestMalformedLegacyDNSProviderAliasesArePreserved(t *testing.T) {
+	original := []byte("ssl:\n  dns01:\n    provider: { name: cloudflare }\n  letsencrypt:\n    provider: { name: cloudflare }\n")
+	migrated := migrateLegacyConfigYAML("server.yml", original)
+	if !bytes.Equal(migrated, original) {
+		t.Fatalf("malformed provider aliases were rewritten instead of preserved:\n%s", migrated)
+	}
+	root := rootBeforeMigration(migrated)
+	for _, path := range [][]string{{"ssl", "dns01", "provider"}, {"ssl", "letsencrypt", "provider"}} {
+		value := yamlNodeAtPath(root, path)
+		if value == nil || value.Kind != yaml.MappingNode {
+			t.Errorf("malformed alias %s was not retained as a mapping: %v", strings.Join(path, "."), value)
+		}
 	}
 }
 

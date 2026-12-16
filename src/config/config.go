@@ -82,6 +82,7 @@ type OutputConfig struct {
 type ServerSettings struct {
 	SecretsUnreadable    bool   `yaml:"-"`
 	OperatorTokenInvalid bool   `yaml:"-"`
+	ConfigConflict       bool   `yaml:"-"`
 	Port                 string `yaml:"port"`    // Single port (HTTP) or dual (8090,64453)
 	FQDN                 string `yaml:"fqdn"`    // Fully qualified domain name
 	Address              string `yaml:"address"` // Listen address
@@ -1330,13 +1331,16 @@ type UpdateConfig struct {
 }
 
 var (
-	current               *ApplicationConfig
-	mu                    sync.RWMutex
-	configPath            string
-	configSources         = make(map[string]configValueSource)
-	persistedConfig       *ApplicationConfig
-	errInvalidSecretsFile = errors.New("invalid secrets configuration")
-	envReferencePattern   = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
+	current                     *ApplicationConfig
+	mu                          sync.RWMutex
+	configPath                  string
+	configSources               = make(map[string]configValueSource)
+	persistedConfig             *ApplicationConfig
+	configConflict              bool
+	configConflictWarningLogged bool
+	configMigrationBackupNeeded bool
+	errInvalidSecretsFile       = errors.New("invalid secrets configuration")
+	envReferencePattern         = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 )
 
 type configValueSource struct {
@@ -1358,6 +1362,8 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	}
 	configSources = make(map[string]configValueSource)
 	persistedConfig = nil
+	configConflict = false
+	configConflictWarningLogged = false
 	configPath = path
 	if err := secureConfigDirectory(filepath.Dir(path)); err != nil {
 		return nil, err
@@ -1371,6 +1377,7 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		if err := loadConfigDropIns(cfg, dropInDir); err != nil {
 			return nil, err
 		}
+		cfg.Server.ConfigConflict = configConflict
 		applyInitOnlyEnvOverrides(cfg)
 		applySMTPEnvOverrides(cfg)
 		applyI2PEnvOverrides(cfg)
@@ -1446,6 +1453,7 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	if err := loadConfigDropIns(cfg, dropInDir); err != nil {
 		return nil, err
 	}
+	cfg.Server.ConfigConflict = configConflict
 	legacyCVEKey := cfg.Server.CVE.APIKey
 	if cfg.Data.CVE.APIKey == "" {
 		cfg.Data.CVE.APIKey = legacyCVEKey
@@ -1743,6 +1751,9 @@ func cloneApplicationConfig(cfg *ApplicationConfig) *ApplicationConfig {
 	if err := yaml.Unmarshal(data, clone); err != nil {
 		return nil
 	}
+	clone.Server.SecretsUnreadable = cfg.Server.SecretsUnreadable
+	clone.Server.OperatorTokenInvalid = cfg.Server.OperatorTokenInvalid
+	clone.Server.ConfigConflict = cfg.Server.ConfigConflict
 	return clone
 }
 
@@ -1777,6 +1788,7 @@ func recordConfigValueSources(data []byte, source string, cfg *ApplicationConfig
 
 func canonicalConfigPath(rawPath []string) []string {
 	path := append([]string(nil), rawPath...)
+	legacyServerPath := false
 	if len(path) == 1 && path[0] == "pid" {
 		return []string{"server", "pid"}
 	}
@@ -1787,6 +1799,7 @@ func canonicalConfigPath(rawPath []string) []string {
 			}
 			return path
 		}
+		legacyServerPath = true
 		path = path[1:]
 	}
 	if len(path) == 0 {
@@ -1810,19 +1823,34 @@ func canonicalConfigPath(rawPath []string) []string {
 			path[2] = "type"
 		}
 	}
+	if legacyServerPath && len(path) > 4 {
+		path = append(path[:3], strings.Join(path[3:], "_"))
+	}
 	return path
 }
 
 func migrateLegacyConfigYAML(path string, data []byte) []byte {
+	configMigrationBackupNeeded = false
 	var document yaml.Node
 	if yaml.Unmarshal(data, &document) != nil || len(document.Content) == 0 {
 		return data
 	}
 	root := document.Content[0]
 	before := yamlNodeFingerprint(root)
+	if server := mappingValue(root, "server"); server != nil {
+		collapseDeepYAMLPaths(server)
+	}
 	canonicalizeRuntimeConfigNode(root, path)
 	migrateLegacyConfigPaths(root)
 	if before == yamlNodeFingerprint(root) {
+		if configMigrationBackupNeeded {
+			info, err := os.Lstat(path)
+			if err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() {
+				if err := writePrivateConfigFile(path+".bak", data); err != nil {
+					log.Printf("Warning: conflicting legacy config in %s could not be backed up: %v", path, err)
+				}
+			}
+		}
 		return data
 	}
 	var output strings.Builder
@@ -2064,6 +2092,7 @@ func appendYAMLSourceMappingEntry(data []byte, root *yaml.Node, parentPath []str
 }
 
 func migrateLegacyConfigPaths(root *yaml.Node) {
+	migrateLegacyDNSProvider(root)
 	for _, move := range []struct{ from, to string }{
 		{"logs", "log"}, {"database", "db"}, {"rate_limit", "limit"},
 		{"limits", "limit"}, {"notifications", "notify"}, {"users", "user"},
@@ -2101,8 +2130,6 @@ func migrateLegacyConfigPaths(root *yaml.Node) {
 		{[]string{"web", "ui", "favicon"}, []string{"branding", "favicon"}},
 		{[]string{"web", "ui", "logo"}, []string{"branding", "logo"}},
 		{[]string{"admin", "email"}, []string{"contact", "admin", "email"}},
-		{[]string{"ssl", "dns01", "provider"}, []string{"ssl", "letsencrypt", "dns_provider"}},
-		{[]string{"ssl", "letsencrypt", "provider"}, []string{"ssl", "letsencrypt", "dns_provider"}},
 	} {
 		moveLegacyYAMLPath(root, move.from, move.to)
 	}
@@ -2118,6 +2145,100 @@ func migrateLegacyConfigPaths(root *yaml.Node) {
 	migrateLegacyHTTPSPort(root)
 	migrateLegacyMetrics(root)
 	migrateLegacyRemovedKeys(root)
+}
+
+func collapseDeepYAMLPaths(root *yaml.Node) {
+	if root == nil || root.Kind != yaml.MappingNode {
+		return
+	}
+	for index := 1; index < len(root.Content); index += 2 {
+		collapseDeepYAMLPathNode(root.Content[index], []string{root.Content[index-1].Value})
+	}
+}
+
+func collapseDeepYAMLPathNode(node *yaml.Node, path []string) {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return
+	}
+	if len(path) < 3 {
+		for index := 1; index < len(node.Content); index += 2 {
+			collapseDeepYAMLPathNode(node.Content[index], append(append([]string(nil), path...), node.Content[index-1].Value))
+		}
+		return
+	}
+	for index := 0; index+1 < len(node.Content); {
+		key, value := node.Content[index], node.Content[index+1]
+		if value.Kind != yaml.MappingNode {
+			index += 2
+			continue
+		}
+		leaves := flattenYAMLPathTail(value, []string{key.Value})
+		removeMappingValue(node, key.Value)
+		for _, leaf := range leaves {
+			if mappingValue(node, leaf.key) == nil {
+				appendMappingValue(node, leaf.key, leaf.value)
+			}
+		}
+	}
+}
+
+type yamlPathTailLeaf struct {
+	key   string
+	value *yaml.Node
+}
+
+func flattenYAMLPathTail(node *yaml.Node, tail []string) []yamlPathTailLeaf {
+	if node.Kind != yaml.MappingNode || len(node.Content) == 0 {
+		return []yamlPathTailLeaf{{key: strings.Join(tail, "_"), value: cloneYAMLNode(node)}}
+	}
+	leaves := make([]yamlPathTailLeaf, 0)
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		key, value := node.Content[index], node.Content[index+1]
+		leaves = append(leaves, flattenYAMLPathTail(value, append(append([]string(nil), tail...), key.Value))...)
+	}
+	return leaves
+}
+
+func migrateLegacyDNSProvider(root *yaml.Node) {
+	canonicalPath := []string{"ssl", "letsencrypt", "dns_provider"}
+	canonical := yamlNodeAtPath(root, canonicalPath)
+	aliases := [][]string{{"ssl", "dns01", "provider"}, {"ssl", "letsencrypt", "provider"}}
+	first, second := yamlNodeAtPath(root, aliases[0]), yamlNodeAtPath(root, aliases[1])
+	if canonical != nil {
+		removeYAMLPath(root, aliases[0])
+		removeYAMLPath(root, aliases[1])
+		return
+	}
+	if first != nil && !validLegacyDNSProviderAlias(first) || second != nil && !validLegacyDNSProviderAlias(second) {
+		configMigrationBackupNeeded = true
+		if !configConflictWarningLogged {
+			log.Printf("Warning: invalid legacy DNS provider alias values at %q and %q; preserving them", strings.Join(aliases[0], "."), strings.Join(aliases[1], "."))
+			configConflictWarningLogged = true
+		}
+		return
+	}
+	if first != nil && second != nil && first.Value != second.Value {
+		configConflict = true
+		configMigrationBackupNeeded = true
+		if !configConflictWarningLogged {
+			log.Printf("Warning: conflicting legacy DNS provider aliases %q and %q; preserving both and marking configuration degraded", strings.Join(aliases[0], "."), strings.Join(aliases[1], "."))
+			configConflictWarningLogged = true
+		}
+		return
+	}
+	legacy := first
+	if legacy == nil {
+		legacy = second
+	}
+	if legacy != nil {
+		setYAMLPath(root, canonicalPath, cloneYAMLNode(legacy))
+	}
+	removeYAMLPath(root, aliases[0])
+	removeYAMLPath(root, aliases[1])
+}
+
+func validLegacyDNSProviderAlias(node *yaml.Node) bool {
+	return node != nil && node.Kind == yaml.ScalarNode && node.Tag == "!!str" && strings.TrimSpace(node.Value) != ""
 }
 
 func migrateLegacyMetrics(root *yaml.Node) {

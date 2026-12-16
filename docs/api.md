@@ -459,6 +459,8 @@ GET /api/{api_version}/server/healthz.txt
 
 All listed paths serve the health handler. The `/healthz` root alias is optional and only exists when configured. Frontend routes return HTML to browsers and human-readable plain text to CLI clients or on `Accept: text/plain`. API routes return JSON by default; `.txt`, `Accept: text/plain`, or a non-interactive API client receives machine-readable dot-notation text with compact values.
 
+When `status` is `degraded`, `degraded_reasons` lists safe reason codes. `config_conflict` means two legacy DNS provider aliases had different values and were preserved without choosing either; the conflicting key names appear in the server log.
+
 ---
 
 ## Settings

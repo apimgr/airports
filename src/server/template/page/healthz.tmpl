@@ -19,9 +19,10 @@
             </strong>
             <span class="badge badge-{{$h.Mode}}">{{$h.Mode}}</span>
             {{if $h.DegradedReasons}}
+            <h3>{{t "health.degraded_reasons_title"}}</h3>
             <ul class="feature-list">
                 {{range $h.DegradedReasons}}
-                <li class="feature-list-item">{{if eq . "server_token_invalid"}}{{t "health.degraded_reason_server_token_invalid"}}{{else if eq . "secrets_unreadable"}}{{t "health.degraded_reason_secrets_unreadable"}}{{end}}</li>
+                <li class="feature-list-item">{{t (printf "health.degraded_reasons.%s" .)}}</li>
                 {{end}}
             </ul>
             {{end}}

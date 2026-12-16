@@ -83,10 +83,16 @@ func TestHealthHTTPStatus(t *testing.T) {
 }
 
 func TestHealthDegradedReasonsTextOutput(t *testing.T) {
-	response := HealthResponse{Status: "degraded", DegradedReasons: []string{"server_token_invalid", "secrets_unreadable"}}
+	response := HealthResponse{Status: "degraded", DegradedReasons: []string{"server_token_invalid", "secrets_unreadable", "config_conflict"}}
 	text := healthResponseText(response)
-	if !strings.Contains(text, "status: degraded\ndegraded_reasons: server_token_invalid, secrets_unreadable\n") {
+	if !strings.Contains(text, "status: degraded\ndegraded_reasons: server_token_invalid, secrets_unreadable, config_conflict\n") {
 		t.Fatalf("health text omitted degraded reasons after status:\n%s", text)
+	}
+}
+
+func TestHumanDegradedReasonUsesCurrentLocaleKey(t *testing.T) {
+	if got, want := humanDegradedReason("en", "config_conflict"), "Conflicting legacy configuration aliases need attention."; got != want {
+		t.Fatalf("humanDegradedReason(config_conflict) = %q, want %q", got, want)
 	}
 }
 
