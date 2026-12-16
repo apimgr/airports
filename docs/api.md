@@ -696,9 +696,10 @@ When metrics are enabled in configuration, Prometheus metrics are available at
 Prometheus, Grafana, and Loki services are also available under
 `/server/metrics/{service}`, `/api/metrics/{service}`, and
 `/api/{api_version}/server/metrics/{service}`. Each service has a separate
-bearer token configured under `server.metrics.auth.tokens`. A matching token
-is mandatory; firewalling the endpoint is additional defense in depth. Root
-metrics aliases can be disabled with `server.metrics.root.enabled: false`.
+bearer token: `metrics.prometheus.token`, `metrics.grafana.token`, or
+`metrics.loki.token.pull`. A matching token is mandatory; firewalling the
+endpoint is additional defense in depth. Root metrics aliases can be disabled
+with `metrics.root.enabled: false`.
 
 ## Debug endpoints
 

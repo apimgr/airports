@@ -614,17 +614,26 @@ firewall.
 ```yaml
 metrics:
   enabled: true
+  allow_unauthenticated: false
   root:
     enabled: true
-  auth:
-    allow_unauthenticated: false
-    tokens:
-      prometheus: ""
-      grafana: ""
-      loki: ""
+  prometheus:
+    token: ""
+  grafana:
+    token: ""
   include_system: true
   include_runtime: true
   loki:
+    enabled: false
+    url: ""
+    debug: false
+    tenant: ""
+    username: ""
+    password: ""
+    environment: ""
+    token:
+      push: ""
+      pull: ""
     max_entries: 1000
     max_age: 1h
 ```

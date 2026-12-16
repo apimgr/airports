@@ -184,23 +184,30 @@ replacement is written to `secrets.yml` and is not printed. Send the token in
 
 The service endpoints also have versioned and unversioned API aliases. Root
 aliases (`/metrics[/{service}]`) can be disabled with
-`server.metrics.root.enabled: false`. Configure metrics under
-`server.metrics` in `server.yml` or `yaml.d/metrics.yml`:
+`metrics.root.enabled: false`. Configure metrics under `metrics` in `server.yml`
+or a `server.d/` drop-in:
 
 ```yaml
-server:
-  metrics:
+metrics:
+  enabled: true
+  allow_unauthenticated: false
+  root:
     enabled: true
-    root:
-      enabled: true
-    auth:
-      allow_unauthenticated: false
-    include_system: true
-    include_runtime: true
-    loki:
-      max_entries: 1000
-      max_age: 1h
+  prometheus:
+    token: ""
+  grafana:
+    token: ""
+  include_system: true
+  include_runtime: true
+  loki:
+    enabled: false
+    token:
+      pull: ""
+    max_entries: 1000
+    max_age: 1h
 ```
+
+The service tokens are credentials and are stored in `secrets.yml`.
 
 The metrics include HTTP, database, cache, scheduler, system, Go runtime,
 authentication, rate-limit, Tor, and airport request measurements. Cache metrics
