@@ -614,21 +614,40 @@ func TestApplyConfigYAMLUsesFlexibleBooleansAndKeepsLowerLayerOnInvalid(t *testi
 	}
 }
 
-func TestApplyConfigYAMLRejectsUnknownRootAndNestedKeys(t *testing.T) {
+func TestApplyConfigYAMLIgnoresUnknownRootAndNestedKeys(t *testing.T) {
 	for _, content := range []string{
-		"server_typo:\n  port: 8080\n",
-		"server:\n  porrt: 8080\n",
-		"server:\n  database:\n    pool:\n      max_opne: 8\n",
+		"server_typo:\n  port: 8081\nserver:\n  port: 8080\n",
+		"server:\n  porrt: 8081\n  port: 8080\n",
+		"server:\n  database:\n    pool:\n      max_opne: 8\n  port: 8080\n",
 	} {
 		cfg := DefaultApplicationConfig()
 		err := applyConfigYAML(cfg, []byte(content), "server.yml")
-		if err == nil {
-			t.Errorf("applyConfigYAML(%q) succeeded, want unknown-key error", content)
+		if err != nil {
+			t.Errorf("applyConfigYAML(%q) error = %v, want unknown keys ignored", content, err)
 			continue
 		}
-		if !strings.Contains(err.Error(), "unknown config key") || !strings.Contains(err.Error(), "server.yml") {
-			t.Errorf("unknown-key error = %q, want key and source details", err)
+		if cfg.Server.Port != "8080" {
+			t.Errorf("valid server.port = %q, want 8080", cfg.Server.Port)
 		}
+	}
+}
+
+func TestApplyConfigYAMLIgnoresUnknownKeyWithSourceWarning(t *testing.T) {
+	cfg := DefaultApplicationConfig()
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	if err := applyConfigYAML(cfg, []byte("server:\n  port: 8080\n  porrt: 8081\n"), "server.d/custom.yml"); err != nil {
+		t.Fatalf("applyConfigYAML() error = %v", err)
+	}
+	for _, expected := range []string{"server.d/custom.yml", "server.porrt", "at line 3"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Errorf("unknown-key warning %q does not contain %q", output.String(), expected)
+		}
+	}
+	if strings.Contains(output.String(), "8081") {
+		t.Errorf("unknown-key warning exposed a value: %q", output.String())
 	}
 }
 
@@ -646,7 +665,7 @@ func TestApplyConfigYAMLAllowsDynamicMapKeys(t *testing.T) {
 func TestLoadSecretsIgnoresUnknownKeysWithoutLoggingValues(t *testing.T) {
 	dir := newTestDir(t)
 	path := filepath.Join(dir, "secrets.yml")
-	content := "server:\n  token: replacement-test-value\n  unknown_secret: must-not-appear-in-log\n"
+	content := "server:\n  token: replacement-test-value\n  unknown_secret: must-not-appear-in-log\n  extra: {}\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -658,21 +677,27 @@ func TestLoadSecretsIgnoresUnknownKeysWithoutLoggingValues(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 
 	loaded, err := loadSecrets(path, cfg)
-	if err == nil || loaded {
-		t.Fatal("loadSecrets accepted the file containing an unknown key")
+	if err != nil || !loaded {
+		t.Fatalf("loadSecrets() = %t, %v; want recognized secret loaded with unknown key ignored", loaded, err)
 	}
-	if cfg.Server.Token != "existing-test-value" {
-		t.Errorf("invalid secrets file changed the token to %q", cfg.Server.Token)
+	if cfg.Server.Token != "replacement-test-value" {
+		t.Errorf("recognized secret token = %q, want replacement-test-value", cfg.Server.Token)
 	}
-	if output.Len() != 0 {
-		t.Errorf("loadSecrets logged before its caller could handle the error: %q", output.String())
+	if !strings.Contains(output.String(), "server.unknown_secret") {
+		t.Errorf("ignored unknown key was not named in the warning: %q", output.String())
+	}
+	if !strings.Contains(output.String(), "server.extra") {
+		t.Errorf("ignored empty mapping was not named in the warning: %q", output.String())
+	}
+	if !strings.Contains(output.String(), path) || !strings.Contains(output.String(), "at line 3") || !strings.Contains(output.String(), "at line 4") {
+		t.Errorf("ignored unknown key warning omitted file or line: %q", output.String())
 	}
 	if strings.Contains(output.String(), "replacement-test-value") || strings.Contains(output.String(), "must-not-appear-in-log") {
 		t.Errorf("warning exposed a value: %q", output.String())
 	}
 }
 
-func TestLoadSecretsRejectsRecognizedNonSecretKeys(t *testing.T) {
+func TestLoadSecretsIgnoresRecognizedNonSecretKeys(t *testing.T) {
 	dir := newTestDir(t)
 	path := filepath.Join(dir, "secrets.yml")
 	content := "server:\n  token: replacement-test-value\n  port: 64580\n"
@@ -687,17 +712,77 @@ func TestLoadSecretsRejectsRecognizedNonSecretKeys(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 
 	loaded, err := loadSecrets(path, cfg)
-	if err == nil || loaded {
-		t.Fatal("loadSecrets accepted a recognized non-secret key")
+	if err != nil || !loaded {
+		t.Fatalf("loadSecrets() = %t, %v; want secret loaded and non-secret ignored", loaded, err)
 	}
-	if cfg.Server.Token != "existing-test-value" {
-		t.Errorf("invalid secrets file changed the token to %q", cfg.Server.Token)
+	if cfg.Server.Token != "replacement-test-value" {
+		t.Errorf("recognized secret token = %q, want replacement-test-value", cfg.Server.Token)
 	}
-	if output.Len() != 0 {
-		t.Errorf("loadSecrets logged before its caller could handle the error: %q", output.String())
+	if cfg.Server.Port == "64580" {
+		t.Error("non-secret value from secrets.yml overrode server.port")
+	}
+	if !strings.Contains(output.String(), "server.port") {
+		t.Errorf("ignored non-secret key was not named in the warning: %q", output.String())
+	}
+	if !strings.Contains(output.String(), path) || !strings.Contains(output.String(), "at line 3") {
+		t.Errorf("ignored non-secret key warning omitted file or line: %q", output.String())
 	}
 	if strings.Contains(output.String(), "replacement-test-value") || strings.Contains(output.String(), "64580") {
 		t.Errorf("warning exposed a value: %q", output.String())
+	}
+}
+
+func TestLoadSecretsSkipsMalformedSecretValues(t *testing.T) {
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "secrets.yml")
+	content := "server:\n  token:\n    - malformed-token\n  security:\n    encryption_key_version: invalid-version\ndata:\n  cve:\n    api_key: usable-key\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Token = "existing-token"
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	loaded, err := loadSecrets(path, cfg)
+	if err != nil || !loaded {
+		t.Fatalf("loadSecrets() = %t, %v; want valid secrets loaded", loaded, err)
+	}
+	if cfg.Server.Token != "existing-token" {
+		t.Errorf("malformed token changed the existing value to %q", cfg.Server.Token)
+	}
+	if cfg.Data.CVE.APIKey != "usable-key" {
+		t.Errorf("valid API key = %q, want usable-key", cfg.Data.CVE.APIKey)
+	}
+	for _, expected := range []string{"server.token", "server.security.encryption_key_version", path, "at line 2", "at line 5"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Errorf("invalid-secret warning %q does not contain %q", output.String(), expected)
+		}
+	}
+	if strings.Contains(output.String(), "malformed-token") || strings.Contains(output.String(), "invalid-version") || strings.Contains(output.String(), "usable-key") {
+		t.Errorf("secret warning exposed a value: %q", output.String())
+	}
+}
+
+func TestSaveSecretsPreservesUnknownOperatorKeys(t *testing.T) {
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "secrets.yml")
+	if err := os.WriteFile(path, []byte("custom:\n  key: preserve-me\nserver:\n  token: old-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Token = "new-token"
+	if err := saveSecrets(path, cfg); err != nil {
+		t.Fatalf("saveSecrets() error = %v", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), "key: preserve-me") || !strings.Contains(string(saved), "token: new-token") {
+		t.Fatalf("saveSecrets() removed an unknown key or failed to update the secret:\n%s", saved)
 	}
 }
 

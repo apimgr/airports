@@ -1604,7 +1604,7 @@ func applyConfigYAML(cfg *ApplicationConfig, data []byte, source string) error {
 	}
 	if len(document.Content) > 0 {
 		normalizeBooleanConfigNodes(document.Content[0], reflect.TypeOf(*cfg), nil)
-		if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool)); err != nil {
+		if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool), source); err != nil {
 			return fmt.Errorf("%s: %w", source, err)
 		}
 	}
@@ -2706,13 +2706,13 @@ func removeMappingValue(mapping *yaml.Node, name string) {
 	}
 }
 
-func validateKnownConfigKeys(node *yaml.Node, target reflect.Type, parent []string, seen map[*yaml.Node]bool) error {
+func validateKnownConfigKeys(node *yaml.Node, target reflect.Type, parent []string, seen map[*yaml.Node]bool, source string) error {
 	if node == nil || seen[node] {
 		return nil
 	}
 	seen[node] = true
 	if node.Kind == yaml.AliasNode {
-		return validateKnownConfigKeys(node.Alias, target, parent, seen)
+		return validateKnownConfigKeys(node.Alias, target, parent, seen, source)
 	}
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
@@ -2743,18 +2743,21 @@ func validateKnownConfigKeys(node *yaml.Node, target reflect.Type, parent []stri
 				}
 				if childType == nil {
 					path := append(append([]string(nil), parent...), key.Value)
-					return fmt.Errorf("unknown config key %q at line %d", strings.Join(path, "."), key.Line)
+					log.Printf("Warning: unknown config key %q in %s at line %d ignored", strings.Join(path, "."), source, key.Line)
+					node.Content = append(node.Content[:index], node.Content[index+2:]...)
+					index -= 2
+					continue
 				}
 			}
 			path := append(append([]string(nil), parent...), key.Value)
-			if err := validateKnownConfigKeys(value, childType, path, seen); err != nil {
+			if err := validateKnownConfigKeys(value, childType, path, seen, source); err != nil {
 				return err
 			}
 		}
 	case yaml.SequenceNode:
 		if target.Kind() == reflect.Slice || target.Kind() == reflect.Array {
 			for _, child := range node.Content {
-				if err := validateKnownConfigKeys(child, target.Elem(), parent, seen); err != nil {
+				if err := validateKnownConfigKeys(child, target.Elem(), parent, seen, source); err != nil {
 					return err
 				}
 			}
@@ -5496,7 +5499,7 @@ func nodeConfigYAML(content string, includeBranding bool) string {
 }
 
 func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
-	data, err := os.ReadFile(path)
+	sourceData, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return false, nil
 	}
@@ -5506,25 +5509,20 @@ func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		return false, fmt.Errorf("failed to secure secrets file: %w", err)
 	}
-	data, err = normalizeConfigYAMLData(data)
-	if err != nil {
-		return false, fmt.Errorf("failed to normalize secrets file: %w", err)
-	}
-	var document yaml.Node
-	if err := yaml.Unmarshal(data, &document); err != nil {
+	var sourceDocument yaml.Node
+	if err := yaml.Unmarshal(sourceData, &sourceDocument); err != nil {
 		return false, fmt.Errorf("failed to parse YAML: %w", err)
 	}
-	if len(document.Content) > 0 {
-		if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool)); err != nil {
-			return false, err
-		}
+	if len(sourceDocument.Content) > 0 {
+		warnNonSecretSecretKeys(sourceDocument.Content[0], nil, path)
+	}
+	data, err := normalizeConfigYAMLData(sourceData)
+	if err != nil {
+		return false, fmt.Errorf("failed to normalize secrets file: %w", err)
 	}
 	var raw map[string]interface{}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return false, fmt.Errorf("invalid or duplicate YAML keys: %w", err)
-	}
-	if key := firstNonSecretConfigPath(raw, ""); key != "" {
-		return false, fmt.Errorf("non-secret key %s", key)
 	}
 	filtered := filterSecretValues(raw, "")
 	if len(filtered) == 0 {
@@ -5540,23 +5538,42 @@ func loadSecrets(path string, cfg *ApplicationConfig) (bool, error) {
 	return true, nil
 }
 
-func firstNonSecretConfigPath(values map[string]interface{}, prefix string) string {
-	for key, value := range values {
-		path := key
-		if prefix != "" {
-			path = prefix + "." + key
+func warnNonSecretSecretKeys(node *yaml.Node, parent []string, source string) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.AliasNode {
+		warnNonSecretSecretKeys(node.Alias, parent, source)
+		return
+	}
+	if node.Kind != yaml.MappingNode {
+		return
+	}
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		key, value := node.Content[index], node.Content[index+1]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			continue
 		}
-		if nested, ok := value.(map[string]interface{}); ok {
-			if invalid := firstNonSecretConfigPath(nested, path); invalid != "" {
-				return invalid
+		path := append(append([]string(nil), parent...), key.Value)
+		canonical := strings.Join(canonicalConfigPath(path), ".")
+		if value.Kind == yaml.MappingNode && !isSecretConfigPath(canonical) {
+			if len(value.Content) == 0 {
+				log.Printf("Warning: non-secret key %q in %s at line %d ignored", strings.Join(path, "."), source, key.Line)
+			} else {
+				warnNonSecretSecretKeys(value, path, source)
 			}
 			continue
 		}
-		if !secretPathAllowed(path) {
-			return path
+		if isSecretConfigValue(canonical, value) {
+			if !secretYAMLNodeTypeValid(canonical, value) {
+				log.Printf("Warning: invalid value type for secret key %q in %s at line %d ignored", strings.Join(path, "."), source, key.Line)
+			}
+			continue
+		}
+		if !isSecretConfigPath(canonical) {
+			log.Printf("Warning: non-secret key %q in %s at line %d ignored", strings.Join(path, "."), source, key.Line)
 		}
 	}
-	return ""
 }
 
 func saveSecrets(path string, cfg *ApplicationConfig) error {
@@ -5570,16 +5587,11 @@ func saveSecrets(path string, cfg *ApplicationConfig) error {
 		if err := yaml.Unmarshal(data, &document); err != nil {
 			return fmt.Errorf("%w: YAML parse failed", errInvalidSecretsFile)
 		}
-		if len(document.Content) > 0 {
-			if err := validateKnownConfigKeys(document.Content[0], reflect.TypeOf(*cfg), nil, make(map[*yaml.Node]bool)); err != nil {
-				return fmt.Errorf("%w: %v", errInvalidSecretsFile, err)
-			}
-		}
 		var existing map[string]interface{}
 		if err := yaml.Unmarshal(data, &existing); err != nil {
 			return fmt.Errorf("%w: invalid or duplicate YAML keys", errInvalidSecretsFile)
 		}
-		secrets = filterSecretValues(existing, "")
+		secrets = existing
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("read existing secrets file: %w", err)
 	}
@@ -5767,7 +5779,7 @@ func filterSecretValues(value interface{}, prefix string) map[string]interface{}
 			}
 			continue
 		}
-		if secretPathAllowed(path) {
+		if secretPathAllowed(path) && secretConfigValueTypeValid(path, child) {
 			filtered[key] = child
 		}
 	}
@@ -5795,6 +5807,31 @@ func secretPathAllowed(path string) bool {
 		strings.HasPrefix(path, "server.contact.security.webhooks.") ||
 		strings.HasPrefix(path, "server.contact.abuse.webhooks.") ||
 		strings.HasPrefix(path, "server.contact.general.webhooks.")
+}
+
+func secretYAMLNodeTypeValid(path string, value *yaml.Node) bool {
+	if value == nil || value.Kind != yaml.ScalarNode {
+		return false
+	}
+	canonical := strings.Join(canonicalConfigPath(strings.Split(path, ".")), ".")
+	if canonical == "security.encryption_key_version" {
+		return value.Tag == "!!int"
+	}
+	return value.Tag == "!!str" || value.Tag == "!!null"
+}
+
+func secretConfigValueTypeValid(path string, value interface{}) bool {
+	canonical := strings.Join(canonicalConfigPath(strings.Split(path, ".")), ".")
+	if canonical == "security.encryption_key_version" {
+		switch value.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return true
+		default:
+			return false
+		}
+	}
+	_, valid := value.(string)
+	return valid || value == nil
 }
 
 func valueIsSet(value interface{}) bool {
