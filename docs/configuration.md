@@ -495,6 +495,15 @@ scheduler:
     schedule: "@every 1m"
 ```
 
+The scheduler is always active; there is no global `scheduler.enabled` switch.
+Each task accepts only `enabled`, `schedule`, `retry_on_fail`, `retry_delay`,
+and `timeout`. The default task timeout is `1h`. A timeout bounds a run, and
+the persisted lock lease is twice that value with a 10-minute minimum. The
+server and `--maintenance scheduler run` share the same lock, so a CLI run
+cannot overlap a live task. A stale or interrupted run is retried without
+being counted as a task failure. Built-in tasks marked non-skippable in the
+task reference cannot be disabled.
+
 ## Database and Cache
 
 The database stores runtime state such as owners, tokens, scheduler history,
@@ -583,9 +592,11 @@ database maintenance instead of treating the host as a local SQLite file.
 Backups are written under `{backup_dir}`. Retention settings live under
 `backup.retention`; zero weekly/monthly/yearly values disable those
 periodic copies. `max_total_size` accepts a percentage or an absolute size.
-The backup password is a secret and should be stored in `secrets.yml`.
-Compliance mode is active when any standard is enabled, and backups then
-require encryption.
+`backup.dir` resolves in this order: `--backup`, `BACKUP_DIR`, the configured
+key, then the platform default. The backup password is a secret and belongs
+in `secrets.yml`; `backup.encryption.enabled` is derived and read-only, true
+when that password is set. Compliance mode is active when any standard is
+enabled, and backups then require encryption.
 
 ```yaml
 backup:
@@ -610,11 +621,13 @@ backup, restore, retention, and recovery operations.
 
 ## Metrics
 
-Metrics are internal operational endpoints. Prometheus, Grafana, and Loki pull
-bearer tokens are generated into `secrets.yml` when missing. Loki push tokens,
-usernames, and passwords are credentials issued by the remote Loki service and
+Metrics are internal operational endpoints. `metrics.prometheus.token`,
+`metrics.grafana.token`, and `metrics.loki.token.pull` are generated into
+`secrets.yml` when missing; the Loki pull token protects its delivery-status
+endpoint. `metrics.loki.token.push`, `metrics.loki.username`, and
+`metrics.loki.password` are credentials issued by the remote Loki service and
 must be set by the operator. Keep authentication enabled on public networks;
-`allow_unauthenticated` is intended only behind a firewall.
+`metrics.allow_unauthenticated` is intended only behind a firewall.
 
 ```yaml
 metrics:
