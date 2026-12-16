@@ -1567,7 +1567,7 @@ func TestSecretHandoffPreservesUnrelatedSourceBytes(t *testing.T) {
 	}
 }
 
-func TestSecretHandoffFallbackRemovesAllSourceCredentials(t *testing.T) {
+func TestSecretHandoffRemovesCredentialsFromFlowAndBlockMappings(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
 	sourcePath := filepath.Join(dir, "server.yml")
@@ -1592,7 +1592,167 @@ func TestSecretHandoffFallbackRemovesAllSourceCredentials(t *testing.T) {
 	}
 	var document yaml.Node
 	if err := yaml.Unmarshal(saved, &document); err != nil {
-		t.Fatalf("secret fallback produced invalid YAML: %v\n%s", err, saved)
+		t.Fatalf("secret handoff produced invalid YAML: %v\n%s", err, saved)
+	}
+}
+
+func TestPrepareSecretSourceMigrationsRejectsUnlocatableSourceWithoutWriting(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	sourcePath := filepath.Join(dir, "server.yml")
+	original := []byte("# operator settings\nserver:\n  token: value-secret\n  port: 8080\n")
+	if err := os.WriteFile(sourcePath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configSources["server.token"] = configValueSource{file: sourcePath, yamlPath: []string{"server", "missing"}}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Token = "value-secret"
+	if migrations, err := prepareConfigSecretSourceMigrations(cfg); err == nil || len(migrations) != 0 {
+		t.Fatalf("prepareConfigSecretSourceMigrations() = %v, %v; want no plan and an error", migrations, err)
+	}
+	saved, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(saved, original) {
+		t.Fatalf("failed preflight changed the source bytes:\n%s", saved)
+	}
+	if _, err := os.Stat(sourcePath + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("failed preflight wrote a backup before secrets were persisted: %v", err)
+	}
+}
+
+func TestSecretHandoffRollsBackSourcesAndSecretsWhenBackupFails(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	firstPath := filepath.Join(dir, "first.yml")
+	secondPath := filepath.Join(dir, "second.yml")
+	firstOriginal := []byte("server:\n  token: first-secret\n")
+	secondOriginal := []byte("server:\n  token: second-secret\n")
+	for path, data := range map[string][]byte{firstPath: firstOriginal, secondPath: secondOriginal} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(secondPath+".bak", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secretsPath := filepath.Join(dir, "secrets.yml")
+	previousSecrets := []byte("server:\n  token: prior-secret\n")
+	if err := os.WriteFile(secretsPath, previousSecrets, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configSources["server.token"] = configValueSource{file: firstPath, yamlPath: []string{"server", "token"}}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Token = "first-secret"
+	migrations := []configSecretSourceMigration{
+		{path: firstPath, original: firstOriginal, updated: []byte("server: {}\n"), keys: []string{"server.token"}},
+		{path: secondPath, original: secondOriginal, updated: []byte("server: {}\n"), keys: []string{"server.token"}},
+	}
+	if err := saveSecrets(secretsPath, cfg); err != nil {
+		t.Fatalf("saveSecrets() error = %v", err)
+	}
+	persistedSecrets, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatalf("read persisted secrets: %v", err)
+	}
+	if err := applyConfigSecretSourceMigrations(migrations); err == nil {
+		t.Fatal("applyConfigSecretSourceMigrations() succeeded despite an unusable backup destination")
+	} else if rollbackErr := restoreConfigFileIfUnchanged(secretsPath, persistedSecrets, previousSecrets, true); rollbackErr != nil {
+		t.Fatalf("restore persisted secrets: %v", rollbackErr)
+	}
+	for path, want := range map[string][]byte{firstPath: firstOriginal, secondPath: secondOriginal, secretsPath: previousSecrets} {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read rolled-back file %s: %v", path, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s after rollback = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestFirstRunSecretHandoffRollsBackSecretsWhenDropInBackupFails(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	dropInDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dropInPath := filepath.Join(dropInDir, "10-mail.yml")
+	original := []byte("server:\n  token: first-run-secret\n")
+	if err := os.WriteFile(dropInPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dropInPath+".bak", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "server.yml")
+	if _, err := LoadApplicationConfig(configPath); err == nil {
+		t.Fatal("LoadApplicationConfig() succeeded despite an unusable drop-in backup destination")
+	}
+	gotSource, err := os.ReadFile(dropInPath)
+	if err != nil {
+		t.Fatalf("read drop-in after failed first run: %v", err)
+	}
+	if !bytes.Equal(gotSource, original) {
+		t.Fatalf("drop-in changed after failed first-run handoff: %q", gotSource)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "secrets.yml")); !os.IsNotExist(err) {
+		t.Fatalf("failed first-run handoff left secrets.yml behind: %v", err)
+	}
+}
+
+func TestSecretHandoffPreservesSourceChangedAfterPreflight(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	sourcePath := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  token: source-secret\n")
+	if err := os.WriteFile(sourcePath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configSources["server.token"] = configValueSource{file: sourcePath, yamlPath: []string{"server", "token"}}
+	cfg := DefaultApplicationConfig()
+	cfg.Server.Token = "source-secret"
+	migrations, err := prepareConfigSecretSourceMigrations(cfg)
+	if err != nil {
+		t.Fatalf("prepareConfigSecretSourceMigrations() error = %v", err)
+	}
+	newer := []byte("server:\n  token: newer-secret\n")
+	if err := os.WriteFile(sourcePath, newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyConfigSecretSourceMigrations(migrations); err == nil {
+		t.Fatal("applyConfigSecretSourceMigrations() succeeded after its source changed")
+	}
+	got, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, newer) {
+		t.Fatalf("source after failed handoff = %q, want concurrent update %q", got, newer)
+	}
+	if _, err := os.Stat(sourcePath + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("changed source received a stale backup: %v", err)
+	}
+}
+
+func TestSecretRollbackPreservesFileChangedAfterPersistence(t *testing.T) {
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "secrets.yml")
+	newer := []byte("server:\n  token: newer-secret\n")
+	if err := os.WriteFile(path, newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreConfigFileIfUnchanged(path, []byte("server:\n  token: saved-secret\n"), []byte("server:\n  token: prior-secret\n"), true); err == nil {
+		t.Fatal("restoreConfigFileIfUnchanged() replaced a concurrent secret update")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, newer) {
+		t.Fatalf("secrets after failed rollback = %q, want concurrent update %q", got, newer)
 	}
 }
 
@@ -1640,12 +1800,12 @@ func TestConfigSourceFallbackKeepsLaterUpdates(t *testing.T) {
 	resetGlobalState(t)
 	dir := newTestDir(t)
 	path := filepath.Join(dir, "server.yml")
-	original := []byte("values:\n  first: |\n    old text\n  second: old\n")
+	original := []byte("# keep this header\nvalues:\n  first: old\n  second: old\n  author: 'O''Reilly' # keep exact style\n")
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var valuesDocument yaml.Node
-	if err := yaml.Unmarshal([]byte("values:\n  first: |\n    new text\n  second: new\n"), &valuesDocument); err != nil {
+	if err := yaml.Unmarshal([]byte("values:\n  first:\n    nested: new\n  second: new\n  author: O'Reilly\n"), &valuesDocument); err != nil {
 		t.Fatal(err)
 	}
 	changes := map[string][]string{
@@ -1663,11 +1823,154 @@ func TestConfigSourceFallbackKeepsLaterUpdates(t *testing.T) {
 	if err := yaml.Unmarshal(data, &saved); err != nil {
 		t.Fatalf("saved configuration is invalid YAML: %v", err)
 	}
-	for key, want := range map[string]string{"first": "new text\n", "second": "new"} {
-		got := mappingValue(mappingValue(saved.Content[0], "values"), key)
+	values := mappingValue(saved.Content[0], "values")
+	firstKey := bytes.Index(data, []byte("  first:"))
+	secondKey := bytes.Index(data, []byte("  second:"))
+	authorKey := bytes.Index(data, []byte("  author:"))
+	if firstKey < 0 || secondKey < 0 || authorKey < 0 || firstKey >= secondKey || secondKey >= authorKey {
+		t.Errorf("structural update changed existing key order:\n%s", data)
+	}
+	if got := mappingValue(mappingValue(values, "first"), "nested"); got == nil || got.Value != "new" {
+		t.Errorf("saved values.first.nested = %v, want %q", got, "new")
+	}
+	for key, want := range map[string]string{"second": "new"} {
+		got := mappingValue(values, key)
 		if got == nil || got.Value != want {
 			t.Errorf("saved values.%s = %v, want %q", key, got, want)
 		}
+	}
+	for _, preserved := range []string{"# keep this header\n", "author: 'O''Reilly' # keep exact style\n"} {
+		if !bytes.Contains(data, []byte(preserved)) {
+			t.Errorf("untouched YAML source %q was not preserved:\n%s", preserved, data)
+		}
+	}
+}
+
+func TestConfigSourceUnsupportedReplacementLeavesSourceUntouched(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("# keep this header\nvalues:\n  first:\n    nested: old\n  second: 'keep style' # preserve\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var valuesDocument yaml.Node
+	if err := yaml.Unmarshal([]byte("values:\n  first: replaced\n  second: keep style\n"), &valuesDocument); err != nil {
+		t.Fatal(err)
+	}
+	err := writeConfigSourceChanges(path, map[string][]string{"values.first": {"values", "first"}}, valuesDocument.Content[0])
+	if err == nil {
+		t.Fatal("writeConfigSourceChanges() succeeded without a byte-preserving source rewrite")
+	}
+	saved, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(saved, original) {
+		t.Fatalf("unsupported rewrite changed the source bytes:\n%s", saved)
+	}
+}
+
+func TestConfigSourceBlockScalarUpdatePreservesUntouchedBytes(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("# preserve header\nvalues:\n  message: | # keep header comment\n    old line\n  author: 'O''Reilly' # keep exact style\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var valuesDocument yaml.Node
+	if err := yaml.Unmarshal([]byte("values:\n  message: |\n    new line\n    second line\n  author: O'Reilly\n"), &valuesDocument); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeConfigSourceChanges(path, map[string][]string{"values.message": {"values", "message"}}, valuesDocument.Content[0]); err != nil {
+		t.Fatalf("writeConfigSourceChanges() error = %v", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, preserved := range []string{"# preserve header\n", "message: | # keep header comment\n", "author: 'O''Reilly' # keep exact style\n"} {
+		if !bytes.Contains(saved, []byte(preserved)) {
+			t.Errorf("untouched YAML source %q was not preserved:\n%s", preserved, saved)
+		}
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(saved, &document); err != nil {
+		t.Fatalf("saved configuration is invalid YAML: %v\n%s", err, saved)
+	}
+	if got := mappingValue(mappingValue(document.Content[0], "values"), "message"); got == nil || got.Value != "new line\nsecond line\n" {
+		t.Errorf("saved values.message = %v, want multiline replacement", got)
+	}
+}
+
+func TestConfigSourceBlockScalarUpdatePreservesCRLFAndBlankLines(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("# preserve header\r\nvalues:\r\n  message: | # keep header comment\r\n    old line\r\n\r\n    old second line\r\n  author: 'O''Reilly' # keep exact style\r\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var valuesDocument yaml.Node
+	if err := yaml.Unmarshal([]byte("values:\n  message: |\n    new line\n\n    second line\n  author: O'Reilly\n"), &valuesDocument); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeConfigSourceChanges(path, map[string][]string{"values.message": {"values", "message"}}, valuesDocument.Content[0]); err != nil {
+		t.Fatalf("writeConfigSourceChanges() error = %v", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(bytes.ReplaceAll(saved, []byte("\r\n"), nil), []byte("\n")) || bytes.Contains(saved, []byte("\r\r\n")) {
+		t.Fatalf("block scalar update changed CRLF line endings:\n%q", saved)
+	}
+	for _, preserved := range []string{"# preserve header\r\n", "message: | # keep header comment\r\n", "author: 'O''Reilly' # keep exact style\r\n"} {
+		if !bytes.Contains(saved, []byte(preserved)) {
+			t.Errorf("untouched YAML source %q was not preserved:\n%q", preserved, saved)
+		}
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(saved, &document); err != nil {
+		t.Fatalf("saved configuration is invalid YAML: %v\n%s", err, saved)
+	}
+	if got := mappingValue(mappingValue(document.Content[0], "values"), "message"); got == nil || got.Value != "new line\n\nsecond line\n" {
+		t.Errorf("saved values.message = %v, want multiline replacement with a blank line", got)
+	}
+}
+
+func TestConfigSourceBlockScalarToSingleLinePreservesCRLF(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("values:\r\n  message: | # keep header comment\r\n    old line\r\n  author: 'O''Reilly' # keep exact style\r\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var valuesDocument yaml.Node
+	if err := yaml.Unmarshal([]byte("values:\n  message: replacement\n  author: O'Reilly\n"), &valuesDocument); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeConfigSourceChanges(path, map[string][]string{"values.message": {"values", "message"}}, valuesDocument.Content[0]); err != nil {
+		t.Fatalf("writeConfigSourceChanges() error = %v", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(bytes.ReplaceAll(saved, []byte("\r\n"), nil), []byte("\n")) || bytes.Contains(saved, []byte("\r\r\n")) {
+		t.Fatalf("single-line update changed CRLF line endings:\n%q", saved)
+	}
+	if !bytes.Contains(saved, []byte("message: replacement # keep header comment\r\n")) || !bytes.Contains(saved, []byte("author: 'O''Reilly' # keep exact style\r\n")) {
+		t.Fatalf("single-line update changed the header comment or untouched YAML bytes:\n%q", saved)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(saved, &document); err != nil {
+		t.Fatalf("saved configuration is invalid YAML: %v\n%s", err, saved)
+	}
+	if got := mappingValue(mappingValue(document.Content[0], "values"), "message"); got == nil || got.Value != "replacement" {
+		t.Errorf("saved values.message = %v, want %q", got, "replacement")
 	}
 }
 

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -1419,10 +1420,27 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 		cfg.generatedSecretPaths = generated
 		cfg.Server.OperatorTokenInvalid = cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token)
 		validateConfig(cfg)
-		if err := saveInitialApplicationConfig(cfg, path); err != nil {
+		secretPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+		secretSourceMigrations, err := prepareConfigSecretSourceMigrations(cfg)
+		if err != nil {
+			return nil, err
+		}
+		previousSecrets, err := os.ReadFile(secretPath)
+		previousSecretsExisted := err == nil
+		if err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("cannot snapshot existing secrets before migration: %w", err)
+		}
+		persistedSecrets, err := saveInitialApplicationConfig(cfg, path)
+		if err != nil {
+			if rollbackErr := restoreConfigFileIfUnchanged(secretPath, persistedSecrets, previousSecrets, previousSecretsExisted); rollbackErr != nil {
+				return nil, errors.Join(fmt.Errorf("failed to create default config: %w", err), fmt.Errorf("cannot roll back persisted secrets: %w", rollbackErr))
+			}
 			return nil, fmt.Errorf("failed to create default config: %w", err)
 		}
-		if err := migrateConfigSecretsFromSources(cfg); err != nil {
+		if err := applyConfigSecretSourceMigrations(secretSourceMigrations); err != nil {
+			if rollbackErr := restoreConfigFileIfUnchanged(secretPath, persistedSecrets, previousSecrets, previousSecretsExisted); rollbackErr != nil {
+				return nil, errors.Join(err, fmt.Errorf("cannot roll back persisted secrets: %w", rollbackErr))
+			}
 			return nil, err
 		}
 		current = cfg
@@ -1490,6 +1508,10 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	needsPersist := len(fileSecrets) > 0
 	configNeedsPersist := false
 	secretsPersisted := false
+	var previousSecrets []byte
+	var persistedSecrets []byte
+	previousSecretsExisted := false
+	var secretSourceMigrations []configSecretSourceMigration
 	generated := make([]string, 0, 8)
 	if changed, err := ensureEncryptionKey(cfg); err != nil {
 		return nil, err
@@ -1528,6 +1550,20 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 	cfg.generatedSecretPaths = generated
 	cfg.Server.OperatorTokenInvalid = cfg.Server.Token != "" && !validOperatorToken(cfg.Server.Token)
 	if needsPersist {
+		secretSourceMigrations, err = prepareConfigSecretSourceMigrations(cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if needsPersist {
+		previousSecrets, err = os.ReadFile(secretPath)
+		if err == nil {
+			previousSecretsExisted = true
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("cannot snapshot existing secrets before migration: %w", err)
+		}
+	}
+	if needsPersist {
 		if persistErr := saveSecrets(secretPath, cfg); persistErr != nil {
 			if errors.Is(persistErr, errInvalidSecretsFile) {
 				log.Printf("Warning: generated server secrets remain in memory because %s is invalid", secretPath)
@@ -1536,10 +1572,17 @@ func LoadApplicationConfig(path string) (*ApplicationConfig, error) {
 			}
 		} else {
 			secretsPersisted = true
+			persistedSecrets, err = os.ReadFile(secretPath)
+			if err != nil {
+				return nil, fmt.Errorf("cannot snapshot persisted secrets before migration: %w", err)
+			}
 		}
 	}
 	if secretsPersisted {
-		if err := migrateConfigSecretsFromSources(cfg); err != nil {
+		if err := applyConfigSecretSourceMigrations(secretSourceMigrations); err != nil {
+			if rollbackErr := restoreConfigFileIfUnchanged(secretPath, persistedSecrets, previousSecrets, previousSecretsExisted); rollbackErr != nil {
+				return nil, errors.Join(err, fmt.Errorf("cannot roll back persisted secrets: %w", rollbackErr))
+			}
 			return nil, err
 		}
 	}
@@ -1865,7 +1908,11 @@ func migrateLegacyConfigYAML(path string, data []byte) []byte {
 		return data
 	}
 	migrated := []byte(output.String())
-	preserved, ok := rewriteYAMLSourceDiff(data, rootBeforeMigration(data), root)
+	preserved, ok, rewriteErr := rewriteYAMLSourceDiff(data, rootBeforeMigration(data), root)
+	if rewriteErr != nil {
+		log.Printf("Warning: legacy config in %s could not be rewritten without changing unrelated source bytes: %v", path, rewriteErr)
+		return migrated
+	}
 	if !ok {
 		log.Printf("Warning: legacy config in %s could not be rewritten without changing unrelated source bytes", path)
 		return migrated
@@ -1910,13 +1957,13 @@ func rootBeforeMigration(data []byte) *yaml.Node {
 	return document.Content[0]
 }
 
-func rewriteYAMLSourceDiff(data []byte, original, updated *yaml.Node) ([]byte, bool) {
+func rewriteYAMLSourceDiff(data []byte, original, updated *yaml.Node) ([]byte, bool, error) {
 	if original == nil || updated == nil {
-		return data, false
+		return data, false, nil
 	}
 	var edits []yamlSourceEdit
 	if !collectYAMLSourceEdits(original, updated, nil, &edits) {
-		return data, false
+		return data, false, nil
 	}
 	priority := map[byte]int{'a': 0, 'r': 1, 's': 2, 'd': 3}
 	sort.SliceStable(edits, func(left, right int) bool {
@@ -1927,49 +1974,55 @@ func rewriteYAMLSourceDiff(data []byte, original, updated *yaml.Node) ([]byte, b
 		var document yaml.Node
 		parseErr := yaml.Unmarshal(result, &document)
 		if parseErr != nil || len(document.Content) == 0 {
-			return data, false
+			if parseErr == nil {
+				parseErr = fmt.Errorf("empty YAML document")
+			}
+			return data, false, fmt.Errorf("parse source after edit %s: %w", strings.Join(edit.path, "."), parseErr)
 		}
 		root := document.Content[0]
 		switch edit.kind {
 		case 'd':
 			var ok bool
-			result, ok, _ = removeYAMLSourcePath(result, root, edit.path)
+			var err error
+			result, ok, err = removeYAMLSourcePath(result, root, edit.path)
+			if err != nil {
+				return data, false, fmt.Errorf("remove YAML path %s: %w", strings.Join(edit.path, "."), err)
+			}
 			if !ok {
-				return data, false
+				return data, false, nil
 			}
 		case 's':
 			node := yamlNodeAtPath(root, edit.path)
 			if node == nil {
-				return data, false
+				return data, false, nil
 			}
 			replacement, ok, err := replaceYAMLScalarText(result, node, edit.value)
-			if err != nil || !ok {
-				return data, false
+			if err != nil {
+				return data, false, fmt.Errorf("replace YAML scalar %s: %w", strings.Join(edit.path, "."), err)
+			}
+			if !ok {
+				return data, false, nil
 			}
 			result = replacement
 		case 'r':
 			var ok bool
-			result, ok, _ = removeYAMLSourcePath(result, root, edit.path)
-			if !ok {
-				return data, false
+			var err error
+			result, ok, err = replaceYAMLSourceValueInPlace(result, root, edit.path, edit.value)
+			if err != nil {
+				return data, false, fmt.Errorf("replace YAML value %s: %w", strings.Join(edit.path, "."), err)
 			}
-			var nextDocument yaml.Node
-			if yaml.Unmarshal(result, &nextDocument) != nil || len(nextDocument.Content) == 0 {
-				return data, false
-			}
-			result, ok = appendYAMLSourceMappingEntry(result, nextDocument.Content[0], edit.parentPath, edit.path[len(edit.path)-1], edit.value)
 			if !ok {
-				return data, false
+				return data, false, nil
 			}
 		case 'a':
 			var ok bool
 			result, ok = appendYAMLSourceMappingEntry(result, root, edit.parentPath, edit.path[len(edit.path)-1], edit.value)
 			if !ok {
-				return data, false
+				return data, false, nil
 			}
 		}
 	}
-	return result, true
+	return result, true, nil
 }
 
 func collectYAMLSourceEdits(original, updated *yaml.Node, parent []string, edits *[]yamlSourceEdit) bool {
@@ -4074,6 +4127,8 @@ func writeConfigSourceChanges(path string, changes map[string][]string, values *
 		}
 		root = document.Content[0]
 	}
+	sourceBaseData := append([]byte(nil), sourceData...)
+	sourceBaseRoot := cloneYAMLNode(root)
 	keys := make([]string, 0, len(changes))
 	updatedSources := make(map[string]configValueSource, len(changes))
 	removedSources := make([]string, 0)
@@ -4154,16 +4209,14 @@ func writeConfigSourceChanges(path string, changes map[string][]string, values *
 		}
 		return nil
 	}
-	var output strings.Builder
-	encoder := yaml.NewEncoder(&output)
-	encoder.SetIndent(2)
-	if err := encoder.Encode(root); err != nil {
-		return fmt.Errorf("encode configuration source %s: %w", path, err)
+	output, preserved, rewriteErr := rewriteYAMLSourceDiff(sourceBaseData, sourceBaseRoot, root)
+	if rewriteErr != nil {
+		return fmt.Errorf("cannot patch configuration source %s: %w", path, rewriteErr)
 	}
-	if err := encoder.Close(); err != nil {
-		return fmt.Errorf("encode configuration source %s: %w", path, err)
+	if !preserved {
+		return fmt.Errorf("cannot update configuration source %s without changing unrelated YAML bytes", path)
 	}
-	if err := writePrivateConfigFile(path, []byte(output.String())); err != nil {
+	if err := writePrivateConfigFile(path, output); err != nil {
 		return fmt.Errorf("cannot write configuration source %s: %w", path, err)
 	}
 	for _, key := range removedSources {
@@ -4176,11 +4229,100 @@ func writeConfigSourceChanges(path string, changes map[string][]string, values *
 }
 
 func replaceYAMLScalarText(data []byte, existing, replacement *yaml.Node) ([]byte, bool, error) {
-	if existing.Line < 1 || existing.Column < 1 || existing.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+	if existing.Line < 1 || existing.Column < 1 {
 		return data, false, nil
+	}
+	if existing.Kind == yaml.ScalarNode && existing.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+		return replaceYAMLBlockScalarText(data, existing, replacement)
 	}
 	updated, ok := replaceYAMLNodeText(data, existing, replacement)
 	return updated, ok, nil
+}
+
+func replaceYAMLBlockScalarText(data []byte, existing, replacement *yaml.Node) ([]byte, bool, error) {
+	headerStart, headerEnd := yamlLineOffsets(data, existing.Line)
+	valueStart := existing.Column - 1
+	if headerStart < 0 || headerEnd < headerStart || valueStart < 0 || valueStart >= headerEnd-headerStart {
+		return data, false, nil
+	}
+	header := data[headerStart:headerEnd]
+	if len(header) > 0 && header[len(header)-1] == '\r' {
+		header = header[:len(header)-1]
+	}
+	headerIndent := 0
+	for headerIndent < len(header) && (header[headerIndent] == ' ' || header[headerIndent] == '\t') {
+		headerIndent++
+	}
+	if valueStart < headerIndent {
+		return data, false, nil
+	}
+	markerEnd := valueStart
+	for markerEnd < len(header) && header[markerEnd] != ' ' && header[markerEnd] != '\t' && header[markerEnd] != '#' {
+		markerEnd++
+	}
+	if markerEnd == valueStart {
+		return data, false, nil
+	}
+	encoded, err := encodeYAMLNode(replacement)
+	if err != nil {
+		return data, false, err
+	}
+	encodedLines := strings.Split(strings.TrimSuffix(strings.TrimSuffix(encoded, "\n"), "\r"), "\n")
+	if len(encodedLines) == 0 || encodedLines[0] == "" {
+		return data, false, nil
+	}
+	newline := "\n"
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	newHeader := make([]byte, 0, len(header)+len(encodedLines[0]))
+	newHeader = append(newHeader, header[:valueStart]...)
+	newHeader = append(newHeader, encodedLines[0]...)
+	newHeader = append(newHeader, header[markerEnd:]...)
+	var newBlock bytes.Buffer
+	newBlock.Write(newHeader)
+	headerHasNewline := headerEnd < len(data) && (data[headerEnd] == '\n' || data[headerEnd] == '\r' && headerEnd+1 < len(data) && data[headerEnd+1] == '\n')
+	if len(encodedLines) > 1 || headerHasNewline {
+		newBlock.WriteString(newline)
+	}
+	for _, line := range encodedLines[1:] {
+		if line != "" {
+			newBlock.Write(bytes.Repeat([]byte(" "), headerIndent))
+		}
+		newBlock.WriteString(line)
+		newBlock.WriteString(newline)
+	}
+	var bodyEnd int
+	foundBodyEnd := false
+	for lineNumber := existing.Line + 1; ; lineNumber++ {
+		lineStart, lineEnd := yamlLineOffsets(data, lineNumber)
+		if lineStart < 0 {
+			bodyEnd = len(data)
+			foundBodyEnd = true
+			break
+		}
+		content := data[lineStart:lineEnd]
+		if len(content) > 0 && content[len(content)-1] == '\r' {
+			content = content[:len(content)-1]
+		}
+		indent := 0
+		for indent < len(content) && (content[indent] == ' ' || content[indent] == '\t') {
+			indent++
+		}
+		if indent < len(content) && indent <= headerIndent {
+			bodyEnd = lineStart
+			foundBodyEnd = true
+			break
+		}
+	}
+	if !foundBodyEnd {
+		return data, false, nil
+	}
+	updated := make([]byte, 0, len(data)+newBlock.Len()-(bodyEnd-headerStart))
+	updated = append(updated, data[:headerStart]...)
+	updated = append(updated, newBlock.Bytes()...)
+	updated = append(updated, data[bodyEnd:]...)
+	return updated, true, nil
 }
 
 func replaceYAMLNodeText(data []byte, existing, replacement *yaml.Node) ([]byte, bool) {
@@ -4496,19 +4638,92 @@ func setYAMLSourcePath(data []byte, root *yaml.Node, path []string, value *yaml.
 			return updated, ok, err
 		}
 	}
+	if existing != nil && existing.Kind == yaml.MappingNode && value.Kind == yaml.MappingNode {
+		updatedRoot := cloneYAMLNode(root)
+		setYAMLPath(updatedRoot, path, cloneYAMLNode(value))
+		updated, ok, err := rewriteYAMLSourceDiff(data, root, updatedRoot)
+		return updated, ok, err
+	}
 	if existing != nil {
-		updated, ok, err := removeYAMLSourcePath(data, root, path)
-		if err != nil || !ok {
-			return data, false, err
-		}
-		var document yaml.Node
-		updatedRoot := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		if yaml.Unmarshal(updated, &document) == nil && len(document.Content) > 0 {
-			updatedRoot = document.Content[0]
-		}
-		return appendYAMLSourcePath(updated, updatedRoot, path, value)
+		return replaceYAMLSourceValueInPlace(data, root, path, value)
 	}
 	return appendYAMLSourcePath(data, root, path, value)
+}
+
+func replaceYAMLSourceValueInPlace(data []byte, root *yaml.Node, path []string, replacement *yaml.Node) ([]byte, bool, error) {
+	existing := yamlNodeAtPath(root, path)
+	if existing == nil || replacement == nil {
+		return data, false, nil
+	}
+	if existing.Style&yaml.FlowStyle != 0 && (replacement.Kind == yaml.MappingNode || replacement.Kind == yaml.SequenceNode) {
+		updated := cloneYAMLNode(replacement)
+		updated.Style |= yaml.FlowStyle
+		changed, ok := replaceYAMLNodeText(data, existing, updated)
+		return changed, ok, nil
+	}
+	if existing.Kind != yaml.ScalarNode || (replacement.Kind != yaml.MappingNode && replacement.Kind != yaml.SequenceNode) || existing.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+		return data, false, nil
+	}
+	parent := yamlNodeAtPath(root, path[:len(path)-1])
+	if parent == nil || parent.Kind != yaml.MappingNode {
+		return data, false, nil
+	}
+	if parent.Style&yaml.FlowStyle != 0 {
+		updated := cloneYAMLNode(replacement)
+		updated.Style |= yaml.FlowStyle
+		changed, ok := replaceYAMLNodeText(data, existing, updated)
+		return changed, ok, nil
+	}
+	lineStart, lineEnd := yamlLineOffsets(data, existing.Line)
+	valueStart := existing.Column - 1
+	if lineStart < 0 || lineEnd < lineStart || valueStart < 0 || valueStart >= lineEnd-lineStart {
+		return data, false, nil
+	}
+	line := data[lineStart:lineEnd]
+	contentEnd := len(line)
+	if contentEnd > 0 && line[contentEnd-1] == '\r' {
+		contentEnd--
+	}
+	content := line[:contentEnd]
+	if valueStart >= len(content) {
+		return data, false, nil
+	}
+	commentStart := yamlInlineCommentOffset(content, valueStart)
+	newHeader := append([]byte(nil), content[:valueStart]...)
+	if commentStart >= 0 {
+		newHeader = append(newHeader, content[commentStart:]...)
+	} else {
+		newHeader = bytes.TrimRight(newHeader, " \t")
+	}
+	indent := 0
+	for indent < len(content) && (content[indent] == ' ' || content[indent] == '\t') {
+		indent++
+	}
+	encoded, err := encodeYAMLNode(replacement)
+	if err != nil {
+		return data, false, err
+	}
+	newline := "\n"
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	var replacementText bytes.Buffer
+	replacementText.Write(newHeader)
+	replacementText.WriteString(newline)
+	for _, encodedLine := range strings.Split(encoded, "\n") {
+		replacementText.Write(bytes.Repeat([]byte(" "), indent+2))
+		replacementText.WriteString(encodedLine)
+		replacementText.WriteString(newline)
+	}
+	end := lineEnd
+	if end < len(data) && data[end] == '\n' {
+		end++
+	}
+	updated := make([]byte, 0, len(data)+replacementText.Len()-(end-lineStart))
+	updated = append(updated, data[:lineStart]...)
+	updated = append(updated, replacementText.Bytes()...)
+	updated = append(updated, data[end:]...)
+	return updated, true, nil
 }
 
 func appendYAMLSourcePath(data []byte, root *yaml.Node, path []string, value *yaml.Node) ([]byte, bool, error) {
@@ -4536,10 +4751,17 @@ func isSecretConfigValue(path string, value *yaml.Node) bool {
 	return isSecretConfigPath(path)
 }
 
-func migrateConfigSecretsFromSources(cfg *ApplicationConfig) error {
+type configSecretSourceMigration struct {
+	path     string
+	original []byte
+	updated  []byte
+	keys     []string
+}
+
+func prepareConfigSecretSourceMigrations(cfg *ApplicationConfig) ([]configSecretSourceMigration, error) {
 	canonical, err := canonicalConfigNode(cfg)
 	if err != nil {
-		return fmt.Errorf("cannot inspect configuration secrets: %w", err)
+		return nil, fmt.Errorf("cannot inspect configuration secrets: %w", err)
 	}
 	files := make(map[string]map[string][]string)
 	for key, source := range configSources {
@@ -4557,79 +4779,144 @@ func migrateConfigSecretsFromSources(cfg *ApplicationConfig) error {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
+	migrations := make([]configSecretSourceMigration, 0, len(paths))
 	for _, path := range paths {
 		info, err := os.Lstat(path)
 		if err != nil {
-			return fmt.Errorf("cannot inspect secret source %s: %w", path, err)
+			return nil, fmt.Errorf("cannot inspect secret source %s: %w", path, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("cannot hand off secrets from %s: source is not a regular file", path)
+			return nil, fmt.Errorf("cannot hand off secrets from %s: source is not a regular file", path)
 		}
 		original, err := os.ReadFile(path)
 		if err != nil {
-			return fmt.Errorf("cannot read secret source %s: %w", path, err)
+			return nil, fmt.Errorf("cannot read secret source %s: %w", path, err)
 		}
 		var document yaml.Node
 		if err := yaml.Unmarshal(original, &document); err != nil || len(document.Content) == 0 {
 			if err == nil {
 				err = fmt.Errorf("empty YAML document")
 			}
-			return fmt.Errorf("cannot remove secrets from %s: %w", path, err)
-		}
-		if err := writePrivateConfigFile(path+".bak", original); err != nil {
-			return fmt.Errorf("cannot back up secret source %s: %w", path, err)
+			return nil, fmt.Errorf("cannot remove secrets from %s: %w", path, err)
 		}
 		keys := make([]string, 0, len(files[path]))
 		for key := range files[path] {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		updated := original
+		updated := append([]byte(nil), original...)
 		root := document.Content[0]
-		requiresEncoding := false
 		for _, key := range keys {
 			var ok bool
 			updated, ok, err = removeYAMLSourcePath(updated, root, files[path][key])
 			if err != nil {
-				return fmt.Errorf("cannot remove secret from %s: %w", path, err)
+				return nil, fmt.Errorf("cannot remove secret %s from %s: %w", key, path, err)
 			}
 			if !ok {
-				removeYAMLPath(root, files[path][key])
-				requiresEncoding = true
-				continue
-			}
-			if requiresEncoding {
-				removeYAMLPath(root, files[path][key])
-				continue
+				return nil, fmt.Errorf("cannot hand off secret %s from %s without changing unrelated YAML bytes", key, path)
 			}
 			if err := yaml.Unmarshal(updated, &document); err != nil || len(document.Content) == 0 {
 				if err == nil {
 					err = fmt.Errorf("empty YAML document")
 				}
-				return fmt.Errorf("cannot remove secret from %s: %w", path, err)
+				return nil, fmt.Errorf("cannot remove secret from %s: %w", path, err)
 			}
 			root = document.Content[0]
 		}
-		if requiresEncoding {
-			var output strings.Builder
-			encoder := yaml.NewEncoder(&output)
-			encoder.SetIndent(2)
-			if err := encoder.Encode(root); err != nil {
-				return fmt.Errorf("encode secret source %s: %w", path, err)
-			}
-			if err := encoder.Close(); err != nil {
-				return fmt.Errorf("encode secret source %s: %w", path, err)
-			}
-			updated = []byte(output.String())
+		migrations = append(migrations, configSecretSourceMigration{path: path, original: original, updated: updated, keys: keys})
+	}
+	return migrations, nil
+}
+
+func applyConfigSecretSourceMigrations(migrations []configSecretSourceMigration) error {
+	for _, migration := range migrations {
+		current, err := os.ReadFile(migration.path)
+		if err != nil {
+			return fmt.Errorf("cannot recheck secret source %s before hand-off: %w", migration.path, err)
 		}
-		if err := writePrivateConfigFile(path, updated); err != nil {
-			return fmt.Errorf("cannot remove secrets from source %s: %w", path, err)
+		if !bytes.Equal(current, migration.original) {
+			return fmt.Errorf("cannot hand off secrets from %s: source changed after preflight", migration.path)
 		}
-		for _, key := range keys {
+	}
+	changed := make([]configSecretSourceMigration, 0, len(migrations))
+	for _, migration := range migrations {
+		current, err := os.ReadFile(migration.path)
+		if err != nil {
+			return rollbackConfigSecretSources(changed, fmt.Errorf("cannot recheck secret source %s before hand-off: %w", migration.path, err))
+		}
+		if !bytes.Equal(current, migration.original) {
+			return rollbackConfigSecretSources(changed, fmt.Errorf("cannot hand off secrets from %s: source changed after preflight", migration.path))
+		}
+		if err := writePrivateConfigFile(migration.path+".bak", migration.original); err != nil {
+			return rollbackConfigSecretSources(changed, fmt.Errorf("cannot back up secret source %s: %w", migration.path, err))
+		}
+		changed = append(changed, migration)
+		if err := writePrivateConfigFile(migration.path, migration.updated); err != nil {
+			return rollbackConfigSecretSources(changed, fmt.Errorf("cannot remove secrets from source %s: %w", migration.path, err))
+		}
+	}
+	for _, migration := range migrations {
+		for _, key := range migration.keys {
 			delete(configSources, key)
 		}
 	}
 	return nil
+}
+
+func rollbackConfigSecretSources(migrations []configSecretSourceMigration, cause error) error {
+	for index := len(migrations) - 1; index >= 0; index-- {
+		migration := migrations[index]
+		current, err := os.ReadFile(migration.path)
+		if err == nil && bytes.Equal(current, migration.original) {
+			continue
+		}
+		if err != nil {
+			cause = errors.Join(cause, fmt.Errorf("cannot inspect secret source %s before restore: %w", migration.path, err))
+			continue
+		}
+		if !bytes.Equal(current, migration.updated) {
+			cause = errors.Join(cause, fmt.Errorf("cannot restore secret source %s: source changed during hand-off", migration.path))
+			continue
+		}
+		if err := writePrivateConfigFile(migration.path, migration.original); err != nil {
+			cause = errors.Join(cause, fmt.Errorf("cannot restore secret source %s: %w", migration.path, err))
+		}
+	}
+	return cause
+}
+
+func restoreConfigFileIfUnchanged(path string, expected, data []byte, existed bool) error {
+	current, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if os.IsNotExist(err) {
+		if !existed {
+			return nil
+		}
+		return fmt.Errorf("%s disappeared before rollback", path)
+	}
+	if existed && bytes.Equal(current, data) {
+		return nil
+	}
+	if !bytes.Equal(current, expected) {
+		return fmt.Errorf("%s changed during secret hand-off; preserving the newer file", path)
+	}
+	if existed {
+		return writePrivateConfigFile(path, data)
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func migrateConfigSecretsFromSources(cfg *ApplicationConfig) error {
+	migrations, err := prepareConfigSecretSourceMigrations(cfg)
+	if err != nil {
+		return err
+	}
+	return applyConfigSecretSourceMigrations(migrations)
 }
 
 func setYAMLPath(root *yaml.Node, path []string, value *yaml.Node) {
@@ -4711,23 +4998,23 @@ func saveConfig(cfg *ApplicationConfig, path string) error {
 	return nil
 }
 
-func saveInitialApplicationConfig(cfg *ApplicationConfig, path string) error {
+func saveInitialApplicationConfig(cfg *ApplicationConfig, path string) ([]byte, error) {
 	dir := filepath.Dir(path)
 	if err := secureConfigDirectory(dir); err != nil {
-		return err
+		return nil, err
 	}
 	secretsPath := filepath.Join(dir, "secrets.yml")
 	if err := saveSecrets(secretsPath, cfg); err != nil {
-		if errors.Is(err, errInvalidSecretsFile) {
-			log.Printf("Warning: generated server secrets remain in memory because %s is invalid", secretsPath)
-		} else {
-			return fmt.Errorf("failed to save secrets: %w", err)
-		}
+		return nil, fmt.Errorf("failed to save secrets: %w", err)
+	}
+	persistedSecrets, err := os.ReadFile(secretsPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to inspect saved secrets: %w", err)
 	}
 	if err := writePrivateConfigFile(path, []byte(generateInitialConfigYAML(cfg))); err != nil {
-		return err
+		return persistedSecrets, err
 	}
-	return nil
+	return persistedSecrets, nil
 }
 
 func secureConfigDirectory(dir string) error {
@@ -6264,7 +6551,7 @@ func writePrivateConfigFile(path string, data []byte) error {
 		_ = os.Remove(temporary)
 		return err
 	}
-	return os.Chmod(path, 0o600)
+	return nil
 }
 
 // formatFloatSlice formats a float64 slice (e.g. histogram buckets) for YAML

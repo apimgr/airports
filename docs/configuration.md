@@ -74,8 +74,12 @@ warned about and retained.
 Credentials belong in `secrets.yml`, which is merged after all drop-ins. If a
 credential is found in `server.yml` or a drop-in, startup first writes it to
 `secrets.yml` atomically with mode `0600`, then makes a byte-for-byte `.bak`
-of the source and removes the credential from that source. This ordering keeps
-the value from being lost. Credential values are never printed in logs or
+of each source and removes the credential from that source. If a source backup
+or removal fails, already changed sources are restored and the previous
+`secrets.yml` is restored (or the newly created file is removed); startup
+returns an error. On first run, a failure to create `server.yml` after saving
+secrets also restores the previous `secrets.yml`. Rollback failures are
+included in the error. Credential values are never printed in logs or
 configuration output. Backups include `secrets.yml` when it exists.
 
 `server.yml`, `secrets.yml`, every drop-in, and the `server.d/` directory use
