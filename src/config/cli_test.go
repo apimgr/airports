@@ -114,24 +114,28 @@ func TestExtractUpdateFlag(t *testing.T) {
 
 func TestExtractMaintenanceFlagAndNormalizeSubcommands(t *testing.T) {
 	tests := []struct {
-		name      string
-		args      []string
-		found     bool
-		action    string
-		target    string
-		remaining []string
+		name        string
+		args        []string
+		found       bool
+		action      string
+		target      string
+		includeSSL  bool
+		includeData bool
+		remaining   []string
 	}{
-		{"backup target", []string{"--maintenance", "backup", "/tmp/backup.tar.gz", "--config", "/cfg"}, true, "backup", "/tmp/backup.tar.gz", []string{"--config", "/cfg"}},
-		{"backup test target", []string{"--maintenance", "backup", "test", "/tmp/backup.tar.gz"}, true, "backup", "test /tmp/backup.tar.gz", nil},
-		{"inline help", []string{"--maintenance=--help", "--version"}, true, "help", "", []string{"--version"}},
-		{"compliance report", []string{"--maintenance", "compliance", "report"}, true, "compliance", "report", nil},
-		{"bare maintenance flag", []string{"--maintenance", "--debug"}, false, "", "", []string{"--maintenance", "--debug"}},
+		{"backup target", []string{"--maintenance", "backup", "/tmp/backup.tar.gz", "--config", "/cfg"}, true, "backup", "/tmp/backup.tar.gz", false, false, []string{"--config", "/cfg"}},
+		{"backup modifiers after target", []string{"--maintenance", "backup", "/tmp/backup.tar.gz", "--include-ssl", "--include-data"}, true, "backup", "/tmp/backup.tar.gz", true, true, nil},
+		{"backup modifiers before target", []string{"--maintenance", "backup", "--include-data", "/tmp/backup.tar.gz"}, true, "backup", "/tmp/backup.tar.gz", false, true, nil},
+		{"backup test target", []string{"--maintenance", "backup", "test", "/tmp/backup.tar.gz"}, true, "backup", "test /tmp/backup.tar.gz", false, false, nil},
+		{"inline help", []string{"--maintenance=--help", "--version"}, true, "help", "", false, false, []string{"--version"}},
+		{"compliance report", []string{"--maintenance", "compliance", "report"}, true, "compliance", "report", false, false, nil},
+		{"bare maintenance flag", []string{"--maintenance", "--debug"}, false, "", "", false, false, []string{"--maintenance", "--debug"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			found, action, target, remaining := extractMaintenanceFlag(test.args)
-			if found != test.found || action != test.action || target != test.target || strings.Join(remaining, "\x00") != strings.Join(test.remaining, "\x00") {
-				t.Fatalf("extractMaintenanceFlag(%v) = %t, %q, %q, %v", test.args, found, action, target, remaining)
+			found, action, target, includeSSL, includeData, remaining := extractMaintenanceFlag(test.args)
+			if found != test.found || action != test.action || target != test.target || includeSSL != test.includeSSL || includeData != test.includeData || strings.Join(remaining, "\x00") != strings.Join(test.remaining, "\x00") {
+				t.Fatalf("extractMaintenanceFlag(%v) = %t, %q, %q, %t, %t, %v", test.args, found, action, target, includeSSL, includeData, remaining)
 			}
 		})
 	}
@@ -159,7 +163,7 @@ func TestExtractMaintenanceFlagAndNormalizeSubcommands(t *testing.T) {
 	}
 
 	args := []string{"--maintenance", "security", "update", "sec_0123456789abcdef", "--comment", "Needs coordinated disclosure", "--config", "/cfg"}
-	found, action, target, remaining := extractMaintenanceFlag(args)
+	found, action, target, _, _, remaining := extractMaintenanceFlag(args)
 	if !found || action != "security" || target != strings.Join([]string{"update", "sec_0123456789abcdef", "--comment", "Needs coordinated disclosure"}, "\x00") || !reflect.DeepEqual(remaining, []string{"--config", "/cfg"}) {
 		t.Fatalf("extractMaintenanceFlag(security) = %t, %q, %q, %v", found, action, target, remaining)
 	}

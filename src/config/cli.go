@@ -34,6 +34,7 @@ type LaunchConfig struct {
 	ServiceAction                                                                          string
 	MaintenanceCommandFound                                                                bool
 	MaintenanceAction, MaintenanceTarget                                                   string
+	BackupIncludeSSL, BackupIncludeData                                                    bool
 }
 
 // UsageError marks an invalid command-line argument that should exit with
@@ -55,7 +56,7 @@ func Load(args []string) (*ServerConfig, error) {
 	launch.EmailFound, launch.EmailAction, launch.EmailAddress, launch.EmailDryRun, commandArgs, launch.EmailParseError = extractEmailFlag(commandArgs)
 	launch.TorFound, launch.TorAction, launch.TorSubAction, launch.TorArgument, commandArgs = extractTorCommand(commandArgs)
 	launch.ServiceFound, launch.ServiceAction, commandArgs = extractServiceFlag(commandArgs)
-	launch.MaintenanceCommandFound, launch.MaintenanceAction, launch.MaintenanceTarget, commandArgs = extractMaintenanceFlag(commandArgs)
+	launch.MaintenanceCommandFound, launch.MaintenanceAction, launch.MaintenanceTarget, launch.BackupIncludeSSL, launch.BackupIncludeData, commandArgs = extractMaintenanceFlag(commandArgs)
 
 	flags := flag.NewFlagSet("airports", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -295,7 +296,7 @@ func extractTorCommand(args []string) (found bool, action, subAction, argument s
 	return true, action, subAction, argument, args[len(args):]
 }
 
-func extractMaintenanceFlag(args []string) (found bool, action, target string, remaining []string) {
+func extractMaintenanceFlag(args []string) (found bool, action, target string, includeSSL, includeData bool, remaining []string) {
 	remaining = make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -332,6 +333,16 @@ func extractMaintenanceFlag(args []string) (found bool, action, target string, r
 			var values []string
 			for i+1 < len(args) {
 				nextArg := args[i+1]
+				if action == "backup" && nextArg == "--include-ssl" {
+					includeSSL = true
+					i++
+					continue
+				}
+				if action == "backup" && nextArg == "--include-data" {
+					includeData = true
+					i++
+					continue
+				}
 				if strings.HasPrefix(nextArg, "-") && (action != "security" || !isSecurityMaintenanceOption(nextArg)) && (action != "data" || nextArg != "--owner" && nextArg != "--output" && nextArg != "--yes" && nextArg != "-") {
 					break
 				}
@@ -340,7 +351,7 @@ func extractMaintenanceFlag(args []string) (found bool, action, target string, r
 				if action == "backup" && values[0] == "test" && len(values) == 1 {
 					continue
 				}
-				if action == "backup" || action == "restore" || action == "mode" || action == "compliance" {
+				if action == "backup" && len(values) >= 2 || action == "restore" || action == "mode" || action == "compliance" {
 					break
 				}
 				if action == "token" && (len(values) == 1 && values[0] == "list" || len(values) == 2) {
@@ -366,7 +377,7 @@ func extractMaintenanceFlag(args []string) (found bool, action, target string, r
 			target = strings.Join(values, separator)
 		}
 	}
-	return found, action, target, remaining
+	return found, action, target, includeSSL, includeData, remaining
 }
 
 func isMaintenanceAction(action string) bool {

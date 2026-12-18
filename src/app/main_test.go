@@ -49,7 +49,7 @@ func TestRegisterSchedulerTasksIncludesConfiguredMaintenanceTasks(t *testing.T) 
 	for _, id := range sched.RegisteredTaskIDs() {
 		registered[id] = true
 	}
-	for _, id := range []string{"security_cleanup", "keyserver_retry", "ip_block_cleanup", "health_probe", "i2p_health"} {
+	for _, id := range []string{"security_cleanup", "keyserver_retry", "ip_block_cleanup", "health_probe", "i2p_health", "cookie_key_rotation"} {
 		if !registered[id] {
 			t.Errorf("configured scheduler task %q was not registered", id)
 		}
@@ -869,6 +869,36 @@ func TestRunDiskPressureCleanupPrunesOnlyExpiredLogsAndOldBackups(t *testing.T) 
 	}
 }
 
+func TestRuntimeLoggingConfigMapsRemoteSinkSettings(t *testing.T) {
+	settings := config.DefaultApplicationConfig().Server
+	settings.Metrics.Loki = config.MetricsLokiConfig{
+		Enabled: true, Debug: true, URL: "https://logs.example/loki/api/v1/push",
+		Tenant: "tenant-a", Environment: "production",
+		Token: config.MetricsLokiTokenConfig{Push: "push-secret"}, Username: "loki-user", Password: "loki-password",
+	}
+	settings.Logging.Syslog = config.LogSyslogConfig{Enabled: true, ForwardDebug: true, Address: "collector.example:6514", Transport: "tls", Facility: 1, TLSVerifyPeer: true, TLSClientKeyFile: "collector.key"}
+	settings.Token = "server-secret"
+	got := toRuntimeLoggingConfig(settings, "/etc/airports")
+	if !got.Remote.Loki.Enabled || !got.Remote.Loki.Debug || got.Remote.Loki.URL != settings.Metrics.Loki.URL || got.Remote.Loki.Token != "push-secret" {
+		t.Fatalf("Loki runtime config = %#v", got.Remote.Loki)
+	}
+	if !got.Remote.Syslog.Enabled || !got.Remote.Syslog.ForwardDebug || got.Remote.Syslog.ConfigDir != "/etc/airports" || got.Remote.Syslog.ClientKeyFile != "collector.key" {
+		t.Fatalf("syslog runtime config = %#v", got.Remote.Syslog)
+	}
+	for _, secret := range []string{"server-secret", "push-secret", "loki-user", "loki-password"} {
+		found := false
+		for _, configured := range got.Remote.Secrets {
+			if configured == secret {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("configured secret %q is not included in remote redaction values", secret)
+		}
+	}
+}
+
 func TestPruneProjectTempFiles(t *testing.T) {
 	tempRoot := filepath.Join(newMainTestDir(t), "os-temp")
 	orgRoot := filepath.Join(tempRoot, paths.OrgName)
@@ -1192,7 +1222,11 @@ type redirectingTransport struct {
 }
 
 func (rt redirectingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	target, err := http.NewRequest(req.Method, rt.targetURL, req.Body)
+	targetURL := rt.targetURL + req.URL.Path
+	if req.URL.RawQuery != "" {
+		targetURL += "?" + req.URL.RawQuery
+	}
+	target, err := http.NewRequest(req.Method, targetURL, req.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -1264,9 +1298,10 @@ func TestMatchesBranch(t *testing.T) {
 		{"stable release matches stable", releaseInfo{TagName: "v1.2.3", Prerelease: false}, "stable", true},
 		{"stable release matches beta", releaseInfo{TagName: "v1.2.3", Prerelease: false}, "beta", true},
 		{"stable release matches devel", releaseInfo{TagName: "v1.2.3", Prerelease: false}, "devel", true},
-		{"beta tag matches beta", releaseInfo{TagName: "202512051430-beta", Prerelease: true}, "beta", true},
-		{"beta tag matches devel alias", releaseInfo{TagName: "202512051430-beta", Prerelease: true}, "daily", true},
-		{"beta tag does not match stable", releaseInfo{TagName: "202512051430-beta", Prerelease: true}, "stable", false},
+		{"timestamp beta tag matches beta", releaseInfo{TagName: "20251205143022-beta", Prerelease: true}, "beta", true},
+		{"timestamp beta tag matches devel alias", releaseInfo{TagName: "20251205143022-beta", Prerelease: true}, "daily", true},
+		{"timestamp beta tag does not match stable", releaseInfo{TagName: "20251205143022-beta", Prerelease: true}, "stable", false},
+		{"semver beta tag matches beta", releaseInfo{TagName: "V1.2.3-beta", Prerelease: true}, "beta", true},
 		{"devel rolling tag matches devel", releaseInfo{TagName: "devel", Prerelease: true}, "devel", true},
 		{"devel rolling tag matches rolling alias", releaseInfo{TagName: "devel", Prerelease: true}, "rolling", true},
 		{"devel tag does not match beta", releaseInfo{TagName: "devel", Prerelease: true}, "beta", false},
@@ -1280,12 +1315,11 @@ func TestMatchesBranch(t *testing.T) {
 	}
 }
 
-// TestFetchReleaseForBranchStable exercises the stable-channel path, which
-// must delegate to the GitHub "latest" endpoint and skip when already current.
+// TestFetchReleaseForBranchStable checks SemVer ordering independent of API order.
 func TestFetchReleaseForBranchStable(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","prerelease":false,"assets":[]}`))
+		_, _ = w.Write([]byte(`[{"tag_name":"v2.10.0","prerelease":false,"published_at":"2025-01-01T00:00:00Z","assets":[]},{"tag_name":"V2.9.9","prerelease":false,"published_at":"2026-01-01T00:00:00Z","assets":[]}]`))
 	}))
 	defer srv.Close()
 
@@ -1294,11 +1328,11 @@ func TestFetchReleaseForBranchStable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetchReleaseForBranch: %v", err)
 	}
-	if release == nil || release.TagName != "v9.9.9" {
-		t.Fatalf("fetchReleaseForBranch(stable) = %+v, want v9.9.9", release)
+	if release == nil || release.TagName != "v2.10.0" {
+		t.Fatalf("fetchReleaseForBranch(stable) = %+v, want SemVer-newest v2.10.0", release)
 	}
 
-	release, err = fetchReleaseForBranch(client, "stable", "9.9.9")
+	release, err = fetchReleaseForBranch(client, "stable", "2.10.0")
 	if err != nil {
 		t.Fatalf("fetchReleaseForBranch (current): %v", err)
 	}
@@ -1311,7 +1345,7 @@ func TestFetchReleaseForBranchStable(t *testing.T) {
 // the current binary's embedded BUILD_EPOCH and accepts daily as an alias.
 func TestFetchReleaseForBranchDevel(t *testing.T) {
 	originalBuildEpoch := BuildEpoch
-	BuildEpoch = strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
+	BuildEpoch = strconv.FormatInt(time.Now().Add(-2*time.Hour).Unix(), 10)
 	t.Cleanup(func() { BuildEpoch = originalBuildEpoch })
 	develPublished := time.Now().UTC().Format(time.RFC3339)
 	stablePublished := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
@@ -1319,7 +1353,7 @@ func TestFetchReleaseForBranchDevel(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `[
 			{"tag_name":"devel","prerelease":true,"published_at":%q,"assets":[]},
-			{"tag_name":"202512051430-beta","prerelease":true,"published_at":%q,"assets":[]},
+			{"tag_name":"20251205143022-beta","prerelease":true,"published_at":%q,"assets":[]},
 			{"tag_name":"v1.2.3","prerelease":false,"published_at":%q,"assets":[]}
 		]`, develPublished, stablePublished, stablePublished)
 	}))
@@ -1344,13 +1378,104 @@ func TestFetchReleaseForBranchDevel(t *testing.T) {
 	}
 }
 
+func TestSelectUpdateReleaseOrderingAndDefer(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	when := func(daysAgo int) time.Time { return now.Add(-time.Duration(daysAgo) * 24 * time.Hour) }
+	tests := []struct {
+		name      string
+		branch    string
+		current   string
+		releases  []releaseInfo
+		deferDays int
+		wantTag   string
+	}{
+		{
+			name: "stable uses SemVer instead of publication order", branch: "stable", current: "1.0.0",
+			releases: []releaseInfo{
+				{TagName: "v1.10.0", PublishedAt: when(1)},
+				{TagName: "1.9.9", PublishedAt: when(2)},
+			}, wantTag: "v1.10.0",
+		},
+		{
+			name: "beta chooses newest eligible stable even when newer release is deferred", branch: "beta", current: "1.2.2",
+			releases: []releaseInfo{
+				{TagName: "v1.2.4", PublishedAt: when(5)},
+				{TagName: "v1.2.3", PublishedAt: when(40)},
+			}, deferDays: 30, wantTag: "v1.2.3",
+		},
+		{
+			name: "stable wins publication tie against beta", branch: "beta", current: "1.0.0",
+			releases: []releaseInfo{
+				{TagName: "1.2.0", PublishedAt: when(2)},
+				{TagName: "1.3.0-beta", Prerelease: true, PublishedAt: when(2)},
+			}, wantTag: "1.2.0",
+		},
+		{
+			name: "timestamp beta compares by timestamp within format", branch: "beta", current: "20250101000000-beta",
+			releases: []releaseInfo{
+				{TagName: "20260101000000-beta", Prerelease: true, PublishedAt: when(3)},
+				{TagName: "20251231000000-beta", Prerelease: true, PublishedAt: when(1)},
+			}, wantTag: "20260101000000-beta",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := selectUpdateRelease(test.releases, test.branch, test.current, test.deferDays, now)
+			if test.wantTag == "" {
+				if got != nil {
+					t.Fatalf("selectUpdateRelease() = %q, want nil", got.TagName)
+				}
+				return
+			}
+			if got == nil || got.TagName != test.wantTag {
+				t.Fatalf("selectUpdateRelease() = %v, want %q", got, test.wantTag)
+			}
+		})
+	}
+}
+
+func TestReleaseIsNewerCrossFormatAndDevelMargin(t *testing.T) {
+	currentPublished := time.Date(2025, 12, 30, 0, 0, 0, 0, time.UTC)
+	originalBuildEpoch := BuildEpoch
+	BuildEpoch = strconv.FormatInt(currentPublished.Unix(), 10)
+	t.Cleanup(func() { BuildEpoch = originalBuildEpoch })
+	current := releaseInfo{TagName: "v1.0.0", PublishedAt: currentPublished}
+	candidate := releaseInfo{TagName: "20251231000000-beta", Prerelease: true, PublishedAt: currentPublished.Add(time.Hour)}
+	if !releaseIsNewer(candidate, "1.0.0", current, true) {
+		t.Fatal("cross-format beta published after current stable should be newer")
+	}
+	if releaseIsNewer(releaseInfo{TagName: "V1.0.0"}, "v1.0.0", releaseInfo{}, false) {
+		t.Fatal("same normalized stable tag should be current")
+	}
+	devel := releaseInfo{TagName: "devel", Prerelease: true, PublishedAt: currentPublished.Add(90 * time.Minute)}
+	if releaseIsNewer(devel, "devel", releaseInfo{}, false) {
+		t.Fatal("devel candidate within one hour of BUILD_EPOCH should not be newer")
+	}
+}
+
+func TestCurrentReleaseMetadataRequiresExactTag(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	newer := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)
+	releases := []releaseInfo{
+		{TagName: "1.2.3", PublishedAt: newer},
+		{TagName: "v1.2.3", PublishedAt: old},
+	}
+	got, ok := currentReleaseMetadata(releases, "v1.2.3")
+	if !ok || !got.PublishedAt.Equal(old) {
+		t.Fatalf("currentReleaseMetadata() = %+v, %t; want exact v1.2.3 metadata", got, ok)
+	}
+	if _, ok := currentReleaseMetadata(releases, "V1.2.3"); ok {
+		t.Fatal("currentReleaseMetadata() matched a normalized alias without an exact tag")
+	}
+}
+
 // TestRunScheduledUpdateCheckDeferDays covers PART 22 "Defer Semantics": the
 // scheduled update_check task must skip a release that hasn't aged past
 // defer_days, without touching LastNotifiedVersion.
 func TestRunScheduledUpdateCheckDeferDays(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"tag_name":"v9.9.9","prerelease":false,"published_at":%q,"assets":[]}`, time.Now().Add(-1*24*time.Hour).Format(time.RFC3339))
+		_, _ = fmt.Fprintf(w, `[{"tag_name":"v9.9.9","prerelease":false,"published_at":%q,"assets":[]}]`, time.Now().Add(-1*24*time.Hour).Format(time.RFC3339))
 	}))
 	defer srv.Close()
 
@@ -1378,7 +1503,7 @@ func TestRunScheduledUpdateCheckDeferDays(t *testing.T) {
 
 func TestRunScheduledUpdateCheckDevelIgnoresDeferDays(t *testing.T) {
 	originalBuildEpoch := BuildEpoch
-	BuildEpoch = strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
+	BuildEpoch = strconv.FormatInt(time.Now().Add(-2*time.Hour).Unix(), 10)
 	t.Cleanup(func() { BuildEpoch = originalBuildEpoch })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1406,7 +1531,7 @@ func TestRunScheduledUpdateCheckDevelIgnoresDeferDays(t *testing.T) {
 func TestRunScheduledUpdateCheckNotifiesOncePerVersion(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","prerelease":false,"assets":[]}`))
+		_, _ = w.Write([]byte(`[{"tag_name":"v9.9.9","prerelease":false,"published_at":"2025-01-01T00:00:00Z","assets":[]}]`))
 	}))
 	defer srv.Close()
 
@@ -1664,7 +1789,7 @@ func TestCreateBackupExplicitLocation(t *testing.T) {
 		t.Fatalf("MkdirAll(%q): %v", dataDir, err)
 	}
 
-	if err := createBackup(dest, false); err != nil {
+	if err := createBackup(dest, false, false, false); err != nil {
 		t.Fatalf("createBackup(%q): unexpected error: %v", dest, err)
 	}
 
@@ -1700,7 +1825,7 @@ func TestRestoreBackupSuccess(t *testing.T) {
 		t.Fatalf("MkdirAll(%q): %v", dataDir, err)
 	}
 
-	if err := createBackup(archive, false); err != nil {
+	if err := createBackup(archive, false, false, false); err != nil {
 		t.Fatalf("createBackup(%q): unexpected error: %v", archive, err)
 	}
 
@@ -1733,13 +1858,13 @@ func TestCreateBackupDefaultLocationIncrementalStartsAfterFirstFull(t *testing.T
 	}
 
 	dailyPath := filepath.Join(dir, ProjectName+"-daily.tar.gz")
-	if err := createBackup("", false); err != nil {
+	if err := createBackup("", false, false, false); err != nil {
 		t.Fatalf("first createBackup(\"\"): unexpected error: %v", err)
 	}
 	if _, err := os.Stat(dailyPath); !os.IsNotExist(err) {
 		t.Fatalf("first run should skip daily incremental, stat error = %v", err)
 	}
-	if err := createBackup("", false); err != nil {
+	if err := createBackup("", false, false, false); err != nil {
 		t.Fatalf("second createBackup(\"\"): unexpected error: %v", err)
 	}
 	info, err := os.Stat(dailyPath)
@@ -1782,7 +1907,7 @@ func TestCreateIncrementalBackupHourlyReplacesExistingFile(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		t.Fatalf("MkdirAll(%q): %v", dataDir, err)
 	}
-	if err := createBackup("", false); err != nil {
+	if err := createBackup("", false, false, false); err != nil {
 		t.Fatalf("createBackup() for hourly base: unexpected error: %v", err)
 	}
 
@@ -1841,7 +1966,7 @@ func TestCreateIncrementalBackupNotSubjectToFullBackupRetention(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		t.Fatalf("MkdirAll(%q): %v", dataDir, err)
 	}
-	if err := createBackup("", false); err != nil {
+	if err := createBackup("", false, false, false); err != nil {
 		t.Fatalf("createBackup() for daily base: unexpected error: %v", err)
 	}
 
@@ -1861,7 +1986,7 @@ func TestCreateIncrementalBackupNotSubjectToFullBackupRetention(t *testing.T) {
 		t.Fatalf("WriteFile(%q): %v", staleFull, err)
 	}
 
-	if err := createBackup("", false); err != nil {
+	if err := createBackup("", false, false, false); err != nil {
 		t.Fatalf("createBackup(\"\"): unexpected error: %v", err)
 	}
 

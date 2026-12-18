@@ -27,6 +27,7 @@ type LogWriter struct {
 	cfg          FileConfig
 	file         *os.File
 	lastRotation time.Time
+	onWrite      func(string)
 }
 
 // NewWriter creates a LogWriter for the given FileConfig rooted at dir (the
@@ -85,6 +86,9 @@ func (w *LogWriter) Write(line string) error {
 		line += "\n"
 	}
 	_, err := w.file.WriteString(line)
+	if err == nil && w.onWrite != nil {
+		w.onWrite(strings.TrimSuffix(line, "\n"))
+	}
 	return err
 }
 

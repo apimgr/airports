@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ['v*', '*.*.*']
+    tags: ['v*', 'V*', '*.*.*', '!*-beta']
   workflow_dispatch: {}
 
 concurrency:
@@ -49,7 +49,8 @@ jobs:
         run: |
           TAG="${GITEA_REF_NAME}"
           VERSION="$TAG"
-          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then VERSION="${TAG#v}"; fi
+          [[ "$TAG" =~ ^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Invalid stable tag: $TAG" >&2; exit 1; }
+          if [[ "$TAG" =~ ^[vV](0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then VERSION="${TAG#v}"; VERSION="${VERSION#V}"; fi
           echo "VERSION=$VERSION" >> "$GITEA_ENV"
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITEA_ENV"
           BUILD_EPOCH=$(date -u +%s)
@@ -136,23 +137,36 @@ jobs:
         run: |
           TAG="${GITEA_REF_NAME}"
           VERSION="$TAG"
-          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then VERSION="${TAG#v}"; fi
+          if [[ "$TAG" =~ ^[vV](0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then VERSION="${TAG#v}"; VERSION="${VERSION#V}"; fi
           printf '%s\n' "$VERSION" > binaries/version.txt
           tar --exclude='.git' --exclude='binaries' -czf "binaries/airports-${VERSION}-source.tar.gz" .
           cd binaries
           FILES="$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print | LC_ALL=C sort | sed 's#^./##')"
           printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha256sum "$file"; done > sha256.txt
           printf '%s\n' "$FILES" | while IFS= read -r file; do [ -z "$file" ] || sha512sum "$file"; done > sha512.txt
+      - name: Generate release notes
+        run: |
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          TAG="${GITEA_REF_NAME}"
+          PREV="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' "$TAG^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}$TAG"
+          {
+            echo "## Changes"
+            git log --no-merges --format='- %s (%h)' "$RANGE"
+            BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+            echo; echo "## Breaking changes"; echo "${BREAKING:-None.}"
+          } > release-notes.md
       - name: Create Gitea release and upload assets
         env:
           GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
         run: |
           test -n "$GITEA_TOKEN"
+          body="$(jq -n --arg tag "${{ gitea.ref_name }}" --arg body "$(cat release-notes.md)" '{tag_name:$tag,name:$tag,body:$body}')"
           response=$(curl -qsSf -X POST \
             -H "Authorization: token $GITEA_TOKEN" \
             -H 'Content-Type: application/json' \
             "${{ gitea.server_url }}/api/v1/repos/${{ gitea.repository }}/releases" \
-            -d '{"tag_name":"${{ gitea.ref_name }}","name":"${{ gitea.ref_name }}","body":"Airports release ${{ gitea.ref_name }}"}')
+            -d "$body")
           release_id=$(printf '%s' "$response" | jq -r '.id')
           test -n "$release_id" && test "$release_id" != null
           for asset in binaries/*; do

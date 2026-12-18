@@ -69,6 +69,10 @@ func TestDocumentationUIThemeAssets(t *testing.T) {
 		"/static/js/docs-swagger.js",
 		"/static/js/docs-graphql.js",
 		"/static/js/app.js",
+		"/static/js/pages/home.js",
+		"/static/js/pages/geoip.js",
+		"/static/js/pages/nearby.js",
+		"/static/js/components/airport-map.js",
 	} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		request.RemoteAddr = nextPageTestAddress()

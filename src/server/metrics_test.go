@@ -169,28 +169,24 @@ func TestTorRequestsMetricCountsOnlyCircuitMetadata(t *testing.T) {
 	}
 }
 
-func TestLokiServiceReturnsBoundedRecentStreams(t *testing.T) {
+func TestLokiServiceReturnsReadOnlyDeliveryStatus(t *testing.T) {
 	metrics := newMetrics(config.MetricsConfig{
-		Loki: config.MetricsLokiConfig{MaxEntries: 2, MaxAge: "1h"},
+		Loki: config.MetricsLokiConfig{},
 	}, buildInfo{}, time.Now(), "")
-	logs := logging.NewRecentLogBuffer(4)
-	_, _ = logs.Write([]byte("first\nsecond\nthird\n"))
-	metrics.setLokiLogs(logs)
+	metrics.remoteDelivery, _ = logging.NewRemoteDelivery(logging.RemoteConfig{Loki: logging.LokiConfig{Enabled: true, URL: "http://127.0.0.1:3100/loki/api/v1/push"}})
+	defer metrics.remoteDelivery.Close()
 
 	response := httptest.NewRecorder()
 	metrics.serviceHandler("loki").ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/server/metrics/loki", nil))
 	if response.Header().Get("Content-Type") != "application/json; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", response.Header().Get("Content-Type"))
 	}
-	var payload lokiResponse
+	var payload logging.DeliveryStatus
 	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode Loki stream: %v", err)
+		t.Fatalf("decode Loki status: %v", err)
 	}
-	if len(payload.Streams) != 1 || len(payload.Streams[0].Values) != 2 {
-		t.Fatalf("Loki stream values = %#v, want one stream with two entries", payload.Streams)
-	}
-	if payload.Streams[0].Values[0][1] != "second" || payload.Streams[0].Values[1][1] != "third" {
-		t.Errorf("Loki values = %#v, want newest two lines", payload.Streams[0].Values)
+	if !payload.Enabled || payload.State != "idle" || payload.QueueDepth != 0 || payload.LastSuccessAt != nil || payload.LastFailureCode != nil {
+		t.Errorf("Loki status = %#v, want enabled idle status with empty history", payload)
 	}
 }
 

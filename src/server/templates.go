@@ -66,6 +66,16 @@ var pageFiles = map[string]string{
 	"error":                   "error.tmpl",
 }
 
+var pageScriptFiles = map[string][]string{
+	"home":                {"js/pages/home.js"},
+	"airport":             {"js/components/airport-map.js"},
+	"search":              {"js/components/airport-map.js"},
+	"nearby":              {"js/pages/nearby.js", "js/components/airport-map.js"},
+	"geoip":               {"js/pages/geoip.js"},
+	"server_docs_swagger": {"vendor/swagger-ui/swagger-ui-bundle.js", "vendor/swagger-ui/swagger-ui-standalone-preset.js", "js/docs-swagger.js"},
+	"server_docs_graphql": {"vendor/graphiql/react.production.min.js", "vendor/graphiql/react-dom.production.min.js", "vendor/graphiql/graphiql.min.js", "js/docs-graphql.js"},
+}
+
 var pageTitleTranslationKeys = map[string]string{
 	"home":                    "homepage.title",
 	"airport_list":            "airport_list.title",
@@ -642,7 +652,16 @@ func (s *Server) injectCommonTemplateData(r *http.Request, m map[string]interfac
 		m["ConsentDataSold"] = privacy.Data.Sold
 	}
 	tracking := cfg.Server.Tracking
-	m["TrackingEnabled"] = canLoadAnalytics(r, cfg) && !s.isTorRequest(r)
+	m["TrackingEnabled"] = canLoadAnalytics(r, cfg) && !s.isTorRequest(r) && !s.isI2PRequest(r)
+	if enabled, _ := m["TrackingEnabled"].(bool); enabled {
+		m["TrackingMarkup"] = trackingMarkup(tracking)
+		if tracking.Type == "simple" {
+			m["TrackingNoscript"] = trackingNoscriptMarkup()
+		}
+	} else {
+		m["TrackingMarkup"] = template.HTML("")
+		m["TrackingNoscript"] = template.HTML("")
+	}
 	m["TrackingType"] = tracking.Type
 	m["TrackingID"] = tracking.ID
 	m["TrackingURL"] = tracking.URL
@@ -859,6 +878,8 @@ func (s *Server) executeTemplateStatus(w http.ResponseWriter, r *http.Request, p
 		}
 	}
 	if m, ok := data.(map[string]interface{}); ok {
+		m["Page"] = page
+		m["PageScripts"] = pageScriptFiles[page]
 		s.injectCommonTemplateData(r, m)
 	}
 	t, ok := pageTemplates[page]

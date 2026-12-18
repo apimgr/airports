@@ -72,13 +72,16 @@ pipeline {
                     }
                     // Determine build type and version
                     if (env.TAG_NAME) {
-                        // Release build (tag push) - matches release.yml
-                        env.BUILD_TYPE = 'release'
-                        env.VERSION = env.TAG_NAME.replaceFirst('^v', '')
-                    } else if (env.BRANCH_NAME == 'beta') {
-                        // Beta build - matches beta.yml
-                        env.BUILD_TYPE = 'beta'
-                        env.VERSION = sh(script: 'date -u +"%Y%m%d%H%M%S"', returnStdout: true).trim() + '-beta'
+                        def tag = env.TAG_NAME
+                        if (tag ==~ /[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)/) {
+                            env.BUILD_TYPE = 'release'
+                            env.VERSION = tag.replaceFirst('^[vV]', '')
+                        } else if (tag ==~ /(?:\d{14}|[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta/) {
+                            env.BUILD_TYPE = 'beta'
+                            env.VERSION = tag.replaceFirst('^[vV]', '')
+                        } else {
+                            error("Unsupported release tag: ${tag}")
+                        }
                     } else if (env.BRANCH_NAME == 'main') {
                         // Devel build on the sole long-lived branch.
                         // Devel identity is the commit being built, not a timestamp
@@ -559,7 +562,7 @@ pipeline {
             }
         }
 
-        // Beta Release - matches beta.yml (beta branch only)
+        // Beta Release - matches beta.yml (beta tags only)
         stage('Release: Beta') {
             agent { label 'amd64' }
             when {

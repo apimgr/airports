@@ -47,6 +47,9 @@ func IsGUIAvailable() bool {
 	return env.HasDisplay && !env.IsSSH && !env.IsMosh
 }
 
+// IsGUISupported reports whether this binary includes native GUI support.
+func IsGUISupported() bool { return true }
+
 // LaunchGUI opens the native Airports API client.
 func LaunchGUI(config NativeGUIConfig) error {
 	if !IsGUIAvailable() {

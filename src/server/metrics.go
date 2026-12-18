@@ -2,7 +2,6 @@ package server
 
 import (
 	"crypto/subtle"
-	"fmt"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -26,9 +25,9 @@ import (
 
 // appMetrics holds all registered Prometheus metrics for the airports server.
 type appMetrics struct {
-	registry   *prometheus.Registry
-	lokiLogs   *logging.RecentLogBuffer
-	lokiConfig config.MetricsLokiConfig
+	registry       *prometheus.Registry
+	remoteDelivery *logging.RemoteDelivery
+	lokiConfig     config.MetricsLokiConfig
 
 	// Application info/uptime — AI.md PART 20 "Required Metrics >
 	// Application Info".
@@ -208,6 +207,15 @@ func newMetrics(cfg config.MetricsConfig, build buildInfo, startTime time.Time, 
 			Help: "Contact submissions blocked by anti-spam reason.",
 		}, []string{"reason"}),
 	}
+	m.registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+		Name: "airports_remote_log_dropped_events_total",
+		Help: "Number of log events dropped because a remote sink queue was full.",
+	}, func() float64 {
+		if m.remoteDelivery == nil {
+			return 0
+		}
+		return float64(m.remoteDelivery.DroppedEvents())
+	}))
 
 	m.appUptimeSeconds = prometheus.NewGaugeFunc(
 		prometheus.GaugeOpts{
@@ -259,10 +267,6 @@ func (m *appMetrics) recordContactBlocked(reason string) {
 		return
 	}
 	m.contactBlockedTotal.WithLabelValues(reason).Inc()
-}
-
-func (m *appMetrics) setLokiLogs(buffer *logging.RecentLogBuffer) {
-	m.lokiLogs = buffer
 }
 
 func (m *appMetrics) setSchedulerMetrics(collector prometheus.Collector) {
@@ -592,48 +596,15 @@ func (m *appMetrics) serviceHandler(service string) http.Handler {
 	case "loki":
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			_ = encodeJSON(w, m.lokiStreams())
+			status := logging.DeliveryStatus{State: "disabled"}
+			if m.remoteDelivery != nil {
+				status = m.remoteDelivery.LokiStatus()
+			}
+			_ = encodeJSON(w, status)
 		})
 	default:
 		return m.handler()
 	}
-}
-
-type lokiResponse struct {
-	Streams []lokiStream `json:"streams"`
-}
-
-type lokiStream struct {
-	Stream map[string]string `json:"stream"`
-	Values [][]string        `json:"values"`
-}
-
-func (m *appMetrics) lokiStreams() lokiResponse {
-	response := lokiResponse{Streams: []lokiStream{}}
-	if m.lokiLogs == nil {
-		return response
-	}
-	maxEntries := m.lokiConfig.MaxEntries
-	if maxEntries <= 0 {
-		maxEntries = 1000
-	}
-	maxAge, err := time.ParseDuration(m.lokiConfig.MaxAge)
-	if err != nil || maxAge <= 0 {
-		maxAge = time.Hour
-	}
-	entries := m.lokiLogs.Recent(maxEntries, maxAge, time.Now().UTC())
-	if len(entries) == 0 {
-		return response
-	}
-	values := make([][]string, 0, len(entries))
-	for _, entry := range entries {
-		values = append(values, []string{fmt.Sprintf("%d", entry.Timestamp.UnixNano()), entry.Line})
-	}
-	response.Streams = append(response.Streams, lokiStream{
-		Stream: map[string]string{"app": "airports", "source": "server"},
-		Values: values,
-	})
-	return response
 }
 
 func grafanaMetricsDashboard() map[string]interface{} {

@@ -49,6 +49,7 @@
 
 - Scheduler status is CLI-only; do not add a scheduler status API route.
 - PART 20's `/server/metrics/loki` endpoint reports local delivery state only; it does not accept Loki pushes, probe the network, or expose log content or destination details.
+- Remote Loki and syslog forwarding uses independent bounded asynchronous queues; dropped events are counted and warned about locally, credentials are redacted, and debug forwarding is an independent switch for each sink. Syslog messages use RFC 5424 over UDP, TCP, or TLS.
 - Back up every `app_secrets` row, including previous keys and expiry rows. Restore without a filename selects the newest full archive by filename date and requires typed confirmation.
 
 ## Key Rules Summary
@@ -64,13 +65,14 @@
 | GeoIP databases | ASN, Country, City (IPv4+IPv6), WHOIS (derived join of ASN+Country, no separate file) |
 | Metrics format/endpoint | Prometheus text exposition via `github.com/prometheus/client_golang`, path `/metrics` (configurable), metrics prefixed `{project_name}_`, optional Bearer token auth |
 | Loki metrics endpoint | Read-only delivery status JSON; log delivery uses the configured outbound Loki sink separately |
+| Remote log sinks | Bounded async queues, retries, redaction, and drop counters; Loki pushes batched JSON over pinned HTTPS or explicitly private HTTP, syslog emits RFC 5424 over UDP/TCP/TLS, and each sink controls debug forwarding separately |
 | Grafana dashboard | Grafana 12.0+ Classic dashboard JSON only; `schemaVersion: 42`, `timeseries` panels; older versions unsupported |
 | Metrics naming | snake_case, unit suffix (`_seconds`/`_bytes`), counters end `_total`; low-cardinality labels only (never user_id/request_id/IP) |
 | Backup format | `.tar.gz` or `.tar.gz.enc` (AES-256-GCM, Argon2id key derivation); `{project_name}_backup_YYYY-MM-DD[_HHMMSS].tar.gz[.enc]` full + `{project_name}-daily.tar.gz[.enc]` incremental + optional `-hourly` |
 | Backup schedule | `backup_daily` at 02:00 creates a full + daily incremental (first run is full only); `backup_hourly` is disabled by default; retention defaults to `max_backups: 1`, with weekly/monthly/yearly retention disabled |
 | Compliance mode | If any `server.compliance` standard is enabled, backups are BLOCKED until an encryption password is set |
 | Restore | `{project_name} --maintenance restore <file>`; verifies checksum/manifest/decrypt before proceeding; requires `server.token` unless DB is empty |
-| Self-update command | `--update [check\|yes\|branch {stable\|beta\|daily}]` (alias `--maintenance update`); default `yes`; channels are cumulative (beta ⊇ stable, daily ⊇ beta ⊇ stable); checksum-verified download, platform-specific binary swap + service restart |
+| Self-update command | `--update [check\|yes\|branch {stable\|beta\|devel}]` (alias `--maintenance update`); default `yes`; `daily`, `rolling`, `dev`, and `development` normalize to `devel`; channels are cumulative (beta ⊇ stable, devel ⊇ beta ⊇ stable); checksum-verified download, platform-specific binary swap + service restart |
 | Update config | `server.update.branch`, `server.update.auto_install` (default false — notify only), `server.update.defer_days` (0-365, gates scheduled task only) |
 
 For complete details, see AI.md PART 17, PART 18, PART 19, PART 20, PART 21, PART 22.

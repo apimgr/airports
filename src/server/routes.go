@@ -120,6 +120,7 @@ func (s *Server) registerRoutes(r chi.Router, registerMetrics func(chi.Router, s
 	})
 	r.Get("/manifest.json", s.handleManifest)
 	r.Get("/sw.js", s.handleServiceWorker)
+	r.Get("/server/tracking.js", s.handleTrackingScript)
 
 	// Web routes (HTML - All Public, NO AUTH)
 	// Canonical paths per AI.md route table: /airports/search, /airports/nearby.

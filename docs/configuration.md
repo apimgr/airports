@@ -663,6 +663,34 @@ The service-specific endpoints are `/server/metrics/prometheus`,
 `/metrics` are controlled by `metrics.root.enabled`. See
 [admin.md](./admin.md) for scraper setup and dashboard operations.
 
+## Remote log delivery
+
+Remote delivery is disabled by default. Local files remain the canonical log
+record. Each enabled sink has its own bounded queue; queue pressure drops the
+newest event and increments `airports_remote_log_dropped_events_total`.
+Configured secrets are redacted before forwarding. Loki uses
+`metrics.loki.url`, tenant and credentials. Remote syslog uses
+`logs.syslog.address` and supports `udp`, `tcp`, and `tls`; TLS files are
+filenames under `config_dir/ssl/`, and the client key must have mode `0600`.
+The syslog facility accepts standard names such as `user` and `local0`.
+`logs.syslog.forward_debug` and `metrics.loki.debug` independently control
+debug forwarding to each sink.
+
+```yaml
+logs:
+  syslog:
+    enabled: false
+    forward_debug: false
+    address: ""
+    transport: udp
+    app_name: airports
+    facility: user
+    tls_verify_peer: true
+    tls_ca_file: ""
+    tls_client_cert_file: ""
+    tls_client_key_file: ""
+```
+
 ## Compliance Settings
 
 All standards are disabled by default and are configured independently in

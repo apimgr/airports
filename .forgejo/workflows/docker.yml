@@ -13,6 +13,7 @@ on:
       - 'CHANGELOG*'
     tags:
       - 'v*'
+      - 'V*'
       - '*.*.*'
       - '*-beta'
   schedule:
@@ -75,9 +76,14 @@ jobs:
           echo "YYMM=$(date +"%y%m")" >> $FORGEJO_ENV
           if [[ "${{ forgejo.ref }}" == refs/tags/* && "${{ forgejo.ref }}" != refs/tags/*-beta ]]; then
             VERSION="${FORGEJO_REF_NAME}"
-            # Strip 'v' prefix
-            echo "VERSION=${VERSION#v}" >> $FORGEJO_ENV
+            [[ "$VERSION" =~ ^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "invalid stable tag: $VERSION" >&2; exit 1; }
+            echo "VERSION=${VERSION#[vV]}" >> $FORGEJO_ENV
             echo "IS_TAG=true" >> $FORGEJO_ENV
+          elif [[ "${{ forgejo.ref }}" == refs/tags/*-beta ]]; then
+            VERSION="${FORGEJO_REF_NAME}"
+            [[ "$VERSION" =~ ^([0-9]{14}|[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$ ]] || { echo "invalid beta tag: $VERSION" >&2; exit 1; }
+            echo "VERSION=${VERSION#[vV]}" >> $FORGEJO_ENV
+            echo "IS_TAG=false" >> $FORGEJO_ENV
           else
             echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
             echo "IS_TAG=false" >> $FORGEJO_ENV

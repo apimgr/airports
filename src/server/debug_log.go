@@ -35,8 +35,10 @@ func (s *Server) debugMiddleware(next http.Handler) http.Handler {
 		var body []byte
 		s.configMu.RLock()
 		var debugConfig config.DebugConfig
+		serverTimingInDebugOnly := true
 		if s.config != nil {
 			debugConfig = s.config.Server.Debug
+			serverTimingInDebugOnly = s.config.Web.Headers.ServerTimingInDebugOnly
 		}
 		s.configMu.RUnlock()
 		if debugConfig.LogBodies && r.Body != nil {
@@ -45,7 +47,7 @@ func (s *Server) debugMiddleware(next http.Handler) http.Handler {
 			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
 		}
 
-		wrapped := &debugResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		wrapped := &debugResponseWriter{ResponseWriter: w, status: http.StatusOK, serverTimingDisabled: !serverTimingInDebugOnly}
 		wrapped.started = started
 		wrapped.timing = timing
 		if debugConfig.LogBodies {
@@ -169,6 +171,7 @@ type debugResponseWriter struct {
 	bodyLimit     int64
 	body          []byte
 	bodyTruncated bool
+	serverTimingDisabled bool
 }
 
 func (w *debugResponseWriter) WriteHeader(status int) {
@@ -178,7 +181,7 @@ func (w *debugResponseWriter) WriteHeader(status int) {
 }
 
 func (w *debugResponseWriter) setServerTiming() {
-	if w.started.IsZero() || w.Header().Get("Server-Timing") != "" {
+	if w.serverTimingDisabled || w.started.IsZero() || w.Header().Get("Server-Timing") != "" {
 		return
 	}
 	db, render := w.timing.durations()

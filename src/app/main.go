@@ -22,6 +22,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -31,6 +32,7 @@ import (
 	_ "time/tzdata" // embed the IANA timezone database for TZ / scheduler.timezone (alpine ships no zoneinfo)
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/mod/semver"
 	"golang.org/x/term"
 
 	"github.com/apimgr/airports/src/airports"
@@ -226,7 +228,7 @@ func Run(ctx context.Context, cfg config.ServerConfig) error {
 				file := strings.TrimSpace(strings.TrimPrefix(launch.MaintenanceTarget, "test"))
 				return testBackup(file, true)
 			}
-			return createBackup(launch.MaintenanceTarget, true)
+			return createBackup(launch.MaintenanceTarget, true, launch.BackupIncludeSSL, launch.BackupIncludeData)
 		case "restore":
 			return restoreBackup(launch.MaintenanceTarget, true)
 		case "update":
@@ -841,11 +843,10 @@ func run(ctx context.Context, options runConfig) error {
 	buildEpoch := firstNonEmpty(options.BuildEpoch, BuildEpoch)
 	buildDate := commonversion.BuildDateFromEpoch(buildEpoch, BuildDate)
 	officialSite := firstNonEmpty(options.OfficialSite, OfficialSite)
-	recentLogBuffer := logging.NewRecentLogBuffer(10_000)
 	previousSlogLogger := slog.Default()
 	defer slog.SetDefault(previousSlogLogger)
 	previousLogOutput := log.Writer()
-	log.SetOutput(logging.NewSynchronizedWriter(io.MultiWriter(previousLogOutput, recentLogBuffer)))
+	log.SetOutput(logging.NewSynchronizedWriter(previousLogOutput))
 	defer log.SetOutput(previousLogOutput)
 
 	// Apply the TZ env var (AI.md PART 8 "Runtime Variables") as early as
@@ -1044,7 +1045,7 @@ func run(ctx context.Context, options runConfig) error {
 	if mode.IsDebugEnabled() {
 		log.Println("Debug mode enabled")
 	}
-	startupLogManager := logging.NewLogManager(logsDir, toLoggingConfig(cfg.Server.Logging))
+	startupLogManager := logging.NewLogManager(logsDir, toRuntimeLoggingConfig(cfg.Server, configDir))
 	logLevel := cfg.Server.Logging.Level
 	if strings.TrimSpace(logLevel) == "" {
 		logLevel = mode.GetLogLevel()
@@ -1254,7 +1255,8 @@ func run(ctx context.Context, options runConfig) error {
 	}
 
 	// Create HTTP server
-	srv := server.NewServer(airportSvc, geoipSvc, cfg, sched, dbHandle, dataDir, configDir, torMgr, recentLogBuffer)
+	srv := server.NewServer(airportSvc, geoipSvc, cfg, sched, dbHandle, dataDir, configDir, torMgr)
+	srv.SetRemoteLogDelivery(startupLogManager.RemoteDelivery())
 	srv.SetI2PManager(i2pMgr)
 	defer func() {
 		if closeErr := i2pMgr.StopI2PService(); closeErr != nil {
@@ -1856,7 +1858,7 @@ func printHelp(binaryName string) {
 	fmt.Println()
 	fmt.Println("Maintenance / Admin:")
 	fmt.Println("  --maintenance                 Start in maintenance mode (read-only)")
-	fmt.Println("  --maintenance backup [path]   Create a backup now")
+	fmt.Println("  --maintenance backup [path] [--include-ssl] [--include-data]   Create a backup now")
 	fmt.Println("  --maintenance backup test [path]  Verify a backup and its incremental base")
 	fmt.Println("  --maintenance restore <path>  Restore from backup archive")
 	fmt.Println("  --maintenance update          Check for and install a server update")
@@ -1896,7 +1898,7 @@ func printMaintenanceHelp(binaryName string) {
 	fmt.Printf("  %s --maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,--help} [arguments]\n", binaryName)
 	fmt.Println()
 	fmt.Println("Commands:")
-	fmt.Println("  backup [path]                  Create a backup")
+	fmt.Println("  backup [path] [--include-ssl] [--include-data]  Create a backup")
 	fmt.Println("  restore <path>                 Restore a backup archive")
 	fmt.Println("  update                         Check for and install a server update")
 	fmt.Println("  mode {production|development|debug}  Set the application mode")
@@ -2401,7 +2403,7 @@ type schedulerDeps struct {
 // toggle in server.yml (matching PART 11 — every other log type is always
 // on), so Access/Server/Error/Security are always mapped Enabled: true.
 func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
-	return logging.LogManagerConfig{
+	result := logging.LogManagerConfig{
 		Level: lc.Level,
 		Access: logging.AccessFileConfig{
 			FileConfig: logging.FileConfig{
@@ -2458,6 +2460,96 @@ func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
 			Keep:     lc.Debug.Keep,
 		},
 	}
+	return result
+}
+
+func toRuntimeLoggingConfig(settings config.ServerSettings, configDir string) logging.LogManagerConfig {
+	result := toLoggingConfig(settings.Logging)
+	loki := settings.Metrics.Loki
+	syslog := settings.Logging.Syslog
+	result.Remote = logging.RemoteConfig{
+		Loki:    logging.LokiConfig{Enabled: loki.Enabled, Debug: loki.Debug, URL: loki.URL, Tenant: loki.Tenant, Environment: loki.Environment, Token: loki.Token.Push, Username: loki.Username, Password: loki.Password},
+		Syslog:  logging.SyslogConfig{Enabled: syslog.Enabled, ForwardDebug: syslog.ForwardDebug, TLSVerifyPeer: syslog.TLSVerifyPeer, Address: syslog.Address, Transport: syslog.Transport, AppName: syslog.AppName, Facility: int(syslog.Facility), ConfigDir: configDir, CAFile: syslog.TLSCAFile, ClientCertFile: syslog.TLSClientCertFile, ClientKeyFile: syslog.TLSClientKeyFile},
+		Secrets: configuredRemoteSecrets(settings),
+	}
+	return result
+}
+
+func referencedConnectionTLSFiles(settings config.ServerSettings) []string {
+	seen := make(map[string]struct{}, 6)
+	var files []string
+	for _, name := range []string{settings.Cache.TLSCA, settings.Cache.TLSCert, settings.Cache.TLSKey, settings.Logging.Syslog.TLSCAFile, settings.Logging.Syslog.TLSClientCertFile, settings.Logging.Syslog.TLSClientKeyFile} {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		files = append(files, name)
+	}
+	return files
+}
+
+func configuredRemoteSecrets(settings config.ServerSettings) []string {
+	seen := make(map[string]struct{})
+	var secrets []string
+	var walk func(reflect.Value, bool)
+	walk = func(value reflect.Value, secretContext bool) {
+		if !value.IsValid() {
+			return
+		}
+		for value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface {
+			if value.IsNil() {
+				return
+			}
+			value = value.Elem()
+		}
+		switch value.Kind() {
+		case reflect.Struct:
+			typeOf := value.Type()
+			for index := 0; index < value.NumField(); index++ {
+				fieldName := strings.ToLower(strings.ReplaceAll(typeOf.Field(index).Name, "_", ""))
+				isSecret := secretContext || strings.Contains(fieldName, "token") || strings.Contains(fieldName, "password") || strings.Contains(fieldName, "secret") || strings.Contains(fieldName, "credential") || strings.Contains(fieldName, "apikey") || fieldName == "encryptionkey" || fieldName == "username"
+				walk(value.Field(index), isSecret)
+			}
+		case reflect.Slice, reflect.Array:
+			for index := 0; index < value.Len(); index++ {
+				walk(value.Index(index), secretContext)
+			}
+		case reflect.String:
+			if secretContext {
+				secret := strings.TrimSpace(value.String())
+				if secret != "" {
+					if _, ok := seen[secret]; !ok {
+						seen[secret] = struct{}{}
+						secrets = append(secrets, secret)
+					}
+				}
+			}
+		}
+	}
+	walk(reflect.ValueOf(settings), false)
+	for _, raw := range []string{settings.Database.URL, settings.Cache.URL} {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.User == nil {
+			continue
+		}
+		if username := parsed.User.Username(); username != "" {
+			if _, ok := seen[username]; !ok {
+				seen[username] = struct{}{}
+				secrets = append(secrets, username)
+			}
+		}
+		if password, ok := parsed.User.Password(); ok && password != "" {
+			if _, found := seen[password]; !found {
+				seen[password] = struct{}{}
+				secrets = append(secrets, password)
+			}
+		}
+	}
+	return secrets
 }
 
 // toSSLConfig bridges config.SSLConfig (server.yml's `server.ssl` schema) to
@@ -2762,6 +2854,16 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 			return CleanupSecurityReportsContext(ctx, deps.db, deps.configDir, time.Now().UTC(), cfg.Server.Security.Reports.RetentionDays)
 		})
 
+	mustRegister("cookie_key_rotation", "Cookie signing key rotation", tasks.CookieKeyRotation.Schedule,
+		tasks.CookieKeyRotation.Enabled, tasks.CookieKeyRotation.RetryOnFail, tasks.CookieKeyRotation.RetryDelay,
+		func(ctx context.Context) error {
+			if deps.db == nil || deps.logMgr == nil {
+				return fmt.Errorf("cookie key rotation dependencies unavailable")
+			}
+			_, err := rotateCookieSigningKey(ctx, deps.db, deps.logMgr, time.Now().UTC())
+			return err
+		})
+
 	mustRegister("keyserver_retry", "PGP keyserver retry", tasks.KeyserverRetry.Schedule,
 		tasks.KeyserverRetry.Enabled, tasks.KeyserverRetry.RetryOnFail, tasks.KeyserverRetry.RetryDelay,
 		func(ctx context.Context) error {
@@ -2797,7 +2899,7 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 	mustRegister("backup_daily", "Daily backup", cfg.Server.Scheduler.Tasks.Backup.Schedule,
 		cfg.Server.Scheduler.Tasks.Backup.Enabled, cfg.Server.Scheduler.Tasks.Backup.RetryOnFail, cfg.Server.Scheduler.Tasks.Backup.RetryDelay,
 		func(ctx context.Context) error {
-			return createBackupContext(ctx, "", false)
+			return createBackupContext(ctx, "", false, false, false)
 		})
 
 	mustRegister("backup_hourly", "Hourly incremental backup", tasks.BackupHourly.Schedule,
@@ -3667,11 +3769,11 @@ func quoteSQLIdentifier(identifier string) string {
 // to {backup_dir}/{project}_backup_{date}.tar.gz[.enc], matching the
 // scheduled-task naming convention. interactive controls whether a missing
 // encryption password is prompted for (never for scheduled/non-TTY calls).
-func createBackup(fileLocation string, interactive bool) error {
-	return createBackupContext(context.Background(), fileLocation, interactive)
+func createBackup(fileLocation string, interactive, includeSSL, includeData bool) error {
+	return createBackupContext(context.Background(), fileLocation, interactive, includeSSL, includeData)
 }
 
-func createBackupContext(ctx context.Context, fileLocation string, interactive bool) error {
+func createBackupContext(ctx context.Context, fileLocation string, interactive, includeSSL, includeData bool) error {
 	configDir, dataDir, _ := paths.GetDefaultDirs(ProjectName)
 	cfg := config.GetApplicationConfig()
 	snapshotAt := time.Now().UTC()
@@ -3736,8 +3838,10 @@ func createBackupContext(ctx context.Context, fileLocation string, interactive b
 		AppSecrets: func(ctx context.Context) ([]byte, error) {
 			return exportAppSecretsForBackup(ctx, cfg.Server.Database, dataDir)
 		},
-		IncludeSSL:         true,
-		IncludeData:        true,
+		IncludeSSL:         includeSSL,
+		ConnectionTLSFiles: referencedConnectionTLSFiles(cfg.Server),
+		ExternalTLSFiles:   externalTLSFiles(cfg.Server, configDir),
+		IncludeData:        includeData,
 		EncryptionPassword: password,
 		ComplianceEnabled:  cfg.Server.Compliance.IsEnabled(),
 		AppVersion:         Version,
@@ -3809,6 +3913,33 @@ func createBackupContext(ctx context.Context, fileLocation string, interactive b
 
 	fmt.Printf("Backup created successfully: %s\n", fileLocation)
 	return nil
+}
+
+func externalTLSFiles(settings config.ServerSettings, configDir string) map[string]string {
+	if strings.TrimSpace(settings.SSL.Cert) == "" {
+		return nil
+	}
+	sslDir, err := filepath.Abs(filepath.Join(configDir, "ssl"))
+	if err != nil {
+		return nil
+	}
+	files := make(map[string]string, 2)
+	for name, configured := range map[string]string{"cert": settings.SSL.Cert, "key": settings.SSL.Key} {
+		configured = strings.TrimSpace(configured)
+		if configured == "" {
+			continue
+		}
+		path, err := filepath.Abs(configured)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(sslDir, path)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		files[name] = path
+	}
+	return files
 }
 
 func createScheduledBackupPair(fullPath, backupDir, password string, opts backup.BackupArchiveOptions, cfg *config.ApplicationConfig) (bool, error) {
@@ -4076,8 +4207,9 @@ func createIncrementalBackupAtContext(ctx context.Context, kind string, snapshot
 		AppSecrets: func(ctx context.Context) ([]byte, error) {
 			return exportAppSecretsForBackup(ctx, cfg.Server.Database, dataDir)
 		},
-		IncludeSSL:         true,
-		IncludeData:        true,
+		IncludeSSL:         false,
+		ConnectionTLSFiles: referencedConnectionTLSFiles(cfg.Server),
+		IncludeData:        false,
 		EncryptionPassword: password,
 		ComplianceEnabled:  cfg.Server.Compliance.IsEnabled(),
 		AppVersion:         Version,
@@ -4365,11 +4497,12 @@ func restoreBackupWithAuthorizer(fileLocation string, interactive bool, authoriz
 	}
 
 	err := backup.RestoreBackupArchive(fileLocation, backup.BackupRestoreOptions{
-		ConfigDir:  configDir,
-		DataDir:    dataDir,
-		Password:   password,
-		AppVersion: Version,
-		Limits:     configuredRestoreLimits(config.GetApplicationConfig()),
+		ConfigDir:        configDir,
+		DataDir:          dataDir,
+		TLSClientKeyFile: config.GetApplicationConfig().Server.Logging.Syslog.TLSClientKeyFile,
+		Password:         password,
+		AppVersion:       Version,
+		Limits:           configuredRestoreLimits(config.GetApplicationConfig()),
 		RestoreAppSecrets: func(ctx context.Context, data []byte) error {
 			return restoreAppSecrets(ctx, config.GetApplicationConfig().Server.Database, dataDir, data)
 		},
@@ -4438,24 +4571,83 @@ type releaseInfo struct {
 	} `json:"assets"`
 }
 
-// matchesBranch reports whether release r is eligible for update channel
-// branch, per AI.md PART 22 "Channel Semantics". Channels are cumulative:
-// stable releases match every channel, beta adds -beta tags, and devel adds
-// the rolling devel tag.
+type releaseVersionKind uint8
+
+const (
+	releaseVersionInvalid releaseVersionKind = iota
+	releaseVersionStable
+	releaseVersionTimestampBeta
+	releaseVersionSemVerBeta
+	releaseVersionDevel
+	releaseVersionCommit
+)
+
+var shortCommitPattern = regexp.MustCompile(`^[0-9a-f]{7}$`)
+
+func normalizedReleaseVersion(value string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(value, "v"), "V")
+}
+
+func strictSemVerCore(value string) bool {
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 || !semver.IsValid("v"+value) {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || len(part) > 1 && part[0] == '0' {
+			return false
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func classifyReleaseVersion(value string) (releaseVersionKind, string, time.Time, bool) {
+	if value == "devel" {
+		return releaseVersionDevel, value, time.Time{}, true
+	}
+	if shortCommitPattern.MatchString(value) {
+		return releaseVersionCommit, value, time.Time{}, true
+	}
+	withoutPrefix := normalizedReleaseVersion(value)
+	if strings.HasSuffix(withoutPrefix, "-beta") {
+		betaVersion := strings.TrimSuffix(withoutPrefix, "-beta")
+		if len(betaVersion) == 14 {
+			if timestamp, err := time.Parse("20060102150405", betaVersion); err == nil {
+				return releaseVersionTimestampBeta, betaVersion + "-beta", timestamp.UTC(), true
+			}
+		}
+		if strictSemVerCore(betaVersion) {
+			return releaseVersionSemVerBeta, betaVersion + "-beta", time.Time{}, true
+		}
+		return releaseVersionInvalid, "", time.Time{}, false
+	}
+	if strictSemVerCore(withoutPrefix) {
+		return releaseVersionStable, withoutPrefix, time.Time{}, true
+	}
+	return releaseVersionInvalid, "", time.Time{}, false
+}
+
 func matchesBranch(r releaseInfo, branch string) bool {
 	normalized, ok := config.NormalizeUpdateBranch(branch)
 	if !ok {
 		return false
 	}
-	if !r.Prerelease {
-		return true
+	kind, _, _, valid := classifyReleaseVersion(r.TagName)
+	if !valid || r.Prerelease != (kind == releaseVersionTimestampBeta || kind == releaseVersionSemVerBeta || kind == releaseVersionDevel) {
+		return false
 	}
-	isBeta := strings.HasSuffix(r.TagName, "-beta")
 	switch normalized {
+	case "stable":
+		return kind == releaseVersionStable
 	case "beta":
-		return isBeta
+		return kind == releaseVersionStable || kind == releaseVersionTimestampBeta || kind == releaseVersionSemVerBeta
 	case "devel":
-		return isBeta || r.TagName == "devel"
+		return kind == releaseVersionStable || kind == releaseVersionTimestampBeta || kind == releaseVersionSemVerBeta || kind == releaseVersionDevel
 	default:
 		return false
 	}
@@ -4498,74 +4690,198 @@ func fetchLatestReleaseContext(ctx context.Context, httpClient *http.Client) (*r
 	return &release, nil
 }
 
-// fetchReleaseForBranch resolves the newest release eligible for the given
-// update channel that differs from currentVersion, per PART 22 "Channel
-// Semantics". stable uses the GitHub "latest" endpoint directly; beta/devel
-// fetch the full releases list (newest-first). Devel compares release publish
-// times with this binary's embedded BUILD_EPOCH, as required for rolling tags.
+// fetchReleaseForBranch resolves an update candidate without a defer window.
 func fetchReleaseForBranch(httpClient *http.Client, branch, currentVersion string) (*releaseInfo, error) {
 	return fetchReleaseForBranchContext(context.Background(), httpClient, branch, currentVersion)
 }
 
 func fetchReleaseForBranchContext(ctx context.Context, httpClient *http.Client, branch, currentVersion string) (*releaseInfo, error) {
+	return fetchReleaseForBranchContextWithDefer(ctx, httpClient, branch, currentVersion, 0)
+}
+
+func fetchReleaseForBranchContextWithDefer(ctx context.Context, httpClient *http.Client, branch, currentVersion string, deferDays int) (*releaseInfo, error) {
 	if branch == "" {
 		branch = "stable"
 	}
-	var valid bool
 	normalized, valid := config.NormalizeUpdateBranch(branch)
 	if !valid {
 		return nil, fmt.Errorf("invalid update branch %q", branch)
 	}
-	branch = normalized
-	if branch == "stable" {
-		release, err := fetchLatestReleaseContext(ctx, httpClient)
-		if err != nil {
-			return nil, err
-		}
-		if release == nil {
-			return nil, nil
-		}
-		if strings.TrimPrefix(release.TagName, "v") == currentVersion {
-			return nil, nil
-		}
-		return release, nil
+	releases, err := fetchReleaseList(ctx, httpClient)
+	if err != nil || len(releases) == 0 {
+		return nil, err
 	}
+	return selectUpdateRelease(releases, normalized, currentVersion, deferDays, time.Now().UTC()), nil
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", ProjectOrg, ProjectName), nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build update check request: %w", err)
-	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check for updates: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-
+func fetchReleaseList(ctx context.Context, httpClient *http.Client) ([]releaseInfo, error) {
+	const pageSize = 100
 	var releases []releaseInfo
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		return nil, fmt.Errorf("failed to parse release list: %w", err)
+	for page := 1; page <= 100; page++ {
+		endpoint := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=%d&page=%d", ProjectOrg, ProjectName, pageSize, page)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed to build update check request: %w", err)
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check for updates: %w", err)
+		}
+		if resp.StatusCode == http.StatusNotFound && page == 1 {
+			_ = resp.Body.Close()
+			return nil, nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("failed to check for updates: HTTP %d", resp.StatusCode)
+		}
+		var batch []releaseInfo
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&batch)
+		closeErr := resp.Body.Close()
+		if decodeErr != nil {
+			return nil, fmt.Errorf("failed to parse release list: %w", decodeErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("close release list response: %w", closeErr)
+		}
+		releases = append(releases, batch...)
+		if len(batch) < pageSize {
+			return releases, nil
+		}
 	}
+	return nil, errors.New("release list exceeded the maximum of 10000 entries")
+}
 
-	for i := range releases {
-		r := releases[i]
-		if !matchesBranch(r, branch) {
-			continue
-		}
-		if branch == "devel" {
-			if r.PublishedAt.After(time.Unix(buildEpoch(), 0).UTC()) {
-				return &r, nil
-			}
-			continue
-		}
-		if strings.TrimPrefix(r.TagName, "v") != currentVersion {
-			return &r, nil
+func releasePublishedAt(r releaseInfo, deferDays int, now time.Time) bool {
+	return deferDays <= 0 || !r.PublishedAt.IsZero() && now.Sub(r.PublishedAt) >= time.Duration(deferDays)*24*time.Hour
+}
+
+func currentReleaseMetadata(releases []releaseInfo, currentVersion string) (releaseInfo, bool) {
+	for _, release := range releases {
+		if release.TagName == currentVersion {
+			return release, true
 		}
 	}
-	return nil, nil
+	return releaseInfo{}, false
+}
+
+func parseTimestampBeta(normalized string) time.Time {
+	stamp := strings.TrimSuffix(normalized, "-beta")
+	parsed, _ := time.Parse("20060102150405", stamp)
+	return parsed.UTC()
+}
+
+func releaseIsNewer(candidate releaseInfo, currentVersion string, currentMetadata releaseInfo, hasCurrentMetadata bool) bool {
+	candidateKind, candidateNormalized, candidateTime, valid := classifyReleaseVersion(candidate.TagName)
+	if !valid {
+		return false
+	}
+	currentKind, currentNormalized, _, currentValid := classifyReleaseVersion(currentVersion)
+	if currentValid && candidateKind == currentKind && candidateNormalized == currentNormalized {
+		return false
+	}
+	if currentValid && candidateKind == currentKind {
+		switch candidateKind {
+		case releaseVersionStable, releaseVersionSemVerBeta:
+			return semver.Compare("v"+candidateNormalized, "v"+currentNormalized) > 0
+		case releaseVersionTimestampBeta:
+			return candidateTime.After(parseTimestampBeta(currentNormalized))
+		}
+	}
+	baseline := time.Unix(buildEpoch(), 0).UTC()
+	if hasCurrentMetadata && !currentMetadata.PublishedAt.IsZero() {
+		baseline = currentMetadata.PublishedAt.UTC()
+	}
+	if candidate.PublishedAt.IsZero() {
+		return false
+	}
+	if candidateKind == releaseVersionDevel {
+		baseline = baseline.Add(time.Hour)
+	}
+	return candidate.PublishedAt.After(baseline)
+}
+
+func selectUpdateRelease(releases []releaseInfo, branch, currentVersion string, deferDays int, now time.Time) *releaseInfo {
+	eligible := make([]releaseInfo, 0, len(releases))
+	for _, release := range releases {
+		if matchesBranch(release, branch) && releasePublishedAt(release, deferDays, now) {
+			eligible = append(eligible, release)
+		}
+	}
+	currentMetadata, hasCurrentMetadata := currentReleaseMetadata(releases, currentVersion)
+	newer := func(release releaseInfo) bool {
+		return releaseIsNewer(release, currentVersion, currentMetadata, hasCurrentMetadata)
+	}
+	var selected *releaseInfo
+	switch branch {
+	case "stable":
+		for i := range eligible {
+			kind, version, _, _ := classifyReleaseVersion(eligible[i].TagName)
+			if kind != releaseVersionStable {
+				continue
+			}
+			if selected == nil {
+				selected = &eligible[i]
+				continue
+			}
+			_, selectedVersion, _, _ := classifyReleaseVersion(selected.TagName)
+			if semver.Compare("v"+version, "v"+selectedVersion) > 0 {
+				selected = &eligible[i]
+			}
+		}
+	case "beta":
+		var highestStable, newestTimestampBeta, highestSemVerBeta *releaseInfo
+		for i := range eligible {
+			kind, version, _, _ := classifyReleaseVersion(eligible[i].TagName)
+			switch kind {
+			case releaseVersionStable:
+				if highestStable == nil {
+					highestStable = &eligible[i]
+				} else {
+					_, selectedVersion, _, _ := classifyReleaseVersion(highestStable.TagName)
+					if semver.Compare("v"+version, "v"+selectedVersion) > 0 {
+						highestStable = &eligible[i]
+					}
+				}
+			case releaseVersionTimestampBeta:
+				if newestTimestampBeta == nil {
+					newestTimestampBeta = &eligible[i]
+				} else {
+					_, selectedVersion, _, _ := classifyReleaseVersion(newestTimestampBeta.TagName)
+					if parseTimestampBeta(version).After(parseTimestampBeta(selectedVersion)) {
+						newestTimestampBeta = &eligible[i]
+					}
+				}
+			case releaseVersionSemVerBeta:
+				if highestSemVerBeta == nil {
+					highestSemVerBeta = &eligible[i]
+				} else {
+					_, selectedVersion, _, _ := classifyReleaseVersion(highestSemVerBeta.TagName)
+					if semver.Compare("v"+version, "v"+selectedVersion) > 0 {
+						highestSemVerBeta = &eligible[i]
+					}
+				}
+			}
+		}
+		newestBeta := newestTimestampBeta
+		if highestSemVerBeta != nil && (newestBeta == nil || highestSemVerBeta.PublishedAt.After(newestBeta.PublishedAt)) {
+			newestBeta = highestSemVerBeta
+		}
+		selected = newestBeta
+		if highestStable != nil && (selected == nil || !highestStable.PublishedAt.Before(selected.PublishedAt)) {
+			selected = highestStable
+		}
+	case "devel":
+		for i := range eligible {
+			if selected == nil || eligible[i].PublishedAt.After(selected.PublishedAt) {
+				selected = &eligible[i]
+			}
+		}
+	}
+	if selected == nil || !newer(*selected) {
+		return nil
+	}
+	return selected
 }
 
 // loadUpdateBranch loads server.yml and returns the configured update
@@ -4608,7 +4924,7 @@ func checkForUpdate() error {
 		return nil
 	}
 
-	latestVersion := strings.TrimPrefix(release.TagName, "v")
+	latestVersion := normalizedReleaseVersion(release.TagName)
 	fmt.Printf("New version available: %s (current: %s)\n", latestVersion, Version)
 	fmt.Println("Run `--update yes` to install.")
 	return nil
@@ -4632,7 +4948,11 @@ func runScheduledUpdateCheckWithContext(ctx context.Context, cfg *config.Applica
 		branch = "stable"
 	}
 
-	release, err := fetchReleaseForBranchContext(ctx, httpClient, branch, Version)
+	deferDays := cfg.Server.Update.DeferDays
+	if branch == "devel" {
+		deferDays = 0
+	}
+	release, err := fetchReleaseForBranchContextWithDefer(ctx, httpClient, branch, Version, deferDays)
 	if err != nil {
 		return err
 	}
@@ -4640,17 +4960,7 @@ func runScheduledUpdateCheckWithContext(ctx context.Context, cfg *config.Applica
 		return nil
 	}
 
-	// PART 22 "Defer Semantics": the scheduled task only adopts releases
-	// that have been public for at least defer_days; manual invocation is
-	// exempt from this, but the scheduler is not.
-	deferDays := cfg.Server.Update.DeferDays
-	if branch != "devel" && deferDays > 0 && !release.PublishedAt.IsZero() {
-		if time.Since(release.PublishedAt) < time.Duration(deferDays)*24*time.Hour {
-			return nil
-		}
-	}
-
-	latestVersion := strings.TrimPrefix(release.TagName, "v")
+	latestVersion := normalizedReleaseVersion(release.TagName)
 
 	// "Fires once per version" — only log/notify the first time this
 	// version becomes eligible, not on every scheduler run.
@@ -4777,7 +5087,7 @@ func checkAndUpdate() error {
 		return nil
 	}
 
-	latestVersion := strings.TrimPrefix(release.TagName, "v")
+	latestVersion := normalizedReleaseVersion(release.TagName)
 
 	fmt.Printf("New version available: %s (current: %s)\n", latestVersion, Version)
 

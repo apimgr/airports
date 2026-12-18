@@ -80,6 +80,7 @@ type LogManagerConfig struct {
 	Audit    AuditFileConfig
 	Security FileConfig
 	Debug    FileConfig
+	Remote   RemoteConfig
 }
 
 // DefaultLogManagerConfig returns the sane defaults documented in AI.md "Log

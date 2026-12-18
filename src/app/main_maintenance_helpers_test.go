@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -706,6 +707,56 @@ func TestPreviousSecretGracePeriodAndCleanup(t *testing.T) {
 	var count int
 	if err := database.QueryRow(`SELECT COUNT(*) FROM app_secrets WHERE name = 'expired_previous_until'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("expired secret marker count = %d, err=%v", count, err)
+	}
+}
+
+func TestRotateCookieSigningKeyUsesNinetyDayAgeAndSevenDayGrace(t *testing.T) {
+	root := newMainTestDir(t)
+	database := openRecoveryTestDB(t, filepath.Join(root, "cookie-rotation.db"), false)
+	closeTestResource(t, "database", database.Close)
+	if err := ensureAppSecretsSchema(database); err != nil {
+		t.Fatal(err)
+	}
+	oldKey := bytes.Repeat([]byte{0x62}, 32)
+	if _, err := database.Exec(`UPDATE app_secrets SET value = ? WHERE name = 'cookie_signing_key'`, db.EncodeAppSecret("cookie_signing_key", oldKey)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`UPDATE app_secrets SET updated_at = ? WHERE name = 'cookie_signing_key'`, time.Now().UTC().Add(-91*24*time.Hour).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	logs := logging.NewLogManager(filepath.Join(root, "logs"), logging.LogManagerConfig{})
+	closeTestResource(t, "log manager", logs.Close)
+	rotated, err := rotateCookieSigningKey(context.Background(), database, logs, time.Now().UTC())
+	if err != nil || !rotated {
+		t.Fatalf("rotateCookieSigningKey() = %t, %v; want true, nil", rotated, err)
+	}
+	var encodedPrevious, encodedCurrent, until string
+	if err := database.QueryRow(`SELECT value FROM app_secrets WHERE name = 'cookie_signing_key_previous'`).Scan(&encodedPrevious); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRow(`SELECT value FROM app_secrets WHERE name = 'cookie_signing_key'`).Scan(&encodedCurrent); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRow(`SELECT value FROM app_secrets WHERE name = 'cookie_signing_key_previous_until'`).Scan(&until); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(db.DecodeAppSecret("cookie_signing_key_previous", []byte(encodedPrevious)), oldKey) {
+		t.Fatal("previous cookie signing key does not preserve the old key")
+	}
+	if bytes.Equal(db.DecodeAppSecret("cookie_signing_key", []byte(encodedCurrent)), oldKey) {
+		t.Fatal("cookie signing key did not change")
+	}
+	parsedUntil, err := time.Parse(time.RFC3339Nano, string(db.DecodeAppSecret("cookie_signing_key_previous_until", []byte(until))))
+	if err != nil || parsedUntil.Sub(time.Now().UTC()) < 6*24*time.Hour {
+		t.Fatalf("previous key grace end = %v, err=%v; want about seven days", parsedUntil, err)
+	}
+	agedAt := time.Now().UTC()
+	if _, err := database.Exec(`UPDATE app_secrets SET updated_at = ? WHERE name = 'cookie_signing_key'`, agedAt.Add(-91*24*time.Hour).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err = rotateCookieSigningKey(context.Background(), database, logs, agedAt)
+	if err != nil || rotated {
+		t.Fatalf("rotation during previous-key grace = %t, %v; want no-op", rotated, err)
 	}
 }
 

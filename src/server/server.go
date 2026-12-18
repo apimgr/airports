@@ -103,6 +103,14 @@ func (s *Server) SetAuditLogger(writer interface {
 	}
 }
 
+// SetRemoteLogDelivery connects the runtime log manager to metrics reporting.
+func (s *Server) SetRemoteLogDelivery(delivery *logging.RemoteDelivery) {
+	if s == nil {
+		return
+	}
+	s.metrics.remoteDelivery = delivery
+}
+
 // ErrorResponse is the canonical error envelope per AI.md PART 14:
 // {"ok": false, "error": "CODE", "message": "...", "details": {}}.
 // The HTTP status code carries status — it is intentionally NOT in the body.
@@ -118,7 +126,7 @@ type ErrorResponse struct {
 // NewServer creates a server instance. db, dataDir, and torMgr feed the
 // /server/healthz component checks (AI.md PART 13); db and torMgr may be
 // nil when the caller has no such dependency (e.g. tests).
-func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPService, cfg *config.ApplicationConfig, sched *scheduler.Scheduler, db dbmetrics.Handle, dataDir, configDir string, torMgr *tor.TorManager, recentLogs ...*logging.RecentLogBuffer) *Server {
+func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPService, cfg *config.ApplicationConfig, sched *scheduler.Scheduler, db dbmetrics.Handle, dataDir, configDir string, torMgr *tor.TorManager) *Server {
 	dbmetrics.SetQueryLoggingEnabled(cfg.Server.Debug.LogQueries)
 	i18n.ConfigureLanguageSupport(i18n.LanguageConfig{
 		DefaultLanguage:    cfg.Server.I18n.DefaultLanguage,
@@ -242,9 +250,6 @@ func NewServer(airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPSer
 		s.metrics.setSchedulerMetrics(sched.PrometheusCollector())
 	}
 	s.metrics.setTorManager(torMgr)
-	if len(recentLogs) > 0 {
-		s.metrics.setLokiLogs(recentLogs[0])
-	}
 	s.setupRouter()
 	return s
 }
@@ -1009,7 +1014,7 @@ func (s *Server) handleSecurityPGPKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) trackingCSPSources(r *http.Request) (string, string) {
-	if !canLoadAnalytics(r, s.config) || s.isTorRequest(r) {
+	if !canLoadAnalytics(r, s.config) || s.isTorRequest(r) || s.isI2PRequest(r) {
 		return "", ""
 	}
 	tracking := s.config.Server.Tracking

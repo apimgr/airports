@@ -5,7 +5,7 @@
         <p class="page-lead">{{t "geoip.subtitle"}}</p>
     </header>
 
-    <form id="geoip-form" class="search-form" role="search" method="get" action="{{path "/geoip"}}" data-js-action="lookup-ip">
+    <form id="geoip-form" class="search-form" role="search" method="get" action="{{path "/geoip"}}">
         <div class="search-form-row">
             <label class="visually-hidden" for="ip-input">{{t "geoip.ip_label"}}</label>
             <input type="text" id="ip-input" name="ip" class="input" placeholder="{{t "geoip.ip_placeholder"}}" value="{{.IP}}" autocomplete="off" required>

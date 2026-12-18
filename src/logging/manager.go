@@ -37,6 +37,7 @@ type LogManager struct {
 	auditPrev      string
 	auditIntegrity AuditIntegrityResult
 	auditInitErr   error
+	remote         *RemoteDelivery
 }
 
 // NewManager creates a LogManager rooted at dir (the project's logs
@@ -54,6 +55,24 @@ func NewLogManager(dir string, cfg LogManagerConfig) *LogManager {
 		audit:    NewWriter(dir, "audit", cfg.Audit.FileConfig),
 		security: NewWriter(dir, "security", cfg.Security),
 		debug:    NewWriter(dir, "debug", cfg.Debug),
+	}
+	if cfg.Remote.Loki.Enabled || cfg.Remote.Syslog.Enabled {
+		remote, err := NewRemoteDelivery(cfg.Remote)
+		if err != nil {
+			warnf("configure remote log delivery: %v", err)
+		} else {
+			m.remote = remote
+			for name, writer := range m.writers() {
+				if name != "access" && name != "server" && name != "error" && name != "audit" && name != "security" && name != "debug" {
+					continue
+				}
+				if name == "debug" && !cfg.Remote.Loki.Debug && !cfg.Remote.Syslog.ForwardDebug {
+					continue
+				}
+				stream := name
+				writer.onWrite = func(line string) { m.remote.Enqueue(stream, remoteLevel(line), line, time.Now().UTC()) }
+			}
+		}
 	}
 	m.auditMu.Lock()
 	lock, lockErr := m.lockAuditFile()
@@ -263,6 +282,9 @@ func (m *LogManager) writeAuditEntryLocked(category AuditCategory, line string) 
 	if err := m.audit.Write(string(encoded)); err != nil {
 		return err
 	}
+	if m.remote != nil {
+		m.remote.Enqueue("audit", "info", string(encoded), now)
+	}
 	hash := sha256.Sum256(encoded)
 	m.auditPrev = hex.EncodeToString(hash[:])
 	return nil
@@ -451,6 +473,9 @@ func (m *LogManager) Reopen() error {
 
 // Close closes every managed log file's open handle.
 func (m *LogManager) Close() error {
+	if m.remote != nil {
+		m.remote.Close()
+	}
 	var firstErr error
 	for _, w := range m.writers() {
 		if err := w.Close(); err != nil && firstErr == nil {
@@ -458,4 +483,22 @@ func (m *LogManager) Close() error {
 		}
 	}
 	return firstErr
+}
+
+// RemoteDelivery exposes safe queue metrics and Loki delivery status.
+func (m *LogManager) RemoteDelivery() *RemoteDelivery {
+	if m == nil {
+		return nil
+	}
+	return m.remote
+}
+
+func remoteLevel(line string) string {
+	lower := strings.ToLower(line)
+	for _, level := range []string{"trace", "debug", "info", "warn", "error"} {
+		if strings.Contains(lower, "level="+level) || strings.Contains(lower, "level:"+level) {
+			return level
+		}
+	}
+	return "info"
 }

@@ -38,7 +38,7 @@ func TestStageReleaseBinaryVerifiesAndPublishesArtifacts(t *testing.T) {
 	defer server.Close()
 
 	dataDir := t.TempDir()
-	release := &releaseInfo{TagName: "v2.4.0", Assets: []struct {
+	release := &releaseInfo{TagName: "V2.4.0", Assets: []struct {
 		Name               string `json:"name"`
 		BrowserDownloadURL string `json:"browser_download_url"`
 	}{
@@ -53,7 +53,7 @@ func TestStageReleaseBinaryVerifiesAndPublishesArtifacts(t *testing.T) {
 	for name, want := range map[string]string{
 		ProjectName + ".new":              string(binary),
 		ProjectName + ".sha256":           hex.EncodeToString(digest[:]) + "\n",
-		ProjectName + ".version":          "2.4.0\n",
+		ProjectName + ".new.version":      "2.4.0\n",
 		ProjectName + ".previous_version": Version + "\n",
 	} {
 		got, err := os.ReadFile(filepath.Join(stageDir, name))
@@ -208,7 +208,11 @@ func TestStagedUpdateHelpers(t *testing.T) {
 	}{
 		{"v2.0.0", "1.9.9", true},
 		{"1.0.0", "v1.0.0", false},
-		{"devel-next", "devel", true},
+		{"devel", "devel", false},
+		{"devel-next", "devel", false},
+		{"V2.0.0", "1.9.9", true},
+		{"v2.0.0-beta", "v1.9.9-beta", true},
+		{"20260101000000-beta", "20251231000000-beta", true},
 		{"", "devel", false},
 	}
 	for _, test := range tests {
@@ -278,6 +282,9 @@ func TestMarkUpdateCandidateReadyIgnoresUnmatchedAttempt(t *testing.T) {
 }
 
 func TestApplyStagedUpdateRejectsIneligibleAndCorruptUpdates(t *testing.T) {
+	previousVersion := Version
+	Version = "1.0.0"
+	t.Cleanup(func() { Version = previousVersion })
 	checksumServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%s  %s\n", strings.Repeat("0", sha256.Size*2), updateAssetName())
 	}))
@@ -296,7 +303,7 @@ func TestApplyStagedUpdateRejectsIneligibleAndCorruptUpdates(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stageDir, ProjectName+".new"), []byte("corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stageDir, ProjectName+".version"), []byte("99.0.0"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(stageDir, ProjectName+".new.version"), []byte("99.0.0"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(stageDir, ProjectName+".previous_version"), []byte("1.0.0"), 0o600); err != nil {
@@ -331,9 +338,9 @@ func TestApplyStagedUpdateCleansIncompleteAndCurrentVersion(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(stageDir, ProjectName+".new"), []byte("staged"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_ = os.WriteFile(filepath.Join(stageDir, ProjectName+".version"), []byte(test.version), 0o600)
+			_ = os.WriteFile(filepath.Join(stageDir, ProjectName+".new.version"), []byte(test.version), 0o600)
 			if test.name == "already current" {
-				_ = os.WriteFile(filepath.Join(stageDir, ProjectName+".previous_version"), []byte("older"), 0o600)
+				_ = os.WriteFile(filepath.Join(stageDir, ProjectName+".previous_version"), []byte("1.0.0"), 0o600)
 				_ = os.WriteFile(filepath.Join(stageDir, ProjectName+".sha256"), []byte(strings.Repeat("0", sha256.Size*2)), 0o600)
 			}
 			failure := applyStagedUpdate(dataDir, false)

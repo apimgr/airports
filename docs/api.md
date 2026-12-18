@@ -702,6 +702,9 @@ bearer token: `metrics.prometheus.token`, `metrics.grafana.token`, or
 `metrics.loki.token.pull`. A matching token is mandatory; firewalling the
 endpoint is additional defense in depth. Root metrics aliases can be disabled
 with `metrics.root.enabled: false`.
+The Loki service returns only delivery status (`enabled`, `state`, `queue_depth`,
+`last_success_at`, and `last_failure_code`); it never returns log lines or
+remote endpoint details.
 
 ## Debug endpoints
 

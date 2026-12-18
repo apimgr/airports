@@ -90,6 +90,11 @@ func stageReleaseBinary(client *http.Client, release *releaseInfo, dataDir strin
 	if err := os.Chmod(stageDir, 0o700); err != nil {
 		return fmt.Errorf("secure update staging directory: %w", err)
 	}
+	for _, name := range []string{ProjectName + ".new", ProjectName + ".sha256", ProjectName + ".new.version", ProjectName + ".version", ProjectName + ".previous_version"} {
+		if err := os.Remove(filepath.Join(stageDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("clear previous staged update: %w", err)
+		}
+	}
 	stagedPath := filepath.Join(stageDir, ProjectName+".new")
 	temporaryPath := stagedPath + ".tmp"
 	_ = os.Remove(temporaryPath)
@@ -127,10 +132,10 @@ func stageReleaseBinary(client *http.Client, release *releaseInfo, dataDir strin
 		_ = os.Remove(temporaryPath)
 		return fmt.Errorf("publish staged binary: %w", err)
 	}
-	version := strings.TrimPrefix(release.TagName, "v")
+	version := normalizedReleaseVersion(release.TagName)
 	for filename, value := range map[string]string{
 		ProjectName + ".sha256":           expected + "\n",
-		ProjectName + ".version":          version + "\n",
+		ProjectName + ".new.version":      version + "\n",
 		ProjectName + ".previous_version": Version + "\n",
 	} {
 		if err := os.WriteFile(filepath.Join(stageDir, filename), []byte(value), 0o600); err != nil {
@@ -138,7 +143,7 @@ func stageReleaseBinary(client *http.Client, release *releaseInfo, dataDir strin
 			return fmt.Errorf("write staged update metadata: %w", err)
 		}
 	}
-	if err := setStagedUpdateOwner(stageDir, ProjectName+".new", ProjectName+".sha256", ProjectName+".version", ProjectName+".previous_version"); err != nil {
+	if err := setStagedUpdateOwner(stageDir, ProjectName+".new", ProjectName+".sha256", ProjectName+".new.version", ProjectName+".previous_version"); err != nil {
 		removeStagedArtifacts(stageDir)
 		return fmt.Errorf("set staged update ownership: %w", err)
 	}
@@ -176,8 +181,8 @@ type stagedUpdateRollback struct {
 
 var officialReleaseChecksumURL = func(version string) string {
 	tag := version
-	if semver.IsValid("v" + strings.TrimPrefix(version, "v")) {
-		tag = "v" + strings.TrimPrefix(version, "v")
+	if kind, normalized, _, ok := classifyReleaseVersion(version); ok && (kind == releaseVersionStable || kind == releaseVersionSemVerBeta || kind == releaseVersionTimestampBeta) {
+		tag = "v" + normalized
 	}
 	return "https://github.com/" + url.PathEscape(ProjectOrg) + "/" + url.PathEscape(ProjectName) + "/releases/download/" + url.PathEscape(tag) + "/SHA256SUMS"
 }
@@ -283,6 +288,11 @@ func applyStagedUpdateMode(dataDir string, startedElevated, manual bool) *staged
 	}
 	stageDir := filepath.Join(dataDir, "update")
 	stagedBinary := filepath.Join(stageDir, ProjectName+".new")
+	if _, err := os.Lstat(stageDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return &stagedUpdateFailure{version: "unknown", cause: fmt.Errorf("inspect update staging directory: %w", err)}
+	}
 	stagedOwner, err := expectedStagingOwner(startedElevated)
 	if err != nil {
 		return &stagedUpdateFailure{version: "unknown", cause: fmt.Errorf("resolve staged update owner: %w", err)}
@@ -301,7 +311,7 @@ func applyStagedUpdateMode(dataDir string, startedElevated, manual bool) *staged
 	readMetadata := func(name string) (string, error) {
 		return readOwnedStagingText(filepath.Join(stageDir, name), stagedOwner)
 	}
-	version, versionErr := readMetadata(ProjectName + ".version")
+	version, versionErr := readMetadata(ProjectName + ".new.version")
 	oldVersion, previousErr := readMetadata(ProjectName + ".previous_version")
 	expected, checksumErr := readMetadata(ProjectName + ".sha256")
 	expected = strings.ToLower(expected)
@@ -621,7 +631,7 @@ func writePendingUpdateRecord(path string, data []byte) error {
 }
 
 func removeStagedArtifacts(stageDir string) {
-	for _, name := range []string{ProjectName + ".new", ProjectName + ".sha256", ProjectName + ".version", ProjectName + ".previous_version"} {
+	for _, name := range []string{ProjectName + ".new", ProjectName + ".sha256", ProjectName + ".new.version", ProjectName + ".version", ProjectName + ".previous_version"} {
 		_ = os.Remove(filepath.Join(stageDir, name))
 	}
 	_ = os.Remove(stageDir)
@@ -636,16 +646,8 @@ func updateAssetName() string {
 }
 
 func validUpdateVersion(value string) bool {
-	if value == "" || value == "." || value == ".." || filepath.Base(value) != value {
-		return false
-	}
-	for _, r := range value {
-		valid := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(".+-", r)
-		if !valid {
-			return false
-		}
-	}
-	return true
+	kind, _, _, ok := classifyReleaseVersion(value)
+	return ok && kind != releaseVersionCommit
 }
 
 func fetchOfficialReleaseDigest(version, assetName string) (string, error) {
@@ -854,12 +856,21 @@ func processWindowsRollbackMarkers(dataDir, logsDir, configDir string, cfg *conf
 }
 
 func isNewerUpdateVersion(candidate, current string) bool {
-	candidateVersion := "v" + strings.TrimPrefix(candidate, "v")
-	currentVersion := "v" + strings.TrimPrefix(current, "v")
-	if semver.IsValid(candidateVersion) && semver.IsValid(currentVersion) {
-		return semver.Compare(candidateVersion, currentVersion) > 0
+	candidateKind, candidateNormalized, candidateTime, candidateOK := classifyReleaseVersion(candidate)
+	currentKind, currentNormalized, currentTime, currentOK := classifyReleaseVersion(current)
+	if !candidateOK || !currentOK || candidateKind != currentKind {
+		return false
 	}
-	return candidate != "" && candidate != current
+	if candidateNormalized == currentNormalized {
+		return false
+	}
+	switch candidateKind {
+	case releaseVersionStable, releaseVersionSemVerBeta:
+		return semver.Compare("v"+candidateNormalized, "v"+currentNormalized) > 0
+	case releaseVersionTimestampBeta:
+		return candidateTime.After(currentTime)
+	}
+	return false
 }
 
 func failStagedUpdate(cfg *config.ApplicationConfig, configDir, logsDir, version string, cause error) {

@@ -47,6 +47,8 @@ type BackupArchiveOptions struct {
 	DatabaseSnapshot   func(context.Context, string) error
 	AppSecrets         func(context.Context) ([]byte, error)
 	IncludeSSL         bool
+	ConnectionTLSFiles []string
+	ExternalTLSFiles   map[string]string
 	IncludeData        bool
 	EncryptionPassword string
 	ComplianceEnabled  bool
@@ -613,7 +615,7 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 			if err != nil {
 				return err
 			}
-			if tarPrefix == "data" && (rel == filepath.Join("cache", "branding") || strings.HasPrefix(rel, filepath.Join("cache", "branding")+string(filepath.Separator))) {
+			if tarPrefix == "data" && (rel == "assets" || strings.HasPrefix(rel, "assets"+string(filepath.Separator)) || rel == filepath.Join("cache", "branding") || strings.HasPrefix(rel, filepath.Join("cache", "branding")+string(filepath.Separator))) {
 				if fi.IsDir() {
 					return filepath.SkipDir
 				}
@@ -688,13 +690,19 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 	if info, statErr := os.Stat(filepath.Join(opts.ConfigDir, "template")); statErr == nil && info.IsDir() {
 		addEntry("template/")
 	}
+	serverDropins := filepath.Join(opts.ConfigDir, "server.d")
+	if err := addDir(serverDropins, "config/server.d"); err != nil {
+		return nil, nil, err
+	}
+	if info, statErr := os.Stat(serverDropins); statErr == nil && info.IsDir() {
+		addEntry("server.d/")
+	}
 
 	for _, directory := range []struct {
 		name  string
 		label string
 	}{
 		{name: "yaml.d", label: "yaml.d/"},
-		{name: "assets", label: "assets/"},
 		{name: "security", label: "security/"},
 	} {
 		path := filepath.Join(opts.ConfigDir, directory.name)
@@ -704,6 +712,13 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 		if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
 			addEntry(directory.label)
 		}
+	}
+	assetsDir := filepath.Join(opts.DataDir, "assets")
+	if err := addDir(assetsDir, "data/assets"); err != nil {
+		return nil, nil, err
+	}
+	if info, statErr := os.Stat(assetsDir); statErr == nil && info.IsDir() {
+		addEntry("assets/")
 	}
 	if err := addFile(filepath.Join(opts.ConfigDir, "secrets.yml"), "config/secrets.yml"); err != nil {
 		return nil, nil, err
@@ -726,6 +741,46 @@ func buildTarGz(opts BackupArchiveOptions) ([]byte, []string, error) {
 		if info, statErr := os.Stat(filepath.Join(opts.ConfigDir, "ssl")); statErr == nil && info.IsDir() {
 			addEntry("ssl/")
 		}
+	}
+	if len(opts.ConnectionTLSFiles) > 0 {
+		for _, name := range opts.ConnectionTLSFiles {
+			if name == "" || filepath.Base(name) != name || name == "." || name == ".." {
+				return nil, nil, fmt.Errorf("backup: referenced connection TLS file must be a filename under config_dir/ssl")
+			}
+			path := filepath.Join(opts.ConfigDir, "ssl", name)
+			info, err := os.Lstat(path)
+			if err != nil {
+				return nil, nil, fmt.Errorf("backup: referenced connection TLS file %q: %w", name, err)
+			}
+			if !info.Mode().IsRegular() {
+				return nil, nil, fmt.Errorf("backup: referenced connection TLS file %q is not a regular file", name)
+			}
+			if !opts.IncludeSSL {
+				if err := addFile(path, filepath.ToSlash(filepath.Join("config", "ssl", name))); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if !opts.IncludeSSL {
+			addEntry("ssl/")
+		}
+	}
+	for _, name := range []string{"cert", "key"} {
+		path := opts.ExternalTLSFiles[name]
+		if path == "" {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("backup: external TLS %s file: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, nil, fmt.Errorf("backup: external TLS %s file is not a regular file", name)
+		}
+		if err := addFile(path, filepath.ToSlash(filepath.Join("ssl-external", name))); err != nil {
+			return nil, nil, err
+		}
+		addEntry("ssl-external/")
 	}
 
 	if opts.IncludeData {

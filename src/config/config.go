@@ -889,8 +889,62 @@ type MetricsLokiConfig struct {
 	Password    string                 `yaml:"password"`
 	Environment string                 `yaml:"environment"`
 	Token       MetricsLokiTokenConfig `yaml:"token"`
-	MaxEntries  int                    `yaml:"max_entries"`
-	MaxAge      string                 `yaml:"max_age"`
+}
+
+// LogSyslogConfig configures the optional RFC 5424 remote syslog sink.
+type LogSyslogConfig struct {
+	Enabled           bool           `yaml:"enabled"`
+	ForwardDebug      bool           `yaml:"forward_debug"`
+	Address           string         `yaml:"address"`
+	Transport         string         `yaml:"transport"`
+	AppName           string         `yaml:"app_name"`
+	Facility          SyslogFacility `yaml:"facility"`
+	TLSVerifyPeer     bool           `yaml:"tls_verify_peer"`
+	TLSCAFile         string         `yaml:"tls_ca_file"`
+	TLSClientCertFile string         `yaml:"tls_client_cert_file"`
+	TLSClientKeyFile  string         `yaml:"tls_client_key_file"`
+}
+
+// SyslogFacility stores RFC 5424 facility numbers and accepts their standard names.
+type SyslogFacility int
+
+var syslogFacilityNames = map[string]SyslogFacility{
+	"kern": 0, "user": 1, "mail": 2, "daemon": 3, "auth": 4, "syslog": 5,
+	"lpr": 6, "news": 7, "uucp": 8, "cron": 9, "authpriv": 10, "ftp": 11,
+	"local0": 16, "local1": 17, "local2": 18, "local3": 19,
+	"local4": 20, "local5": 21, "local6": 22, "local7": 23,
+}
+
+func (facility *SyslogFacility) UnmarshalYAML(node *yaml.Node) error {
+	value := strings.ToLower(strings.TrimSpace(node.Value))
+	if named, ok := syslogFacilityNames[value]; ok {
+		*facility = named
+		return nil
+	}
+	number, err := strconv.Atoi(value)
+	if err != nil || number < 0 || number > 23 {
+		return fmt.Errorf("invalid syslog facility %q", node.Value)
+	}
+	*facility = SyslogFacility(number)
+	return nil
+}
+
+func (facility SyslogFacility) MarshalYAML() (interface{}, error) {
+	for name, number := range syslogFacilityNames {
+		if facility == number {
+			return name, nil
+		}
+	}
+	return int(facility), nil
+}
+
+func (facility SyslogFacility) String() string {
+	for name, number := range syslogFacilityNames {
+		if facility == number {
+			return name
+		}
+	}
+	return strconv.Itoa(int(facility))
 }
 
 // MetricsTokenConfig stores one service's bearer token.
@@ -906,7 +960,8 @@ type MetricsLokiTokenConfig struct {
 
 // LoggingConfig contains logging settings
 type LoggingConfig struct {
-	Level  string          `yaml:"level"`  // Global minimum log level: debug, info, warn, error
+	Level  string          `yaml:"level"` // Global minimum log level: debug, info, warn, error
+	Syslog LogSyslogConfig `yaml:"syslog"`
 	Access LogAccessConfig `yaml:"access"` // access.log
 	Server LogFileConfig   `yaml:"server"` // server.log
 	Error  LogFileConfig   `yaml:"error"`  // error.log
@@ -981,7 +1036,8 @@ type WebConfig struct {
 }
 
 type WebHeadersConfig struct {
-	HonorDNT bool `yaml:"honor_dnt"`
+	HonorDNT                bool `yaml:"honor_dnt"`
+	ServerTimingInDebugOnly bool `yaml:"server_timing_in_debug_only"`
 }
 
 // WebReportsConfig controls public browser-report intake limits.
@@ -5375,8 +5431,6 @@ server:
       token:
         push: %q
         pull: %q
-      max_entries: %d
-      max_age: %q
     # Histogram buckets for request duration (seconds)
     duration_buckets: %s
     # Histogram buckets for request size (bytes)
@@ -5438,6 +5492,18 @@ server:
       custom: "%s"
       rotate: "%s"
       keep: "%s"
+
+    syslog:
+      enabled: %t
+      forward_debug: %t
+      address: %q
+      transport: %q
+      app_name: %q
+      facility: %q
+      tls_verify_peer: %t
+      tls_ca_file: %q
+      tls_client_cert_file: %q
+      tls_client_key_file: %q
 
   # IP Block Management (PART 11): allowlist bypasses blocklist/rate-limit/
   # GeoIP/auto-block (never CSRF/path-security/TLS); blocked_ips are
@@ -5605,6 +5671,7 @@ server:
 web:
   headers:
     honor_dnt: %t
+    server_timing_in_debug_only: %t
   reports:
     # Maximum accepted reports per minute from one IP.
     rate_limit_per_minute: %d
@@ -5798,8 +5865,6 @@ data:
 		cfg.Server.Metrics.Loki.Environment,
 		cfg.Server.Metrics.Loki.Token.Push,
 		cfg.Server.Metrics.Loki.Token.Pull,
-		cfg.Server.Metrics.Loki.MaxEntries,
-		cfg.Server.Metrics.Loki.MaxAge,
 		formatFloatSlice(cfg.Server.Metrics.DurationBuckets),
 		formatFloatSlice(cfg.Server.Metrics.SizeBuckets),
 		cfg.Server.Logging.Level,
@@ -5836,6 +5901,16 @@ data:
 		cfg.Server.Logging.Debug.Custom,
 		cfg.Server.Logging.Debug.Rotate,
 		cfg.Server.Logging.Debug.Keep,
+		cfg.Server.Logging.Syslog.Enabled,
+		cfg.Server.Logging.Syslog.ForwardDebug,
+		cfg.Server.Logging.Syslog.Address,
+		cfg.Server.Logging.Syslog.Transport,
+		cfg.Server.Logging.Syslog.AppName,
+		cfg.Server.Logging.Syslog.Facility.String(),
+		cfg.Server.Logging.Syslog.TLSVerifyPeer,
+		cfg.Server.Logging.Syslog.TLSCAFile,
+		cfg.Server.Logging.Syslog.TLSClientCertFile,
+		cfg.Server.Logging.Syslog.TLSClientKeyFile,
 		formatAllowlist(cfg.Server.Security.Allowlist),
 		formatBlockedIPs(cfg.Server.Security.BlockedIPs),
 		cfg.Server.Security.EncryptionKey,
@@ -5885,6 +5960,7 @@ data:
 		cfg.Server.Tor.VirtualPort,
 		formatServerPublicSettings(cfg.Server.Contact, cfg.Server.Pages.Contact, cfg.Server.Pages.Help, cfg.Server.Tracking, cfg.Server.Privacy),
 		cfg.Web.Headers.HonorDNT,
+		cfg.Web.Headers.ServerTimingInDebugOnly,
 		cfg.Web.Reports.RateLimitPerMinute,
 		cfg.Web.Reports.RateLimitPerIPBurst,
 		cfg.Web.UI.Notifications.Enabled,

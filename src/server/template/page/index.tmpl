@@ -7,10 +7,10 @@
         <h1 class="page-title">{{.Homepage.Title}}</h1>
         <p class="page-lead">{{.Homepage.Description}}</p>
         {{with .LeadComponent}}{{if eq . "Airport search"}}
-        <form class="search-form search-form--lead" role="search" method="get" action="{{path "/airports/search"}}" data-js-action="submit-search">
+        <form class="search-form search-form--lead" role="search" method="get" action="{{path "/airports/search"}}">
             <div class="search-form-row">
                 <label class="visually-hidden" for="homepage-search-q">{{t "search.title"}}</label>
-                <input class="input input-lg" id="homepage-search-q" name="q" type="search" placeholder="{{t "search.placeholder"}}" autocomplete="off" data-js-action="quick-search">
+                <input class="input input-lg" id="homepage-search-q" name="q" type="search" placeholder="{{t "search.placeholder"}}" autocomplete="off" data-js-home-search>
                 <button class="btn btn-primary btn-lg" type="submit">{{t "common.search"}}</button>
             </div>
         </form>

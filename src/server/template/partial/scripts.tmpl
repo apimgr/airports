@@ -1,3 +1,9 @@
 {{define "scripts"}}
-<script src="{{path "/static/js/app.js"}}?v={{.AssetStamp}}"{{if .TrackingEnabled}} data-provider="{{.TrackingType}}" data-id="{{.TrackingID}}" data-url="{{.TrackingURL}}"{{end}}></script>
+<script src="{{path "/static/js/app.js"}}?v={{.AssetStamp}}" defer></script>
+{{range .PageScripts}}<script src="{{path (printf "/static/%s" .)}}?v={{$.AssetStamp}}" defer></script>{{end}}
+{{if eq .Page "server_contact"}}
+{{if eq .CaptchaType "recaptcha"}}<script src="https://www.google.com/recaptcha/api.js" async defer></script>{{end}}
+{{if eq .CaptchaType "hcaptcha"}}<script src="https://js.hcaptcha.com/1/api.js" async defer></script>{{end}}
+{{end}}
+{{.TrackingMarkup}}
 {{end}}

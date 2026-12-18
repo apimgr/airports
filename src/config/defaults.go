@@ -175,12 +175,12 @@ func DefaultApplicationConfig() *ApplicationConfig {
 				IncludeSystem:   true,
 				Root:            MetricsRootConfig{Enabled: true},
 				IncludeRuntime:  true,
-				Loki:            MetricsLokiConfig{MaxEntries: 1000, MaxAge: "1h"},
 				DurationBuckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 				SizeBuckets:     []float64{100, 1000, 10000, 100000, 1000000, 10000000},
 			},
 			Logging: LoggingConfig{
-				Level: "warn",
+				Level:  "warn",
+				Syslog: LogSyslogConfig{Transport: "udp", AppName: "airports", Facility: 1, TLSVerifyPeer: true},
 				Access: LogAccessConfig{
 					LogFileConfig: LogFileConfig{
 						Filename: "access.log",
@@ -461,6 +461,7 @@ When the configured sold-data option is enabled, the operator may share or sell 
 		},
 		Data: DataConfig{CVE: CVEConfig{}, Trivy: TrivyConfig{Enabled: false, Source: "ghcr.io/aquasecurity/trivy-db:2"}},
 		Web: WebConfig{
+			Headers: WebHeadersConfig{ServerTimingInDebugOnly: true},
 			Reports: WebReportsConfig{RateLimitPerMinute: 60, RateLimitPerIPBurst: 10},
 			UI: WebUIConfig{
 				Theme:   "dark",

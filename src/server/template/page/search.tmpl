@@ -5,7 +5,7 @@
         <p class="page-lead">{{t "search.subtitle"}}</p>
     </header>
 
-    <form method="get" role="search" action="{{path "/airports/search"}}" class="search-form" data-js-action="submit-search">
+    <form method="get" role="search" action="{{path "/airports/search"}}" class="search-form">
         <div class="search-form-row">
             <label class="visually-hidden" for="search-q">{{t "search.title"}}</label>
             <input class="input" type="search" id="search-q" name="q" placeholder="{{t "search.placeholder"}}" value="{{.Query}}">
@@ -14,7 +14,7 @@
         <div class="filter-bar">
             <div class="filter-bar-field">
                 <label class="form-group-label" for="search-limit">{{t "search.results_per_page"}}</label>
-                <select class="input input-sm" id="search-limit" name="limit" data-js-action="limit-change">
+                <select class="input input-sm" id="search-limit" name="limit">
                     <option value="10" {{if eq .Limit 10}}selected{{end}}>10</option>
                     <option value="25" {{if or (eq .Limit 25) (not .Limit)}}selected{{end}}>25</option>
                     <option value="50" {{if eq .Limit 50}}selected{{end}}>50</option>

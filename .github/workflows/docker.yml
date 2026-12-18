@@ -13,6 +13,7 @@ on:
       - 'CHANGELOG*'
     tags:
       - 'v*'
+      - 'V*'
       - '*.*.*'
       - '*-beta'
   schedule:
@@ -65,8 +66,14 @@ jobs:
           echo "YYMM=$(date +"%y%m")" >> $GITHUB_ENV
           if [[ "${{ github.ref }}" == refs/tags/* && "${{ github.ref }}" != refs/tags/*-beta ]]; then
             VERSION="${GITHUB_REF#refs/tags/}"
-            echo "VERSION=${VERSION#v}" >> $GITHUB_ENV
+            [[ "$VERSION" =~ ^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::invalid stable tag: $VERSION"; exit 1; }
+            echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
             echo "IS_TAG=true" >> $GITHUB_ENV
+          elif [[ "${{ github.ref }}" == refs/tags/*-beta ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            [[ "$VERSION" =~ ^([0-9]{14}|[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$ ]] || { echo "::error::invalid beta tag: $VERSION"; exit 1; }
+            echo "VERSION=${VERSION#[vV]}" >> $GITHUB_ENV
+            echo "IS_TAG=false" >> $GITHUB_ENV
           else
             echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
             echo "IS_TAG=false" >> $GITHUB_ENV

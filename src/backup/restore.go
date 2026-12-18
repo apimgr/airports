@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // RestoreAuth is the outcome of AuthorizeRestore, per AI.md PART 21
@@ -97,6 +99,7 @@ func (w *VersionMismatchWarning) Error() string {
 type BackupRestoreOptions struct {
 	ConfigDir          string
 	DataDir            string
+	TLSClientKeyFile   string
 	Password           string
 	AppVersion         string
 	Limits             RestoreLimits
@@ -244,12 +247,97 @@ func RestoreBackupArchive(archivePath string, opts BackupRestoreOptions) error {
 	if plan.SeedSQLite && opts.SeedSQLiteToRemote == nil {
 		return errors.New("restore: remote SQLite seed handler is required")
 	}
+	if name := opts.TLSClientKeyFile; name != "" {
+		if filepath.Base(name) != name || name == "." || name == ".." {
+			return errors.New("restore: syslog client key must be a filename under config_dir/ssl")
+		}
+		if _, err := readArchiveFile(plaintext, filepath.ToSlash(filepath.Join("config", "ssl", name))); err != nil {
+			return fmt.Errorf("restore: required syslog client key %q is missing from archive: %w", name, err)
+		}
+	}
+	externalTLS := make(map[string][]byte, 2)
+	for _, name := range []string{"cert", "key"} {
+		data, readErr := readArchiveFile(plaintext, filepath.ToSlash(filepath.Join("ssl-external", name)))
+		if readErr == nil {
+			externalTLS[name] = data
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return fmt.Errorf("restore: read external TLS %s file: %w", name, readErr)
+		}
+	}
+	paths := make(map[string]string, len(externalTLS))
+	restoredTLSConfigs := make(map[string][]byte)
+	sslDir := filepath.Join(opts.ConfigDir, "ssl")
+	if len(externalTLS) > 0 {
+		for _, name := range []string{"cert", "key"} {
+			if _, ok := externalTLS[name]; ok {
+				paths[name] = filepath.Join(opts.ConfigDir, "ssl", "backup-external-"+name)
+			}
+		}
+		configFiles, err := readServerConfigArchiveFiles(plaintext)
+		if err != nil {
+			return fmt.Errorf("restore: read TLS config files: %w", err)
+		}
+		found := make(map[string]bool, len(paths))
+		for archiveName, configData := range configFiles {
+			updated, keys, err := rewriteRestoredTLSConfig(configData, paths)
+			if err != nil {
+				return fmt.Errorf("restore: validate external TLS config paths in %s: %w", archiveName, err)
+			}
+			if len(keys) > 0 {
+				restoredTLSConfigs[archiveName] = updated
+				for key := range keys {
+					found[key] = true
+				}
+			}
+		}
+		for key := range paths {
+			if !found[key] {
+				return fmt.Errorf("restore: external TLS file %s has no ssl.%s setting in server.yml or server.d", key, key)
+			}
+		}
+	}
 	skipPaths := plan.SkipPaths
 	if plan.SeedSQLite {
 		skipPaths = append(append([]string(nil), plan.SkipPaths...), "data/db/sqlite/server.db")
 	}
 	if err := extractRestoreArchive(plaintext, opts.ConfigDir, opts.DataDir, skipPaths); err != nil {
 		return fmt.Errorf("restore: extraction: %w", err)
+	}
+	if len(externalTLS) > 0 {
+		if err := os.MkdirAll(sslDir, 0o700); err != nil {
+			return fmt.Errorf("restore: create external TLS directory: %w", err)
+		}
+		sslInfo, err := os.Lstat(sslDir)
+		if err != nil || !sslInfo.IsDir() || sslInfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("restore: external TLS directory must be a real directory")
+		}
+		for _, name := range []string{"cert", "key"} {
+			data, ok := externalTLS[name]
+			if !ok {
+				continue
+			}
+			filename := "backup-external-" + name
+			path := filepath.Join(sslDir, filename)
+			mode := os.FileMode(0o644)
+			if name == "key" {
+				mode = 0o600
+			}
+			if err := writeRestoredFile(path, data, mode); err != nil {
+				return fmt.Errorf("restore: write external TLS %s file: %w", name, err)
+			}
+		}
+		for archiveName, configData := range restoredTLSConfigs {
+			relativePath := strings.TrimPrefix(archiveName, "config/")
+			if err := writeRestoredTLSConfig(filepath.Join(opts.ConfigDir, relativePath), configData); err != nil {
+				return fmt.Errorf("restore: write external TLS config paths in %s: %w", archiveName, err)
+			}
+		}
+	}
+	if opts.TLSClientKeyFile != "" {
+		keyPath := filepath.Join(opts.ConfigDir, "ssl", opts.TLSClientKeyFile)
+		if err := os.Chmod(keyPath, 0o600); err != nil {
+			return fmt.Errorf("restore: secure syslog client key: %w", err)
+		}
 	}
 	if plan.SeedSQLite {
 		sqliteSnapshot, err := readArchiveFile(plaintext, "data/db/sqlite/server.db")
@@ -271,6 +359,125 @@ func RestoreBackupArchive(archivePath string, opts BackupRestoreOptions) error {
 	}
 
 	return nil
+}
+
+func rewriteRestoredTLSConfig(data []byte, paths map[string]string) ([]byte, map[string]bool, error) {
+	if len(paths) == 0 {
+		return data, nil, nil
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, nil, err
+	}
+	if len(root.Content) == 0 {
+		return nil, nil, nil
+	}
+	mappingValue := func(node *yaml.Node, key string) *yaml.Node {
+		if node == nil || node.Kind != yaml.MappingNode {
+			return nil
+		}
+		for index := 0; index+1 < len(node.Content); index += 2 {
+			if node.Content[index].Value == key {
+				return node.Content[index+1]
+			}
+		}
+		return nil
+	}
+	server := mappingValue(root.Content[0], "server")
+	if server == nil {
+		server = root.Content[0]
+	}
+	ssl := mappingValue(server, "ssl")
+	found := make(map[string]bool, len(paths))
+	if ssl == nil || ssl.Kind != yaml.MappingNode {
+		return data, found, nil
+	}
+	for key, value := range paths {
+		node := mappingValue(ssl, key)
+		if node == nil {
+			continue
+		}
+		if node.Kind != yaml.ScalarNode {
+			return nil, nil, fmt.Errorf("server.ssl.%s must be a scalar", key)
+		}
+		node.Value = value
+		node.Tag = "!!str"
+		found[key] = true
+	}
+	if len(found) == 0 {
+		return data, found, nil
+	}
+	updated, err := yaml.Marshal(&root)
+	if err != nil {
+		return nil, nil, err
+	}
+	return updated, found, nil
+}
+
+func readServerConfigArchiveFiles(archive []byte) (map[string][]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	tr := tar.NewReader(gz)
+	files := make(map[string][]byte)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		name := filepath.ToSlash(header.Name)
+		isDropIn := strings.HasPrefix(name, "config/server.d/") && (strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml"))
+		if name != "config/server.yml" && !isDropIn {
+			continue
+		}
+		if header.Typeflag != tar.TypeReg && header.Typeflag != 0 {
+			continue
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			return nil, err
+		}
+		files[name] = data
+	}
+	return files, nil
+}
+
+func writeRestoredTLSConfig(path string, data []byte) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	return writeRestoredFile(path, data, info.Mode().Perm())
+}
+
+func writeRestoredFile(path string, data []byte, mode os.FileMode) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".restore-*")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+	if err := temp.Chmod(mode); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempPath, path)
 }
 
 func validateExpandedArchive(archive []byte, compressedSize int64, limits RestoreLimits) error {

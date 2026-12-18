@@ -44,7 +44,7 @@
             {{if and $.RevealToken (eq $.RevealID .ID)}}
             <p>{{t "owner_tokens.shown_once"}}</p>
             <code class="copy-value">{{$.RevealToken}}</code>
-            <button class="copy-btn" type="button" aria-live="polite" data-js-copy data-js-action="copy-value" data-copy="{{$.RevealToken}}" data-copied-label="{{t "common.copied"}}" aria-label="{{t "common.copy_to_clipboard"}}">{{t "common.copy"}}</button>
+            <button class="copy-btn" type="button" aria-live="polite" data-js-copy data-copy-selector="previous" data-copied-label="{{t "common.copied"}}" aria-label="{{t "common.copy_to_clipboard"}}">{{t "common.copy"}}</button>
 
             {{else}}
             <code class="copy-value">{{.Masked}}</code>
@@ -76,7 +76,7 @@
                 {{if and $.RevealToken (eq $.RevealID .ID)}}
                 <p>{{t "owner_tokens.shown_once"}}</p>
                 <code class="copy-value">{{$.RevealToken}}</code>
-                <button class="copy-btn" type="button" aria-live="polite" data-js-copy data-js-action="copy-value" data-copy="{{$.RevealToken}}" data-copied-label="{{t "common.copied"}}" aria-label="{{t "common.copy_to_clipboard"}}">{{t "common.copy"}}</button>
+                <button class="copy-btn" type="button" aria-live="polite" data-js-copy data-copy-selector="previous" data-copied-label="{{t "common.copied"}}" aria-label="{{t "common.copy_to_clipboard"}}">{{t "common.copy"}}</button>
 
                 {{else}}
                 <code class="copy-value">{{.Masked}}</code>

@@ -114,6 +114,140 @@ func TestRestore_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestRestoreSecuresReferencedSyslogClientKey(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	sslDir := filepath.Join(configDir, "ssl")
+	if err := os.MkdirAll(sslDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(sslDir, "syslog-client.key")
+	if err := os.WriteFile(key, []byte("private key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(testTempDir(t), "syslog.tar.gz")
+	if err := CreateBackupArchive(archive, BackupArchiveOptions{
+		ConfigDir: configDir, DataDir: dataDir, AppSecrets: testAppSecrets,
+		ConnectionTLSFiles: []string{"syslog-client.key"},
+	}); err != nil {
+		t.Fatalf("CreateBackupArchive() error = %v", err)
+	}
+	restoreRoot := testTempDir(t)
+	restoreConfig := filepath.Join(restoreRoot, "config")
+	restoreData := filepath.Join(restoreRoot, "data")
+	if err := RestoreBackupArchive(archive, BackupRestoreOptions{
+		ConfigDir: restoreConfig, DataDir: restoreData, TLSClientKeyFile: "syslog-client.key",
+	}); err != nil {
+		t.Fatalf("RestoreBackupArchive() error = %v", err)
+	}
+	info, err := os.Stat(filepath.Join(restoreConfig, "ssl", "syslog-client.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("restored syslog client key mode = %04o, want 0600", got)
+	}
+}
+
+func TestRestoreRehomesExternalTLSFilesAndRewritesConfig(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	cert := filepath.Join(testTempDir(t), "external-cert.pem")
+	key := filepath.Join(testTempDir(t), "external-key.pem")
+	if err := os.WriteFile(cert, []byte("certificate"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, []byte("private key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := "server:\n  ssl:\n    cert: " + cert + "\n    key: " + key + "\n"
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(testTempDir(t), "external-tls.tar.gz")
+	if err := CreateBackupArchive(archive, BackupArchiveOptions{
+		ConfigDir: configDir, DataDir: dataDir, AppSecrets: testAppSecrets,
+		ExternalTLSFiles: map[string]string{"cert": cert, "key": key},
+	}); err != nil {
+		t.Fatalf("CreateBackupArchive() error = %v", err)
+	}
+	restoreConfig := filepath.Join(testTempDir(t), "restore-config")
+	if err := RestoreBackupArchive(archive, BackupRestoreOptions{
+		ConfigDir: restoreConfig, DataDir: filepath.Join(testTempDir(t), "restore-data"),
+	}); err != nil {
+		t.Fatalf("RestoreBackupArchive() error = %v", err)
+	}
+	for name, expected := range map[string]string{"cert": "certificate", "key": "private key"} {
+		path := filepath.Join(restoreConfig, "ssl", "backup-external-"+name)
+		actual, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read restored %s: %v", name, err)
+		}
+		if string(actual) != expected {
+			t.Errorf("restored %s = %q, want %q", name, actual, expected)
+		}
+		if name == "key" {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Errorf("restored private key mode = %04o, want 0600", got)
+			}
+		}
+	}
+	serverYAML, err := os.ReadFile(filepath.Join(restoreConfig, "server.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cert", "key"} {
+		want := "ssl/backup-external-" + name
+		if !strings.Contains(string(serverYAML), want) {
+			t.Errorf("restored server.yml does not point ssl.%s to %q", name, want)
+		}
+	}
+}
+
+func TestRestoreRewritesExternalTLSPathsFromDropIns(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	dropInDir := filepath.Join(configDir, "server.d")
+	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cert := filepath.Join(testTempDir(t), "external-cert.pem")
+	key := filepath.Join(testTempDir(t), "external-key.pem")
+	if err := os.WriteFile(cert, []byte("certificate"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, []byte("private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropIn := "ssl:\n  cert: " + cert + "\n  key: " + key + "\n"
+	if err := os.WriteFile(filepath.Join(dropInDir, "tls.yaml"), []byte(dropIn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(testTempDir(t), "external-tls-dropin.tar.gz")
+	if err := CreateBackupArchive(archive, BackupArchiveOptions{
+		ConfigDir: configDir, DataDir: dataDir, AppSecrets: testAppSecrets,
+		ExternalTLSFiles: map[string]string{"cert": cert, "key": key},
+	}); err != nil {
+		t.Fatalf("CreateBackupArchive() error = %v", err)
+	}
+	restoreConfig := filepath.Join(testTempDir(t), "restore-config")
+	if err := RestoreBackupArchive(archive, BackupRestoreOptions{
+		ConfigDir: restoreConfig, DataDir: filepath.Join(testTempDir(t), "restore-data"),
+	}); err != nil {
+		t.Fatalf("RestoreBackupArchive() error = %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(restoreConfig, "server.d", "tls.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cert", "key"} {
+		if !strings.Contains(string(got), "ssl/backup-external-"+name) {
+			t.Errorf("restored drop-in does not point ssl.%s to its rehomed file: %s", name, got)
+		}
+	}
+}
+
 func TestRestore_RequiresAppSecretsExport(t *testing.T) {
 	configDir, dataDir := newFakeSourceTree(t)
 	archive := filepath.Join(testTempDir(t), "missing-secrets.tar.gz")

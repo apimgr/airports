@@ -175,6 +175,77 @@ func rotateInstallationSecret(database db.Handle, configDir, name string, logs *
 	return logs.WriteAudit(logging.AuditCategorySecurity, "security.installation_secret_rotated grace_until="+until)
 }
 
+func rotateCookieSigningKey(ctx context.Context, database db.Handle, logs *logging.LogManager, now time.Time) (bool, error) {
+	var encoded, updatedAt string
+	if err := database.QueryRowContext(ctx, `SELECT value, updated_at FROM app_secrets WHERE name = 'cookie_signing_key'`).Scan(&encoded, &updatedAt); err != nil {
+		return false, fmt.Errorf("load cookie signing key age: %w", err)
+	}
+	updated, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if err != nil {
+		return false, fmt.Errorf("parse cookie signing key update time: %w", err)
+	}
+	if now.Sub(updated) < 90*24*time.Hour {
+		return false, nil
+	}
+	var previousUntil string
+	err = database.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name = 'cookie_signing_key_previous_until'`).Scan(&previousUntil)
+	if err == nil {
+		until, parseErr := time.Parse(time.RFC3339Nano, string(db.DecodeAppSecret("cookie_signing_key_previous_until", []byte(previousUntil))))
+		if parseErr != nil {
+			return false, fmt.Errorf("parse previous cookie signing key expiration: %w", parseErr)
+		}
+		if now.Before(until) {
+			return false, nil
+		}
+		if _, err := database.ExecContext(ctx, `DELETE FROM app_secrets WHERE name IN ('cookie_signing_key_previous', 'cookie_signing_key_previous_until')`); err != nil {
+			return false, fmt.Errorf("retire previous cookie signing key: %w", err)
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("check previous cookie signing key: %w", err)
+	}
+	oldKey := db.DecodeAppSecret("cookie_signing_key", []byte(encoded))
+	if len(oldKey) != 32 {
+		return false, errors.New("cookie signing key has an invalid length")
+	}
+	newKey := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, newKey); err != nil {
+		return false, fmt.Errorf("generate cookie signing key: %w", err)
+	}
+	until := now.UTC().Add(7 * 24 * time.Hour).Format(time.RFC3339Nano)
+	if err := db.Transaction(ctx, database, func(tx *db.TransactionHandle) error {
+		var activeUntil string
+		checkErr := tx.QueryRow(`SELECT value FROM app_secrets WHERE name = 'cookie_signing_key_previous_until'`).Scan(&activeUntil)
+		if checkErr == nil {
+			parsed, parseErr := time.Parse(time.RFC3339Nano, string(db.DecodeAppSecret("cookie_signing_key_previous_until", []byte(activeUntil))))
+			if parseErr != nil {
+				return fmt.Errorf("parse previous cookie signing key expiration: %w", parseErr)
+			}
+			if now.Before(parsed) {
+				return errors.New("previous cookie signing key is still in its grace period")
+			}
+			if _, err := tx.Exec(`DELETE FROM app_secrets WHERE name IN ('cookie_signing_key_previous', 'cookie_signing_key_previous_until')`); err != nil {
+				return err
+			}
+		} else if !errors.Is(checkErr, sql.ErrNoRows) {
+			return checkErr
+		}
+		if _, err := tx.Exec(`INSERT INTO app_secrets(name, value) VALUES('cookie_signing_key_previous', ?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, db.EncodeAppSecret("cookie_signing_key_previous", oldKey)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO app_secrets(name, value) VALUES('cookie_signing_key_previous_until', ?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`, db.EncodeAppSecret("cookie_signing_key_previous_until", []byte(until))); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE app_secrets SET value = ? WHERE name = 'cookie_signing_key'`, db.EncodeAppSecret("cookie_signing_key", newKey))
+		return err
+	}); err != nil {
+		return false, err
+	}
+	if err := logs.WriteAudit(logging.AuditCategorySecurity, `security.cookie_signing_key_rotated actor=scheduler reason="scheduled 90-day rotation"`); err != nil {
+		return true, fmt.Errorf("cookie signing key rotated but audit event failed: %w", err)
+	}
+	return true, nil
+}
+
 func rotateEncryptionKey(database db.Handle, cfg *config.ApplicationConfig, configPath, configDir string, logs *logging.LogManager) error {
 	oldKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(cfg.Server.Security.EncryptionKey))
 	if err != nil || len(oldKey) != 32 {

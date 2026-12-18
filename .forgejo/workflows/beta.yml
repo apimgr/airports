@@ -2,7 +2,7 @@ name: Beta Release
 
 on:
   push:
-    # A beta is published when a maintainer pushes a UTC timestamp beta tag; there is no beta branch or Makefile tagging target.
+    # A beta is published when a maintainer pushes a timestamp or SemVer beta tag.
     tags:
       - '*-beta'
   workflow_dispatch:
@@ -29,10 +29,17 @@ jobs:
       - name: Compute version
         id: set
         run: |
-          # The pushed tag YYYYMMDDHHMMSS-beta carries the stamp; a manual run computes one
-          if [[ "${FORGEJO_REF_TYPE}" == "tag" ]]; then STAMP="${FORGEJO_REF_NAME%-beta}"; else STAMP="$(date -u +%Y%m%d%H%M%S)"; fi
-          echo "version=${STAMP}-beta" >> "$FORGEJO_OUTPUT"
-          echo "tag=${STAMP}-beta" >> "$FORGEJO_OUTPUT"
+          if [[ "${FORGEJO_REF_TYPE}" == "tag" ]]; then
+            TAG="${FORGEJO_REF_NAME}"
+            [[ "$TAG" =~ ^([0-9]{14}|[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-beta$ ]] || { echo "Invalid beta tag: $TAG" >&2; exit 1; }
+            VERSION="${TAG#v}"
+            VERSION="${VERSION#V}"
+          else
+            TAG="$(date -u +%Y%m%d%H%M%S)-beta"
+            VERSION="$TAG"
+          fi
+          echo "version=${VERSION}" >> "$FORGEJO_OUTPUT"
+          echo "tag=${TAG}" >> "$FORGEJO_OUTPUT"
 
   build:
     needs: [version]

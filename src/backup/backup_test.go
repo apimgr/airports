@@ -44,6 +44,34 @@ func TestVerifyLegacyUnencryptedArchive(t *testing.T) {
 	}
 }
 
+func TestReferencedConnectionTLSFilesAreIncludedWithoutFullSSLDirectory(t *testing.T) {
+	configDir, dataDir := newFakeSourceTree(t)
+	sslDir := filepath.Join(configDir, "ssl")
+	if err := os.MkdirAll(sslDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"syslog-ca.pem", "syslog-client.crt", "syslog-client.key", "unreferenced.pem"} {
+		if err := os.WriteFile(filepath.Join(sslDir, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive, _, err := buildTarGz(BackupArchiveOptions{
+		ConfigDir: configDir, DataDir: dataDir,
+		ConnectionTLSFiles: []string{"syslog-ca.pem", "syslog-client.crt", "syslog-client.key"},
+	})
+	if err != nil {
+		t.Fatalf("buildTarGz() error = %v", err)
+	}
+	for _, name := range []string{"syslog-ca.pem", "syslog-client.crt", "syslog-client.key"} {
+		if _, err := readArchiveFile(archive, "config/ssl/"+name); err != nil {
+			t.Errorf("referenced TLS file %q missing from archive: %v", name, err)
+		}
+	}
+	if _, err := readArchiveFile(archive, "config/ssl/unreferenced.pem"); err == nil {
+		t.Error("unreferenced SSL file was included without --include-ssl")
+	}
+}
+
 func TestRemoteBackupExportsSecretsWithoutSQLiteMirror(t *testing.T) {
 	configDir, dataDir := newFakeSourceTree(t)
 	archive := filepath.Join(testTempDir(t), "remote.tar.gz")
@@ -192,15 +220,15 @@ func TestBackupIncludesDropInsSecretsAssetsAndSecurityKeys(t *testing.T) {
 		directory string
 		name      string
 	}{
-		{directory: "yaml.d", name: "branding.yml"},
-		{directory: "assets", name: "logo.png"},
-		{directory: "security", name: "pgp.priv.asc.enc"},
+		{directory: filepath.Join(configDir, "yaml.d"), name: "branding.yml"},
+		{directory: filepath.Join(configDir, "server.d"), name: "branding.yml"},
+		{directory: filepath.Join(configDir, "security"), name: "pgp.priv.asc.enc"},
+		{directory: filepath.Join(dataDir, "assets"), name: "logo.png"},
 	} {
-		path := filepath.Join(configDir, item.directory)
-		if err := os.MkdirAll(path, 0o700); err != nil {
+		if err := os.MkdirAll(item.directory, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(path, item.name), []byte("fixture"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(item.directory, item.name), []byte("fixture"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -215,7 +243,7 @@ func TestBackupIncludesDropInsSecretsAssetsAndSecurityKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readContainer() error = %v", err)
 	}
-	want := map[string]bool{"yaml.d/": false, "assets/": false, "security/": false, "secrets.yml": false}
+	want := map[string]bool{"yaml.d/": false, "server.d/": false, "assets/": false, "security/": false, "secrets.yml": false}
 	for _, entry := range manifest.Contents {
 		if _, ok := want[entry]; ok {
 			want[entry] = true
@@ -226,6 +254,22 @@ func TestBackupIncludesDropInsSecretsAssetsAndSecurityKeys(t *testing.T) {
 			t.Errorf("backup manifest is missing %q", entry)
 		}
 	}
+	if _, err := readArchiveFile(mustReadArchive(t, destination), "data/assets/logo.png"); err != nil {
+		t.Errorf("data assets missing from archive: %v", err)
+	}
+	if _, err := readArchiveFile(mustReadArchive(t, destination), "config/server.d/branding.yml"); err != nil {
+		t.Errorf("server.d drop-in missing from archive: %v", err)
+	}
+}
+
+func mustReadArchive(t *testing.T, path string) []byte {
+	t.Helper()
+	manifest, archive, err := readContainer(path)
+	if err != nil {
+		t.Fatalf("read archive: %v", err)
+	}
+	_ = manifest
+	return archive
 }
 
 func TestCreateAndVerify_Encrypted(t *testing.T) {

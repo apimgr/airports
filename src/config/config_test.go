@@ -2781,7 +2781,6 @@ func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 		Enabled: true, URL: "https://logs.example.test/api/v1/push", Debug: true,
 		Tenant: "example-tenant", Username: "loki-user", Password: "loki-password",
 		Environment: "test", Token: MetricsLokiTokenConfig{Push: "push-token", Pull: "loki-token"},
-		MaxEntries: 47, MaxAge: "15m",
 	}
 	cfg.Server.Scheduler.Tasks.GeoIPUpdate.Schedule = "0 2 * * 0"
 

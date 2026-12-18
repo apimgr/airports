@@ -8,7 +8,7 @@
 {{template "toast" .}}
 {{template "modal" .}}
 {{template "cookie-preferences-modal" .}}
-{{if and .TrackingEnabled .TrackingSimple}}<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade"></noscript>{{end}}
+{{.TrackingNoscript}}
 {{template "scripts" .}}
 </body>
 </html>{{end}}

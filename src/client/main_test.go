@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apimgr/airports/src/client/gui"
 	"github.com/apimgr/airports/src/client/tui"
 	"github.com/apimgr/airports/src/common/display"
 	"github.com/apimgr/airports/src/paths"
@@ -203,6 +204,20 @@ func TestSelectDisplayMode(t *testing.T) {
 	}
 }
 
+func TestApplyBuildDisplaySupport(t *testing.T) {
+	got := applyBuildDisplaySupport(display.DisplayEnv{HasDisplay: true, IsTerminal: true}, display.DisplayModeGUI)
+	if !gui.IsGUISupported() && got != display.DisplayModeTUI {
+		t.Fatalf("default client GUI detection = %v, want TUI", got)
+	}
+	if gui.IsGUISupported() && got != display.DisplayModeGUI {
+		t.Fatalf("GUI client detection = %v, want GUI", got)
+	}
+	got = applyBuildDisplaySupport(display.DisplayEnv{HasDisplay: true}, display.DisplayModeGUI)
+	if !gui.IsGUISupported() && got != display.DisplayModeHeadless {
+		t.Fatalf("headless default client GUI detection = %v, want headless", got)
+	}
+}
+
 func TestApplyDisplayConfig(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -213,11 +228,11 @@ func TestApplyDisplayConfig(t *testing.T) {
 		wantErr    bool
 	}{
 		{name: "auto", detected: display.DisplayModeTUI, configured: "auto", want: display.DisplayModeTUI},
-		{name: "force gui", env: display.DisplayEnv{HasDisplay: true}, configured: "gui", want: display.DisplayModeGUI},
-		{name: "gui unavailable", configured: "gui", want: display.DisplayModeHeadless, wantErr: true},
+		{name: "force gui", env: display.DisplayEnv{HasDisplay: true}, configured: "gui", want: guiDisplayMode(), wantErr: !gui.IsGUISupported()},
+		{name: "GUI without display", configured: "gui", want: display.DisplayModeHeadless, wantErr: true},
 		{name: "force tui", env: display.DisplayEnv{IsTerminal: true}, configured: "tui", want: display.DisplayModeTUI},
 		{name: "dumb terminal forces cli over configured tui", env: display.DisplayEnv{IsTerminal: true, TerminalType: "dumb"}, configured: "tui", want: display.DisplayModeCLI},
-		{name: "dumb terminal forces cli over configured gui", env: display.DisplayEnv{HasDisplay: true, TerminalType: "dumb"}, configured: "gui", want: display.DisplayModeCLI},
+		{name: "dumb terminal explicit GUI", env: display.DisplayEnv{HasDisplay: true, TerminalType: "dumb"}, configured: "gui", want: guiDisplayMode(), wantErr: !gui.IsGUISupported()},
 		{name: "tui unavailable", configured: "tui", want: display.DisplayModeHeadless, wantErr: true},
 		{name: "invalid", configured: "cli", want: display.DisplayModeHeadless, wantErr: true},
 	}
@@ -229,6 +244,13 @@ func TestApplyDisplayConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func guiDisplayMode() display.DisplayMode {
+	if gui.IsGUISupported() {
+		return display.DisplayModeGUI
+	}
+	return display.DisplayModeHeadless
 }
 
 func TestIsNewerCLIVersion(t *testing.T) {

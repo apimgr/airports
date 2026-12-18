@@ -484,18 +484,30 @@ func selectDisplayMode(env display.DisplayEnv, args []string) display.DisplayMod
 	return env.Mode
 }
 
+func applyBuildDisplaySupport(env display.DisplayEnv, detected display.DisplayMode) display.DisplayMode {
+	if detected == display.DisplayModeGUI && !gui.IsGUISupported() {
+		if env.IsTerminal && !env.IsDumbTerminal() {
+			return display.DisplayModeTUI
+		}
+		return display.DisplayModeHeadless
+	}
+	return detected
+}
+
 func applyDisplayConfig(env display.DisplayEnv, detected display.DisplayMode, configured string) (display.DisplayMode, error) {
+	configured = strings.ToLower(strings.TrimSpace(configured))
+	if configured == "gui" {
+		if !env.HasDisplay || !gui.IsGUISupported() {
+			return display.DisplayModeHeadless, errors.New("gui_unavailable: display.mode=gui requires a supported local graphical display and GUI-enabled build")
+		}
+		return display.DisplayModeGUI, nil
+	}
 	if env.IsDumbTerminal() {
 		return display.DisplayModeCLI, nil
 	}
-	switch strings.ToLower(strings.TrimSpace(configured)) {
+	switch configured {
 	case "", "auto":
 		return detected, nil
-	case "gui":
-		if !env.HasDisplay {
-			return display.DisplayModeHeadless, errors.New("display.mode=gui requires a local graphical display")
-		}
-		return display.DisplayModeGUI, nil
 	case "tui":
 		if !env.IsTerminal {
 			return display.DisplayModeHeadless, errors.New("display.mode=tui requires an interactive terminal")
@@ -618,7 +630,7 @@ func main() {
 		}
 	}
 	displayEnv := display.DetectDisplayEnv()
-	displayMode := selectDisplayMode(displayEnv, args)
+	displayMode := applyBuildDisplaySupport(displayEnv, selectDisplayMode(displayEnv, args))
 	if len(args) == 0 {
 		var modeErr error
 		displayMode, modeErr = applyDisplayConfig(displayEnv, displayMode, savedCfg.Display.Mode)

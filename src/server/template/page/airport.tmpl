@@ -77,10 +77,10 @@
     </section>
 
     <div class="action-buttons">
-        <button data-js-action="find-nearby" class="btn btn-primary">{{t "airport.find_nearby"}}</button>
+        <a href="{{path "/airports/nearby"}}?lat={{.Airport.Lat}}&amp;lon={{.Airport.Lon}}&amp;radius=100" class="btn btn-primary">{{t "airport.find_nearby"}}</a>
         <a href="https://www.openstreetmap.org/?mlat={{.Airport.Lat}}&mlon={{.Airport.Lon}}#map=15/{{.Airport.Lat}}/{{.Airport.Lon}}"
-           target="_blank" rel="noopener" data-js-action="view-on-map" class="btn btn-secondary">{{t "airport.view_on_map"}}</a>
-        <button data-js-action="copy-json" class="btn btn-secondary">{{t "airport.copy_json"}}</button>
+           target="_blank" rel="noopener" class="btn btn-secondary">{{t "airport.view_on_map"}}</a>
+        <button data-js-copy data-copy-selector="#json-data" class="btn btn-secondary">{{t "airport.copy_json"}}</button>
     </div>
 
     <div class="json-section">
