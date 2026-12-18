@@ -187,6 +187,7 @@ url_detection:
 ```yaml
 log:
   level: info
+  compress: false
   access:
     file: access.log
     type: apache
@@ -211,6 +212,10 @@ limit:
     window: 900
   global_burst: 240
 ```
+
+`log.compress` controls gzip compression for rotated files across all log
+kinds. Leave `log.audit.compress` unset to inherit that value, or set it to
+`true` or `false` to override compression for the audit log only.
 
 `contact` is the canonical recipient tree for server notifications,
 security reports, abuse reports, and contact form submissions. The admin
