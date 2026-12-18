@@ -1,4 +1,4 @@
-# AI Assistant Rules (PART 0, 1)
+# AI Assistant Rules (PART 0, 1; PART 33 reference)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -33,6 +33,7 @@
 
 - During an explicit audit, walk every AI.md PART line by line before forming compliance findings; fix verified gaps directly and use `AUDIT.AI.md` only when more than five issues were found.
 - Keep all 13 `.claude/rules/*.md` files current whenever AI.md is newer, following PART 0's file-to-PART mapping and required section order.
+- Before every topic change, inventory its terms, synonyms, paths, numbers, limits, and rule words across code, tests, docs, configuration, i18n, templates, examples, CI, Makefiles, `.claude` rules, IDEA, TODO, and AI.md. Read every hit, classify it as change or keep with a reason, update every statement of the rule, search again, and account for every remaining hit.
 - Treat `AI.md` as read-only implementation authority; update `IDEA.md` only when project behavior or business logic changes.
 - Work through each applicable PART in order, including its cross-references, and finish the current task before starting unrelated work.
 - If a required behavior is unclear or conflicts with another spec section, isolate that decision and ask; continue independent work.
@@ -55,3 +56,4 @@
 | Assistant memory | Global COMMIT/NEVER/MUST rules belong in assistant session memory; `.claude/memory/` holds project-specific discoveries only |
 
 For complete details, see AI.md PART 0, PART 1.
+PART 33 is reference-only; it is not an implementation rule or a rule-file mapping entry.

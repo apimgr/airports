@@ -26,8 +26,10 @@ make docker       # build and check the local-platform image; never push
 ```
 
 `make release` only creates local production artifacts; it never tags or
-publishes. CI/CD handles releases when the configured provider receives a
-release tag. Beta releases are triggered by pushing a UTC timestamp beta tag.
+publishes. CI/CD publishes stable releases from strict `MAJOR.MINOR.PATCH`
+tags with an optional `v` or `V` prefix. Beta releases use either a UTC
+`YYYYMMDDHHMMSS-beta` tag or a SemVer `MAJOR.MINOR.PATCH-beta` tag, also with
+an optional `v` or `V` prefix.
 
 The Makefile's Go targets use `casjaysdev/go:latest`; no local Go toolchain is
 needed. CI runs `go vet ./...` and `staticcheck ./...` in the same project

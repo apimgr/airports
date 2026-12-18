@@ -213,6 +213,15 @@ These project-defined routes render public, server-side HTML pages. Search and l
 
 The optional `/healthz` alias and pages under `/debug/*` are enabled only by their documented configuration or debug flag and are not part of the default public page set.
 
+### JavaScript features
+
+| File | Page or component | User action | Why HTML and CSS cannot do it |
+|------|-------------------|-------------|--------------------------------|
+| `static/js/pages/home.js` | Homepage | Typing in the airport search field shows up to five matching airports. | Suggestions require an asynchronous search request; the GET search form remains usable without JavaScript. |
+| `static/js/pages/geoip.js` | GeoIP page | Submitting an IP lookup updates the location and nearby-airport results in place. | The enhancement fetches the paired API response; the GET form remains usable without JavaScript. |
+| `static/js/pages/nearby.js` | Nearby-airports page | Choosing “Use my location” fills the latitude and longitude fields. | Browser geolocation requires a user gesture and permission; the coordinate form remains usable without JavaScript. |
+| `static/js/components/airport-map.js` | Airport map component on airport, search, and nearby pages | Pan and zoom the map and follow an airport marker. | Pointer, wheel, and map-tile interactions require JavaScript; the server-rendered coordinate table and map links remain available without it. |
+
 ### UI components
 
 The public airport UI uses the following project feature components. Their CSS belongs in `components.css`; page templates compose them, while `public.css` only controls page-level placement.

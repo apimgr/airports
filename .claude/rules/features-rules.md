@@ -48,6 +48,7 @@
   + `MOVEFILE_DELAY_UNTIL_REBOOT` on Windows) and restart via the platform's service manager
 
 - Scheduler status is CLI-only; do not add a scheduler status API route.
+- PART 20's `/server/metrics/loki` endpoint reports local delivery state only; it does not accept Loki pushes, probe the network, or expose log content or destination details.
 - Back up every `app_secrets` row, including previous keys and expiry rows. Restore without a filename selects the newest full archive by filename date and requires typed confirmation.
 
 ## Key Rules Summary
@@ -62,6 +63,7 @@
 | GeoIP source | `sapics/ip-location-db` MMDB files via CDN (jsdelivr), no API key; downloaded to `{data_dir}/security/geoip`, updated weekly by scheduler; never a sole access gate |
 | GeoIP databases | ASN, Country, City (IPv4+IPv6), WHOIS (derived join of ASN+Country, no separate file) |
 | Metrics format/endpoint | Prometheus text exposition via `github.com/prometheus/client_golang`, path `/metrics` (configurable), metrics prefixed `{project_name}_`, optional Bearer token auth |
+| Loki metrics endpoint | Read-only delivery status JSON; log delivery uses the configured outbound Loki sink separately |
 | Grafana dashboard | Grafana 12.0+ Classic dashboard JSON only; `schemaVersion: 42`, `timeseries` panels; older versions unsupported |
 | Metrics naming | snake_case, unit suffix (`_seconds`/`_bytes`), counters end `_total`; low-cardinality labels only (never user_id/request_id/IP) |
 | Backup format | `.tar.gz` or `.tar.gz.enc` (AES-256-GCM, Argon2id key derivation); `{project_name}_backup_YYYY-MM-DD[_HHMMSS].tar.gz[.enc]` full + `{project_name}-daily.tar.gz[.enc]` incremental + optional `-hourly` |

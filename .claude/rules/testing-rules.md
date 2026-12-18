@@ -40,7 +40,7 @@
 |------|------|
 | Test phases | Phase 1 `*_test.go` via `make test` (≥60% coverage, pre-commit gate); Phase 2 `tests/run_tests.sh` invokes `tests/docker.sh` for binary-only basic Alpine coverage; `tests/incus.sh` runs full-app/init-system checks; `make docker` runs the shipped-image check; `./tests/e2e.sh` is separate/on-demand |
 | Test file naming | `config_test.go`, `server_test.go`, `*_handler_test.go`, `mode_test.go`, `ssl_test.go`, `paths_test.go` — colocated with source |
-| Coverage tooling | `go test -cover -coverprofile=coverage.out ./...` + `go tool cover -func=coverage.out`; CI fails build if `< 60` |
+| Coverage tooling | Use `go test -cover` and the project's coverage-data pipeline (`go tool covdata`); CI fails below 60% |
 | Unit-test container | Docker toolchain image `casjaysdev/go:latest` via `make test`; never `alpine:latest` |
 | Basic binary container | `tests/docker.sh` runs the compiled binary in `alpine:latest`; init-system and service lifecycle coverage belongs to `tests/incus.sh` |
 | Integration containers | Incus `debian/trixie` (systemd) and `alpine/{latest_stable}` (OpenRC); `tests/image.sh` checks the shipped image separately from binary-only smoke coverage |

@@ -41,6 +41,8 @@
 
 - Fresh token IDs are UUIDv7. Legacy integer token primary keys remain internal behind UUIDv7 `public_id`; use `token_last4` as the canonical suffix field.
 - Publish `/.well-known/pgp-key.asc` and security.txt's `Encryption:` line while both PGP keypair files exist; no config toggle controls publication.
+- Forward configured remote logs asynchronously through a bounded queue; queue saturation drops the new remote copy and increments its drop counter without delaying application requests. Redact before enqueueing; remote sink failures never change request behavior.
+- Support Loki push and RFC5424 syslog UDP/TCP/TLS transports. TLS uses TLS 1.2+, peer verification, custom CA files, and optional mutual TLS; each transport's debug logging is independently controlled.
 
 ## Key Rules Summary
 
@@ -64,6 +66,7 @@
 | Security webhooks | Summary-only payloads; never transmit ciphertext or contact details; full encrypted report body may be emailed only to the explicitly configured security email |
 | Log files | `access.log`(apache), `server.log`(text), `error.log`(text), `audit.log`(json only, tamper-evident, append-only), `security.log`(fail2ban), `auth.log`(syslog) |
 | Log levels | `info` normal ops, `warn` failed/recoverable, `error` needs attention, `critical` security incidents/server failure |
+| Remote logging | Bounded async delivery queue; redact before enqueue; never block requests; syslog uses RFC5424 and supports UDP/TCP/TLS; Loki push is distinct from PART 20's read-only delivery-status endpoint |
 | Log rotation defaults | access.log monthly; audit.log daily; all others weekly,50MB; `keep: none` by default |
 | Compliance standards | gdpr/ccpa/hipaa/soc2/pci_dss/iso27001/fedramp/lgpd/pipeda/appi/pdpa — all disabled by default, enable individually |
 | Tor hidden service | Always enabled if `tor` binary found; v3 onion; `.onion:{virtual_port}` → dedicated loopback PROXY listener, never the clearnet port |

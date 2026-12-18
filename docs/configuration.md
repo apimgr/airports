@@ -462,6 +462,9 @@ restrictions.
 
 `web.headers.honor_dnt` defaults to `false`. When enabled, `DNT: 1` is honored
 as a privacy opt-out for the request. `Sec-GPC: 1` is always honored.
+`web.headers.server_timing_in_debug_only` defaults to `true`. It emits the
+`Server-Timing` response header only while debug mode is active; production
+never emits it, and setting this option to `false` disables it in every mode.
 
 The built-in `disk_check` task runs every five minutes by default and checks
 the filesystems containing the data, log, and backup directories. Low-disk
@@ -647,9 +650,13 @@ metrics:
     token:
       push: ""
       pull: ""
-    max_entries: 1000
-    max_age: 1h
 ```
+
+The Loki service endpoint returns delivery status only; it never returns log
+lines or exposes the configured target and credentials. Outbound forwarding
+uses a bounded asynchronous queue and batches up to 1,000 lines at one-second
+intervals. It is disabled until `metrics.loki.enabled` and a valid push URL are
+configured.
 
 The service-specific endpoints are `/server/metrics/prometheus`,
 `/server/metrics/grafana`, and `/server/metrics/loki`; root aliases such as

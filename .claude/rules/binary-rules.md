@@ -11,11 +11,11 @@
 - Hand-roll flag parsing for the server binary — stdlib `flag` only (single-command, no subcommands)
 - Implement UI mode flags (`--tui`, `--cli`, `--gui`, `--mode tui/cli/gui`) — display mode is ALWAYS auto-detected; server `--mode` selects production, development, or explicit debug mode
 - Add short flags beyond `-h`/`-v` — everything else is long-form only
-- Use Electron/web-based GUI for the CLI — native toolkit only (GTK4/Qt6, Cocoa, Win32)
+- Assume every build includes the optional native GUI; the default build is the static CLI and the GUI is a separately built optional artifact
 - Put CLI config/data/cache/logs in system directories — CLI runtime state is ALWAYS user-scope, even when invoked by root
 - Resolve `~`/`$HOME` after the server's privilege drop — service account HOME points at `{data_dir}`
 - Create a PID file inside a container — container runtimes supervise the process; PIDs are namespace-local
-- Attempt GUI mode over SSH/mosh — remote sessions always use TUI, even with X11 forwarding available
+- Force GUI mode when it is unavailable in the selected build or detected environment
 - Hardcode `localhost`/`127.0.0.1`/`0.0.0.0` in displayed URLs — always detect `{proto}`/`{fqdn}`/`{port}`
 - Skip SHA-256 verification on CLI/server self-update binary downloads
 
@@ -27,7 +27,7 @@
 - Detect stale PID files every startup (dead process or PID reuse → remove and continue); skip PID file entirely in containers
 - Handle SIGTERM/SIGINT/SIGQUIT/SIGRTMIN+3 as graceful shutdown, SIGHUP as ignored (auto config reload), SIGUSR1 reopen logs, SIGUSR2 status dump (Unix); Windows: `os.Interrupt` only
 - Give ALL binaries built-in `--shell completions [SHELL]` / `--shell init [SHELL]` (auto-detect `$SHELL` if omitted) — no separate completion files
-- Give the CLI a full TUI (bubbletea, default when interactive+no command) AND native GUI AND scriptable CLI mode, each with 100% server feature coverage; CLI is the only binary with a setup wizard
+- Give the CLI a full TUI (bubbletea, default when interactive+no command), scriptable CLI mode, and optional native GUI build; all surfaces have 100% server feature coverage. A default build without GUI support routes detected GUI use to TUI/headless; explicit unavailable GUI requests return `gui_unavailable`. CLI is the only binary with a setup wizard
 - Keep `cli.yml` at `0600`/user-only; save `--server`/`--token` flag values to config ONLY when current value is empty or invalid, never overwrite a valid one
 - Resolve URLs via `{proto}`/`{fqdn}`/`{port}` per-request (reverse-proxy headers > DOMAIN env > hostname > public IP > localhost); strip `:80`/`:443`
 

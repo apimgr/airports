@@ -2,13 +2,15 @@
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
-> Quick reference only: read AI.md PART 16 completely before acting. AI.md is authoritative; only vendored documentation tools are exempt from the one-project-JavaScript-file rule.
+> Quick reference only: read AI.md PART 16 completely before acting. AI.md is authoritative; vendored documentation tools and the service worker are the only JavaScript-file exceptions outside declared page and component scripts.
 
 ## CRITICAL - NEVER DO
 
 - Use a JS framework/library/bundler/transpiler (React, Vue, Alpine, jQuery, webpack, vite, TypeScript, Babel) — plain browser-native JS only, no npm/node for frontend
-- Split JS across multiple files — ALL JavaScript lives in ONE file: `static/js/app.js`
-- Use inline `onclick`/`onchange`/inline `<script>`/inline `style="..."` — CSP blocks inline handlers; bind via `data-action` + `addEventListener` in `app.js`, styles in CSS files only
+- Keep `static/js/app.js` to the closed shared-behavior list in AI.md PART 16. Page-only features use one declared `static/js/pages/{page}.js` file; reusable component behavior uses one declared `static/js/components/{component}.js` file.
+- Declare every scoped script in IDEA.md `### JavaScript features`, load it with an external deferred script tag from the page or component template, and make it a no-op when its own marker is absent.
+- Never construct markup with `innerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, or `new Function`; render markup in templates or create nodes and assign user-facing values with `textContent`.
+- Use inline `onclick`/`onchange`/inline `<script>`/inline `style="..."` — CSP blocks inline handlers; bind shared behavior with `data-js-action` and scoped behavior with page/component markers plus `addEventListener`; styles belong in CSS files
 - Use `alert()`, `confirm()`, or `prompt()` — use custom toasts, native `<dialog>` modals, custom input modals
 - Put the theme class on `<body>` — it MUST go on `<html>` (`class="theme-{{.Theme}}"`)
 - Build a broken no-JS experience — navigation, forms, and CRUD MUST work with JavaScript disabled; JS only enhances
@@ -55,7 +57,7 @@
 |------|------|
 | Templates | `html/template`, `.tmpl` ext, embedded via `//go:embed`; `layout/public.tmpl` is the only layout (no admin web UI) |
 | CSS | `common.css` → `components.css` → `public.css`; ordered cascade layers (`reset`, `tokens`, `base`, `components`, `pages`, `utilities`); common.css is authoritative for the web palette, Go `ThemePalette` roles are parity-tested; page-only roles stay in common.css; only the page-shell body/main flex rule is allowed in base; mobile-first, logical properties, named breakpoints, no inline styles; `-sm` controls stay at `--size-md` below 768px |
-| JS | ONE file `static/js/app.js`; no frameworks/bundlers/transpilers/npm; bind via `data-action` + `addEventListener`, never inline |
+| JS | Shared closed list in `static/js/app.js`; declared page/component behavior in scoped files; no frameworks/bundlers/transpilers/npm; external scripts and `addEventListener`, never inline |
 | Theme | 3 modes: dark (default) / light / auto; class on `<html>`, `theme` cookie (server-rendered, no FOUC); shared palette across Web/Swagger/GraphQL/CLI/TUI/GUI |
 | Mobile breakpoints | Base = mobile (<768px); `min-width:768px` tablet; `min-width:1024px` desktop; touch targets ≥44x44px |
 | Modals | Native `<dialog>` (`showModal()`, `<form method="dialog">` to close) — provides focus trap + `::backdrop` free |

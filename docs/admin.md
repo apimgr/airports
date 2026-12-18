@@ -182,7 +182,7 @@ replacement is written to `secrets.yml` and is not printed. Send the token in
 |----------|---------------|----------|
 | `GET /metrics` or `/server/metrics` | `prometheus` | Prometheus text exposition, including all exported metrics |
 | `GET /server/metrics/grafana` | `grafana` | Importable Grafana dashboard JSON with a Prometheus datasource variable |
-| `GET /server/metrics/loki` | `loki` | Bounded recent log entries in Loki push-stream JSON format |
+| `GET /server/metrics/loki` | `loki` | Secret-free delivery status for the configured outbound Loki sink |
 
 The service endpoints also have versioned and unversioned API aliases. Root
 aliases (`/metrics[/{service}]`) can be disabled with

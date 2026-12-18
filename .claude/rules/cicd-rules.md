@@ -49,13 +49,13 @@
 
 | Area | Rule |
 |------|------|
-| GitHub workflow files | `ci.yml` (main code pushes/PRs + weekly security cron), `release.yml` (tag `v*`, required), `beta.yml` (`*-beta` tags), `devel.yml` (3am UTC + non-documentation pushes to main; rolling binaries only), `docker.yml` (non-documentation main pushes, version/beta tags, daily schedule; includes the sole `:devel` image job) |
+| GitHub workflow files | `ci.yml` (main code pushes/PRs + weekly security cron), `release.yml` (stable SemVer tags with no prefix or optional `v`/`V`), `beta.yml` (timestamp-beta or SemVer-beta tags), `devel.yml` (3am UTC + non-documentation pushes to main; rolling binaries only), `docker.yml` (non-documentation main pushes, version/beta tags, daily schedule; includes the sole `:devel` image job) |
 | Gitea/Forgejo workflow files | Same five-workflow trigger and purpose set as GitHub, in `.gitea/workflows/` or `.forgejo/workflows/`; use `gitea.*`/`forgejo.*` context and `GITEA_ENV`/`FORGEJO_ENV` in place of `github.*`/`GITHUB_ENV` |
 | GitLab | Single `.gitlab-ci.yml`; stages `build → test → package → release → docker`; `rules:` (not `only/except`) for triggers |
 | Jenkins | Single `Jenkinsfile`; `agent none` at pipeline level, per-stage `agent { label 'amd64'/'arm64' }`; branch/tag `when{}` mirrors GitHub triggers |
 | Action pinning | Every third-party `uses:` pinned to full commit SHA + `# vX.Y.Z` comment, never a tag |
 | `ci.yml` required jobs | `lint` (go vet, staticcheck), `test` (coverage ≥60% threshold enforced), `build` (needs lint+test), `vuln-scan` (govulncheck); security jobs (`secret-scan`, `workflow-policy`, `vuln-scan`, `image-scan`) also run weekly (`cron: '0 6 * * 1'`) |
-| Release triggers | Tag push matching `v*` or `[0-9]*.[0-9]*.[0-9]*`; concurrency group per exact tag ref |
+| Release triggers | Stable SemVer with no prefix or optional `v`/`V`; beta is timestamp-beta or SemVer-beta, optionally prefixed; concurrency group per exact tag ref |
 | Docker image tags | Main push → `{commit_id}`, `devel`; beta tag → `beta`; version tag → `{version}`, `latest`, `YYMM`; daily schedule refreshes `devel` |
 | Docker registry | GitHub → `ghcr.io`; Gitea/Forgejo → auto-detected from server URL; GitLab → `$CI_REGISTRY_IMAGE` |
 | Docker platforms | `linux/amd64,linux/arm64` via `docker buildx`, `provenance: false` |
