@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -14,7 +15,7 @@ const appSecretTimestamp = "2006-01-02T15:04:05Z07:00"
 
 // initializeAppSecrets applies the app_secrets schema and creates missing
 // generated secrets atomically without replacing values already in the DB.
-func initializeAppSecrets(database Handle) error {
+func initializeAppSecrets(database Handle, legacyValues ...map[string]string) error {
 	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS app_secrets (
 		name TEXT PRIMARY KEY,
 		value TEXT NOT NULL,
@@ -74,6 +75,11 @@ func initializeAppSecrets(database Handle) error {
 		if err := migrateAppSecretValues(tx); err != nil {
 			return err
 		}
+		if len(legacyValues) > 0 {
+			if err := importLegacyAppSecrets(tx, legacyValues[0]); err != nil {
+				return err
+			}
+		}
 		for _, name := range []string{"installation_secret", "cookie_signing_key", "csrf_token_secret"} {
 			value := make([]byte, 32)
 			if _, err := rand.Read(value); err != nil {
@@ -90,11 +96,38 @@ func initializeAppSecrets(database Handle) error {
 
 // EnsureAppSecrets applies the app_secrets schema and generated-secret
 // initialization to an already-open database handle.
-func EnsureAppSecrets(database Handle) error {
+func EnsureAppSecrets(database Handle, legacyValues ...map[string]string) error {
 	if database == nil {
 		return errors.New("db: app_secrets database handle is nil")
 	}
-	return initializeAppSecrets(database)
+	return initializeAppSecrets(database, legacyValues...)
+}
+
+func importLegacyAppSecrets(tx *TransactionHandle, legacyValues map[string]string) error {
+	allowed := map[string]bool{
+		"installation_secret":                true,
+		"installation_secret_previous":       true,
+		"installation_secret_previous_until": true,
+		"encryption_key_previous":            true,
+		"encryption_key_previous_until":      true,
+	}
+	names := make([]string, 0, len(legacyValues))
+	for name := range legacyValues {
+		if !allowed[name] {
+			return fmt.Errorf("db: unsupported legacy application secret %q", name)
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if legacyValues[name] == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(name) DO NOTHING`, name, legacyValues[name], time.Now().UTC().Format(appSecretTimestamp)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func migrateAppSecretValues(tx *TransactionHandle) error {

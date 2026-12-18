@@ -159,6 +159,7 @@
     "degraded_reasons.server_token_invalid": "設定されたオペレータートークンが無効です。",
     "degraded_reasons.secrets_unreadable": "シークレットファイルを読み取れません。",
     "degraded_reasons.config_conflict": "旧設定エイリアスの値が競合しています。",
+    "degraded_reasons.config_migration_failed": "旧設定値を移行できませんでした。",
     "unhealthy": "異常",
     "healthy": "正常",
     "version": "バージョン",

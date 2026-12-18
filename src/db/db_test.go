@@ -128,6 +128,56 @@ func TestOpenInitializesGeneratedSecrets(t *testing.T) {
 	}
 }
 
+func TestOpenStoreImportsLegacyAppSecretsBeforeDefaults(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "legacy-app-secrets.db")
+	database, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`CREATE TABLE app_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO app_secrets(name, value) VALUES('installation_secret', 'database-wins')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]string{
+		"installation_secret":                "legacy-installation",
+		"installation_secret_previous":       "legacy-previous",
+		"installation_secret_previous_until": "2026-12-20T00:00:00Z",
+		"encryption_key_previous":            "wrapped-previous-key",
+		"encryption_key_previous_until":      "2026-12-21T00:00:00Z",
+	}
+	store, err := OpenStore(config.DatabaseConfig{URL: dsn}, "airports-legacy-secret-test", legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if !store.LegacyAppSecretsImported() {
+		t.Fatal("legacy secret import was not reported complete")
+	}
+	want := map[string]string{
+		"installation_secret":                "database-wins",
+		"installation_secret_previous":       "legacy-previous",
+		"installation_secret_previous_until": "2026-12-20T00:00:00Z",
+		"encryption_key_previous":            "wrapped-previous-key",
+		"encryption_key_previous_until":      "2026-12-21T00:00:00Z",
+	}
+	for name, expected := range want {
+		var value string
+		if err := store.Read(context.Background(), func(ctx context.Context, database *sql.DB) error {
+			return database.QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name = ?`, name).Scan(&value)
+		}); err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if value != expected {
+			t.Errorf("%s = %q, want preserved/imported value", name, value)
+		}
+	}
+}
+
 func TestOpenMigratesLegacyBinarySecrets(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "legacy.db")
 	legacy, err := sql.Open("sqlite", dsn)

@@ -159,6 +159,7 @@
     "degraded_reasons.server_token_invalid": "Le jeton opérateur configuré est invalide.",
     "degraded_reasons.secrets_unreadable": "Le fichier de secrets ne peut pas être lu.",
     "degraded_reasons.config_conflict": "Des alias de configuration hérités ont des valeurs contradictoires.",
+    "degraded_reasons.config_migration_failed": "Une ancienne valeur de configuration n’a pas pu être migrée.",
     "unhealthy": "Défaillant",
     "healthy": "Sain",
     "version": "Version",

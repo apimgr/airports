@@ -43,32 +43,33 @@ func queryReadTimeout(query string) time.Duration {
 // Store owns the configured database pools and an optional local SQLite replica.
 // Callers must use Read and Write instead of receiving either raw handle.
 type Store struct {
-	w                    *sql.DB
-	r                    *sql.DB
-	remote               bool
-	cache                *sql.DB
-	cacheConfig          config.DatabaseCacheConfig
-	cacheSyncMu          sync.Mutex
-	cacheWriteMu         sync.Mutex
-	cacheStateMu         sync.RWMutex
-	cacheTables          map[string]cacheTable
-	cacheDirty           map[string]bool
-	cacheStop            chan struct{}
-	cacheDone            chan struct{}
-	cacheStopOne         sync.Once
-	cacheCancel          context.CancelFunc
-	remoteURL            string
-	remoteToken          string
-	remoteOnline         atomic.Bool
-	remoteErrorMu        sync.RWMutex
-	lastRemoteError      string
-	syncPhase            atomic.Int32
-	syncConflictCount    atomic.Int64
-	replayedJournalCount atomic.Int64
-	conflictHandlerMu    sync.RWMutex
-	conflictHandler      func(SyncConflict)
-	statusHandlerMu      sync.RWMutex
-	statusHandler        func(MirrorStatusChange)
+	w                     *sql.DB
+	r                     *sql.DB
+	remote                bool
+	cache                 *sql.DB
+	cacheConfig           config.DatabaseCacheConfig
+	cacheSyncMu           sync.Mutex
+	cacheWriteMu          sync.Mutex
+	cacheStateMu          sync.RWMutex
+	cacheTables           map[string]cacheTable
+	cacheDirty            map[string]bool
+	cacheStop             chan struct{}
+	cacheDone             chan struct{}
+	cacheStopOne          sync.Once
+	cacheCancel           context.CancelFunc
+	remoteURL             string
+	remoteToken           string
+	remoteOnline          atomic.Bool
+	legacySecretsImported atomic.Bool
+	remoteErrorMu         sync.RWMutex
+	lastRemoteError       string
+	syncPhase             atomic.Int32
+	syncConflictCount     atomic.Int64
+	replayedJournalCount  atomic.Int64
+	conflictHandlerMu     sync.RWMutex
+	conflictHandler       func(SyncConflict)
+	statusHandlerMu       sync.RWMutex
+	statusHandler         func(MirrorStatusChange)
 }
 
 const (
@@ -81,17 +82,21 @@ var ErrDatabaseSyncing = errors.New("db: remote database reconciliation is in pr
 
 // OpenStore opens the configured SQLite or remote libSQL database. SQLite
 // write handles have one connection and read pools are query-only.
-func OpenStore(cfg config.DatabaseConfig, projectName string) (*Store, error) {
+func OpenStore(cfg config.DatabaseConfig, projectName string, legacySecrets ...map[string]string) (*Store, error) {
 	dataDir := os.Getenv("DATA_DIR")
 	if dataDir == "" {
 		_, dataDir, _ = paths.GetDefaultDirs(projectName)
 	}
-	return OpenStoreWithDataDir(cfg, projectName, dataDir)
+	return OpenStoreWithDataDir(cfg, projectName, dataDir, legacySecrets...)
 }
 
 // OpenStoreWithDataDir opens the configured database using the resolved data
 // directory for its remote-primary SQLite mirror.
-func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string) (*Store, error) {
+func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string, legacySecrets ...map[string]string) (*Store, error) {
+	var legacyValues map[string]string
+	if len(legacySecrets) > 0 {
+		legacyValues = legacySecrets[0]
+	}
 	if isLibSQLDriver(cfg.Driver) {
 		dsn := strings.TrimSpace(cfg.URL)
 		if dsn == "" {
@@ -140,7 +145,7 @@ func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string
 			return nil, errors.Join(fmt.Errorf("db: load SQLite mirror catalog: %w", loadErr), cacheDB.Close(), database.Close())
 		}
 		if err == nil {
-			if secretErr := initializeAppSecrets(store); secretErr != nil {
+			if secretErr := initializeAppSecrets(store, legacyValues); secretErr != nil {
 				probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
 				probeErr := database.PingContext(probeCtx)
 				probeCancel()
@@ -148,8 +153,11 @@ func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string
 					return nil, errors.Join(fmt.Errorf("db: initialize application secrets: %w", secretErr), cacheDB.Close(), database.Close())
 				}
 				store.setRemoteOnline(false, secretErr)
-			} else if syncErr := store.SyncCache(context.Background()); syncErr != nil {
-				log.Printf("WARN db.mirror initial sync failed: %s", store.safeCacheError(syncErr))
+			} else {
+				store.legacySecretsImported.Store(true)
+				if syncErr := store.SyncCache(context.Background()); syncErr != nil {
+					log.Printf("WARN db.mirror initial sync failed: %s", store.safeCacheError(syncErr))
+				}
 			}
 		}
 		cacheCtx, cacheCancel := context.WithCancel(context.Background())
@@ -177,20 +185,20 @@ func OpenStoreWithDataDir(cfg config.DatabaseConfig, projectName, dataDir string
 	}
 	maxLifetime := parsePoolDuration(cfg.Pool.MaxLifetime, 5*time.Minute)
 	maxIdleTime := parsePoolDuration(cfg.Pool.MaxIdleTime, time.Minute)
-	return OpenSQLiteWithPool(dsn, readers, maxIdle, maxLifetime, maxIdleTime)
+	return OpenSQLiteWithPool(dsn, readers, maxIdle, maxLifetime, maxIdleTime, legacySecrets...)
 }
 
 // OpenSQLite opens the write and read handles of one SQLite file.
-func OpenSQLite(path string, readers int) (*Store, error) {
+func OpenSQLite(path string, readers int, legacySecrets ...map[string]string) (*Store, error) {
 	if readers <= 0 {
 		readers = 25
 	}
 	maxIdle := min(5, readers)
-	return OpenSQLiteWithPool(path, readers, maxIdle, 5*time.Minute, time.Minute)
+	return OpenSQLiteWithPool(path, readers, maxIdle, 5*time.Minute, time.Minute, legacySecrets...)
 }
 
 // OpenSQLiteWithPool opens both handles using the configured read-pool limits.
-func OpenSQLiteWithPool(path string, readers, maxIdle int, maxLifetime, maxIdleTime time.Duration) (*Store, error) {
+func OpenSQLiteWithPool(path string, readers, maxIdle int, maxLifetime, maxIdleTime time.Duration, legacySecrets ...map[string]string) (*Store, error) {
 	if readers <= 0 {
 		readers = 25
 	}
@@ -214,10 +222,18 @@ func OpenSQLiteWithPool(path string, readers, maxIdle int, maxLifetime, maxIdleT
 	readDB.SetMaxIdleConns(maxIdle)
 	readDB.SetConnMaxLifetime(maxLifetime)
 	readDB.SetConnMaxIdleTime(maxIdleTime)
-	if err := initializeAppSecrets(writeDB); err != nil {
+	if err := initializeAppSecrets(writeDB, legacySecrets...); err != nil {
 		return nil, errors.Join(fmt.Errorf("db: initialize application secrets: %w", err), readDB.Close(), writeDB.Close())
 	}
-	return &Store{w: writeDB, r: readDB}, nil
+	store := &Store{w: writeDB, r: readDB}
+	store.legacySecretsImported.Store(true)
+	return store, nil
+}
+
+// LegacyAppSecretsImported reports whether startup initialization reached the
+// primary database with the supplied legacy values before generating defaults.
+func (s *Store) LegacyAppSecretsImported() bool {
+	return s != nil && s.legacySecretsImported.Load()
 }
 
 // Read runs fn with the query-only read pool and a bounded context.

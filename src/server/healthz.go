@@ -18,6 +18,7 @@ import (
 	commonformat "github.com/apimgr/airports/src/common/format"
 	commonhttp "github.com/apimgr/airports/src/common/httputil"
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/config"
 	dbpkg "github.com/apimgr/airports/src/db"
 	"github.com/apimgr/airports/src/i2p"
 	"github.com/apimgr/airports/src/scheduler"
@@ -732,15 +733,7 @@ func buildHealthResponse(s *Server) HealthResponse {
 			ActiveConns:   activeConns,
 		},
 	}
-	if s.config.Server.OperatorTokenInvalid {
-		response.DegradedReasons = append(response.DegradedReasons, "server_token_invalid")
-	}
-	if s.config.Server.SecretsUnreadable {
-		response.DegradedReasons = append(response.DegradedReasons, "secrets_unreadable")
-	}
-	if s.config.Server.ConfigConflict {
-		response.DegradedReasons = append(response.DegradedReasons, "config_conflict")
-	}
+	response.DegradedReasons = configurationDegradedReasons(s.config)
 	if len(response.DegradedReasons) > 0 && (response.Status == "healthy" || response.Status == "restart_required") {
 		response.Status = "degraded"
 	}
@@ -752,6 +745,26 @@ func buildHealthResponse(s *Server) HealthResponse {
 		response.RestartReason = runtimeState.RestartReason
 	}
 	return response
+}
+
+func configurationDegradedReasons(cfg *config.ApplicationConfig) []string {
+	if cfg == nil {
+		return nil
+	}
+	var reasons []string
+	if cfg.Server.OperatorTokenInvalid {
+		reasons = append(reasons, "server_token_invalid")
+	}
+	if cfg.Server.SecretsUnreadable {
+		reasons = append(reasons, "secrets_unreadable")
+	}
+	if cfg.Server.ConfigConflict {
+		reasons = append(reasons, "config_conflict")
+	}
+	if cfg.Server.ConfigMigrationFailed {
+		reasons = append(reasons, "config_migration_failed")
+	}
+	return reasons
 }
 
 func healthDatabaseType(driver string) string {

@@ -271,12 +271,12 @@ func rotateEncryptionKey(database db.Handle, cfg *config.ApplicationConfig, conf
 	}
 	original := *cfg
 	newEncoded := base64.StdEncoding.EncodeToString(newKey)
-	if cfg.Server.SSL.LetsEncrypt.DNSCredentials != "" {
-		credentials, err := ssl.DecryptDNSCredentials(base64.StdEncoding.EncodeToString(oldKey), cfg.Server.SSL.LetsEncrypt.DNSCredentials)
+	if len(cfg.Server.SSL.LetsEncrypt.DNSCredentials) > 0 {
+		credentials, err := ssl.DecryptDNSCredentialsMap(base64.StdEncoding.EncodeToString(oldKey), cfg.Server.SSL.LetsEncrypt.DNSCredentials)
 		if err != nil {
 			return fmt.Errorf("decrypt DNS provider credentials before key rotation: %w", err)
 		}
-		cfg.Server.SSL.LetsEncrypt.DNSCredentials, err = ssl.EncryptDNSCredentials(newEncoded, credentials)
+		cfg.Server.SSL.LetsEncrypt.DNSCredentials, err = ssl.EncryptDNSCredentialsMap(newEncoded, credentials)
 		if err != nil {
 			return err
 		}

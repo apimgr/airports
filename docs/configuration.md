@@ -435,6 +435,9 @@ ssl:
     enabled: false
     email: ""
     challenge: http-01
+    dns_provider: cloudflare
+    dns_credentials:
+      CF_DNS_API_TOKEN: "your-token"
 scheduler:
   timezone: America/New_York
   geoip_update:
@@ -446,6 +449,13 @@ scheduler:
 tor:
   binary: ""
 ```
+
+For DNS-01, set `ssl.letsencrypt.dns_provider` to a lego provider name and
+provide its environment-variable credentials as one flat map. The credentials
+above show the YAML input form: at startup the server encrypts each value and
+moves the map to `secrets.yml`; generated `server.yml` files never contain
+credential values. See the provider's lego documentation for its required
+field names.
 
 GeoIP lookup is always active; there is no enable toggle. Country lists are
 empty by default. Unknown-location and Tor requests are allowed unless their

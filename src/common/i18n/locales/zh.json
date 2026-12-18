@@ -159,6 +159,7 @@
     "degraded_reasons.server_token_invalid": "配置的管理员令牌无效。",
     "degraded_reasons.secrets_unreadable": "无法读取密钥文件。",
     "degraded_reasons.config_conflict": "旧配置别名的值存在冲突。",
+    "degraded_reasons.config_migration_failed": "无法迁移旧配置值。",
     "unhealthy": "不健康",
     "healthy": "健康",
     "version": "版本",

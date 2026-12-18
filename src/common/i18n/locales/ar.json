@@ -159,6 +159,7 @@
     "degraded_reasons.server_token_invalid": "رمز المشغّل المُعدّ غير صالح.",
     "degraded_reasons.secrets_unreadable": "تعذّرت قراءة ملف الأسرار.",
     "degraded_reasons.config_conflict": "توجد قيم متعارضة في أسماء إعدادات قديمة.",
+    "degraded_reasons.config_migration_failed": "تعذّرت ترحيل قيمة إعدادات قديمة.",
     "unhealthy": "غير سليم",
     "healthy": "سليم",
     "version": "الإصدار",

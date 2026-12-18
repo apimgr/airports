@@ -159,6 +159,7 @@
     "degraded_reasons.server_token_invalid": "Il token operatore configurato non è valido.",
     "degraded_reasons.secrets_unreadable": "Impossibile leggere il file dei segreti.",
     "degraded_reasons.config_conflict": "Gli alias di configurazione legacy contengono valori in conflitto.",
+    "degraded_reasons.config_migration_failed": "Impossibile migrare un valore di configurazione precedente.",
     "unhealthy": "Non funzionante",
     "healthy": "Funzionante",
     "version": "Versione",

@@ -159,6 +159,7 @@
     "degraded_reasons.server_token_invalid": "The configured operator token is invalid.",
     "degraded_reasons.secrets_unreadable": "The secrets file could not be read.",
     "degraded_reasons.config_conflict": "Conflicting legacy configuration aliases need attention.",
+    "degraded_reasons.config_migration_failed": "A legacy configuration value could not be migrated.",
     "unhealthy": "Unhealthy",
     "healthy": "Healthy",
     "version": "Version",

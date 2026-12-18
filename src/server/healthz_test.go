@@ -83,16 +83,28 @@ func TestHealthHTTPStatus(t *testing.T) {
 }
 
 func TestHealthDegradedReasonsTextOutput(t *testing.T) {
-	response := HealthResponse{Status: "degraded", DegradedReasons: []string{"server_token_invalid", "secrets_unreadable", "config_conflict"}}
+	response := HealthResponse{Status: "degraded", DegradedReasons: []string{"server_token_invalid", "secrets_unreadable", "config_conflict", "config_migration_failed"}}
 	text := healthResponseText(response)
-	if !strings.Contains(text, "status: degraded\ndegraded_reasons: server_token_invalid, secrets_unreadable, config_conflict\n") {
+	if !strings.Contains(text, "status: degraded\ndegraded_reasons: server_token_invalid, secrets_unreadable, config_conflict, config_migration_failed\n") {
 		t.Fatalf("health text omitted degraded reasons after status:\n%s", text)
+	}
+}
+
+func TestConfigurationDegradedReasonsIncludesFailedMigration(t *testing.T) {
+	cfg := newTestServer(t).config
+	cfg.Server.ConfigMigrationFailed = true
+	reasons := configurationDegradedReasons(cfg)
+	if len(reasons) != 1 || reasons[0] != "config_migration_failed" {
+		t.Fatalf("configurationDegradedReasons() = %v, want [config_migration_failed]", reasons)
 	}
 }
 
 func TestHumanDegradedReasonUsesCurrentLocaleKey(t *testing.T) {
 	if got, want := humanDegradedReason("en", "config_conflict"), "Conflicting legacy configuration aliases need attention."; got != want {
 		t.Fatalf("humanDegradedReason(config_conflict) = %q, want %q", got, want)
+	}
+	if got, want := humanDegradedReason("en", "config_migration_failed"), "A legacy configuration value could not be migrated."; got != want {
+		t.Fatalf("humanDegradedReason(config_migration_failed) = %q, want %q", got, want)
 	}
 }
 

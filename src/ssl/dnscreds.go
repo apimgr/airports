@@ -8,16 +8,38 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+
+	"github.com/apimgr/airports/src/common/secret"
 )
 
-// EncryptDNSCredentials serializes a DNS-01 provider's credential fields
-// (arbitrary lego env-var-name -> value pairs) to JSON and encrypts them
-// with AES-256-GCM, keyed by server.security.encryption_key, per AI.md
-// PART 15 "Provider Credential Storage" (credentials_encrypted field) and
-// backend-rules.md's AES-256-GCM at-rest requirement. The key is hashed
-// with SHA-256 first so any non-empty operator-supplied string yields a
-// valid 32-byte AES-256 key. Returns a base64-encoded "nonce+ciphertext"
-// blob suitable for the server.yml dns_credentials field.
+// EncryptDNSCredential encrypts one credential value with the configured
+// AES-256-GCM key using the shared enc:v1 representation.
+func EncryptDNSCredential(encryptionKey, plaintext string) (string, error) {
+	return secret.EncryptDNSCredential(encryptionKey, plaintext)
+}
+
+// DecryptDNSCredential decrypts one enc:v1 credential value in memory.
+func DecryptDNSCredential(encryptionKey, encoded string) (string, error) {
+	return secret.DecryptDNSCredential(encryptionKey, encoded)
+}
+
+// EncryptDNSCredentialsMap encrypts each lego credential independently.
+func EncryptDNSCredentialsMap(encryptionKey string, credentials map[string]string) (map[string]string, error) {
+	return secret.EncryptDNSCredentialsMap(encryptionKey, credentials)
+}
+
+// DecryptDNSCredentialsMap decrypts each encrypted lego credential value.
+func DecryptDNSCredentialsMap(encryptionKey string, credentials map[string]string) (map[string]string, error) {
+	return secret.DecryptDNSCredentialsMap(encryptionKey, credentials)
+}
+
+// DecryptLegacyDNSCredentials opens the former encrypted JSON blob format.
+func DecryptLegacyDNSCredentials(encryptionKey, encoded string) (map[string]string, error) {
+	return secret.DecryptLegacyDNSCredentials(encryptionKey, encoded)
+}
+
+// EncryptDNSCredentials encodes the legacy JSON-blob format. New config
+// writes use EncryptDNSCredentialsMap and store one enc:v1 value per field.
 func EncryptDNSCredentials(encryptionKey string, creds map[string]string) (string, error) {
 	if encryptionKey == "" {
 		return "", fmt.Errorf("server.security.encryption_key is not configured")
@@ -44,9 +66,8 @@ func EncryptDNSCredentials(encryptionKey string, creds map[string]string) (strin
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// DecryptDNSCredentials reverses EncryptDNSCredentials, returning the
-// provider's plaintext credential fields for use with BuildDNSProvider.
-// Never log or expose the returned map — it contains live secrets.
+// DecryptDNSCredentials opens the legacy JSON-blob format, returning the
+// provider's plaintext credential fields. Never log or expose the map.
 func DecryptDNSCredentials(encryptionKey, encoded string) (map[string]string, error) {
 	if encryptionKey == "" {
 		return nil, fmt.Errorf("server.security.encryption_key is not configured")

@@ -159,6 +159,7 @@
     "degraded_reasons.server_token_invalid": "Das konfigurierte Betreiber-Token ist ungültig.",
     "degraded_reasons.secrets_unreadable": "Die Geheimnisdatei kann nicht gelesen werden.",
     "degraded_reasons.config_conflict": "Widersprüchliche veraltete Konfigurationsaliaswerte müssen überprüft werden.",
+    "degraded_reasons.config_migration_failed": "Ein veralteter Konfigurationswert konnte nicht migriert werden.",
     "unhealthy": "Nicht funktionsfähig",
     "healthy": "Funktionsfähig",
     "version": "Version",

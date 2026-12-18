@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/apimgr/airports/src/common/i18n"
+	"github.com/apimgr/airports/src/common/secret"
 	"github.com/apimgr/airports/src/paths"
 	"gopkg.in/yaml.v3"
 )
@@ -835,6 +836,37 @@ func TestLoadApplicationConfigContinuesWithMalformedSecretsFile(t *testing.T) {
 	}
 }
 
+func TestFirstRunUnreadableSecretsClearDNSCredentialsFromDropIns(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	dropInDir := filepath.Join(dir, "server.d")
+	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dropInPath := filepath.Join(dropInDir, "ssl.yml")
+	original := []byte("ssl:\n  letsencrypt:\n    dns_provider: cloudflare\n    dns_credentials:\n      CF_DNS_API_TOKEN: yaml-token\n")
+	if err := os.WriteFile(dropInPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("ssl: [unterminated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatalf("load first-run config with unreadable secrets: %v", err)
+	}
+	if !cfg.Server.SecretsUnreadable || len(cfg.Server.SSL.LetsEncrypt.DNSCredentials) != 0 {
+		t.Fatalf("unreadable secret state = unreadable %t, DNS credentials %v", cfg.Server.SecretsUnreadable, cfg.Server.SSL.LetsEncrypt.DNSCredentials)
+	}
+	updated, err := os.ReadFile(dropInPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(updated, original) {
+		t.Fatalf("drop-in changed while secrets were unreadable: %q", updated)
+	}
+}
+
 func TestDatabaseCacheConfigurationAndValidation(t *testing.T) {
 	cfg := DefaultApplicationConfig()
 	if cfg.Server.Database.Cache.SyncInterval != "30s" || cfg.Server.Database.Cache.MaxAge != "1h" {
@@ -1385,6 +1417,192 @@ func TestMalformedLegacyDNSProviderAliasesArePreserved(t *testing.T) {
 		if value == nil || value.Kind != yaml.MappingNode {
 			t.Errorf("malformed alias %s was not retained as a mapping: %v", strings.Join(path, "."), value)
 		}
+	}
+}
+
+func TestLegacyFlatDNSCredentialKeysMoveToEncryptedSecrets(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("ssl:\n  letsencrypt:\n    dns_provider: cloudflare\n    dns_credentials_CF_DNS_API_TOKEN: legacy-token\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("load flat DNS credential alias: %v", err)
+	}
+	value := cfg.Server.SSL.LetsEncrypt.DNSCredentials["CF_DNS_API_TOKEN"]
+	if !strings.HasPrefix(value, "enc:v1:") {
+		t.Fatalf("DNS credential in config = %q, want enc:v1 encrypted value", value)
+	}
+	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(secrets, []byte("enc:v1:")) || bytes.Contains(secrets, []byte("legacy-token")) {
+		t.Fatalf("secrets.yml did not store an encrypted credential:\n%s", secrets)
+	}
+	serverConfig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(serverConfig, []byte("legacy-token")) || bytes.Contains(serverConfig, []byte("dns_credentials_CF_DNS_API_TOKEN")) {
+		t.Fatalf("legacy plaintext DNS credential remains in server.yml:\n%s", serverConfig)
+	}
+}
+
+func TestLegacyEncryptedDNSCredentialsMigrateToFlatSecrets(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	encryptionKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x31}, 32))
+	legacyCredentials, err := secret.EncryptDNSCredential(encryptionKey, `{"CF_DNS_API_TOKEN":"legacy-token"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("server:\n  security:\n    encryption_key: " + encryptionKey + "\n  ssl:\n    dns01:\n      provider: cloudflare\n      credentials_encrypted: '" + legacyCredentials + "'\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("load encrypted legacy DNS credentials: %v", err)
+	}
+	if cfg.Server.ConfigMigrationFailed {
+		t.Fatal("valid legacy DNS credentials marked configuration migration failed")
+	}
+	if cfg.Server.SSL.LetsEncrypt.DNSProvider != "cloudflare" {
+		t.Fatalf("DNS provider = %q, want cloudflare", cfg.Server.SSL.LetsEncrypt.DNSProvider)
+	}
+	credential := cfg.Server.SSL.LetsEncrypt.DNSCredentials["CF_DNS_API_TOKEN"]
+	if !strings.HasPrefix(credential, "enc:v1:") {
+		t.Fatal("migrated DNS credential is not stored as an enc:v1 value")
+	}
+	plaintext, err := secret.DecryptDNSCredential(encryptionKey, credential)
+	if err != nil || plaintext != "legacy-token" {
+		t.Fatalf("migrated DNS credential did not decrypt correctly: err=%v", err)
+	}
+	serverConfig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(serverConfig, []byte("credentials_encrypted")) || bytes.Contains(serverConfig, []byte("legacy-token")) {
+		t.Fatalf("successfully migrated legacy credential remains in server.yml:\n%s", serverConfig)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read migration backup: %v", err)
+	}
+	if !bytes.Contains(backup, []byte("credentials_encrypted")) || !bytes.Contains(backup, []byte(legacyCredentials)) {
+		t.Fatalf("migration backup did not retain legacy encrypted value:\n%s", backup)
+	}
+}
+
+func TestLegacyEncryptedDNSCredentialsMigrateFromDropInWithoutBaseConfig(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	configPath := filepath.Join(dir, "server.yml")
+	dropInDir := filepath.Join(dir, "server.d")
+	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	encryptionKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x33}, 32))
+	legacyCredentials, err := secret.EncryptDNSCredential(encryptionKey, `{"CF_DNS_API_TOKEN":"drop-in-token"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropInPath := filepath.Join(dropInDir, "legacy.yml")
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  security:\n    encryption_key: "+encryptionKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("ssl:\n  letsencrypt:\n    dns_provider: cloudflare\n    credentials_encrypted: '" + legacyCredentials + "'\n")
+	if err := os.WriteFile(dropInPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(configPath)
+	if err != nil {
+		t.Fatalf("load first-run config with legacy DNS drop-in: %v", err)
+	}
+	credential := cfg.Server.SSL.LetsEncrypt.DNSCredentials["CF_DNS_API_TOKEN"]
+	if !strings.HasPrefix(credential, "enc:v1:") {
+		t.Fatal("drop-in legacy credential was not migrated to an enc:v1 value")
+	}
+	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(secrets, []byte("enc:v1:")) || bytes.Contains(secrets, []byte("drop-in-token")) {
+		t.Fatalf("first-run secrets file did not preserve encrypted credential storage:\n%s", secrets)
+	}
+	updated, err := os.ReadFile(dropInPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(updated, []byte("credentials_encrypted")) || bytes.Contains(updated, []byte("drop-in-token")) {
+		t.Fatalf("drop-in legacy credential remained after migration:\n%s", updated)
+	}
+	backup, err := os.ReadFile(dropInPath + ".bak")
+	if err != nil {
+		t.Fatalf("read drop-in migration backup: %v", err)
+	}
+	if !bytes.Equal(backup, original) {
+		t.Fatalf("drop-in backup = %q, want original bytes %q", backup, original)
+	}
+}
+
+func TestUnreadableSecretsClearDNSCredentialsFromConfig(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	configPath := filepath.Join(dir, "server.yml")
+	serverConfig := []byte("ssl:\n  letsencrypt:\n    dns_provider: cloudflare\n    dns_credentials:\n      CF_DNS_API_TOKEN: yaml-token\n")
+	if err := os.WriteFile(configPath, serverConfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("ssl: [unterminated\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(configPath)
+	if err != nil {
+		t.Fatalf("load with unreadable secrets file: %v", err)
+	}
+	if !cfg.Server.SecretsUnreadable {
+		t.Fatal("invalid secrets file did not mark secrets unreadable")
+	}
+	if len(cfg.Server.SSL.LetsEncrypt.DNSCredentials) != 0 {
+		t.Fatal("DNS credentials from config remained active while secrets.yml was unreadable")
+	}
+}
+
+func TestFailedLegacyEncryptedDNSCredentialsStayInSourceAndDegradeHealth(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	encryptionKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x32}, 32))
+	original := []byte("server:\n  security:\n    encryption_key: " + encryptionKey + "\n  ssl:\n    letsencrypt:\n      dns_provider: cloudflare\n      credentials_encrypted: 'enc:v1:invalid'\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadApplicationConfig(path)
+	if err != nil {
+		t.Fatalf("load malformed encrypted legacy DNS credentials: %v", err)
+	}
+	if !cfg.Server.ConfigMigrationFailed {
+		t.Fatal("malformed legacy DNS credentials did not degrade configuration")
+	}
+	serverConfig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(serverConfig, []byte("credentials_encrypted")) || !bytes.Contains(serverConfig, []byte("enc:v1:invalid")) {
+		t.Fatalf("failed migration removed the legacy value from server.yml:\n%s", serverConfig)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read failed migration backup: %v", err)
+	}
+	if !bytes.Contains(backup, []byte("credentials_encrypted")) || !bytes.Contains(backup, []byte("enc:v1:invalid")) {
+		t.Fatalf("failed migration backup did not retain the legacy encrypted value:\n%s", backup)
 	}
 }
 
@@ -2783,8 +3001,12 @@ func TestGenerateConfigYAMLContainsAllSettings(t *testing.T) {
 		Environment: "test", Token: MetricsLokiTokenConfig{Push: "push-token", Pull: "loki-token"},
 	}
 	cfg.Server.Scheduler.Tasks.GeoIPUpdate.Schedule = "0 2 * * 0"
+	cfg.Server.SSL.LetsEncrypt.DNSCredentials = map[string]string{"CF_DNS_API_TOKEN": "enc:v1:must-not-be-written"}
 
 	generatedYAML := generateConfigYAML(cfg)
+	if strings.Contains(generatedYAML, "dns_credentials:") || strings.Contains(generatedYAML, "must-not-be-written") || strings.Contains(generatedYAML, "dns_credentials_validated_at") {
+		t.Fatal("generated server.yml contains DNS credentials or validation metadata")
+	}
 	var generatedDocument yaml.Node
 	if err := yaml.Unmarshal([]byte(generatedYAML), &generatedDocument); err != nil || len(generatedDocument.Content) == 0 {
 		t.Fatalf("parse generated server.yml: %v", err)

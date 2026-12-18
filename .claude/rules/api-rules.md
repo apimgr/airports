@@ -54,7 +54,9 @@
 - 2-space indent for JSON/HTML/YAML/CSS/JS; tabs for Go/Makefiles; every
   response and file ends with exactly one trailing newline
 - Support all 3 Let's Encrypt challenge types (HTTP-01, TLS-ALPN-01, DNS-01)
-  and every lego DNS-01 provider via `server.tls.dns_provider` + encrypted creds
+  and every lego DNS-01 provider via `ssl.letsencrypt.dns_provider` and a flat
+  `ssl.letsencrypt.dns_credentials` map encrypted in `secrets.yml`; store
+  successful DNS credential validation time in primary DB `app_secrets`
 - Resolve `{fqdn}` in priority order: reverse-proxy headers → `DOMAIN` env →
   `os.Hostname()` → `$HOSTNAME` → public IPv6 → public IPv4 → `localhost`
 - Check for existing certs in order: `/etc/letsencrypt/live/domain/` →

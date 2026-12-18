@@ -1185,7 +1185,8 @@ func run(ctx context.Context, options runConfig) error {
 	var startupSwitchers []*startupRouteSwitcher
 	var dbHandle db.Handle
 	var startupCacheHandle db.Handle
-	store, openErr := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
+	legacyAppSecrets, _ := config.LegacyAppSecretsForImport()
+	store, openErr := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir, legacyAppSecrets)
 	if openErr != nil {
 		err = openErr
 	} else {
@@ -1198,12 +1199,17 @@ func run(ctx context.Context, options runConfig) error {
 		} else if dbHandle != nil {
 			_ = dbHandle.Close()
 		}
-		dbHandle, startupHTTPServers, startupSwitchers, err = waitForStartupDatabaseRecovery(ctx, cfg, configDir, dataDir, address, portBindings, listeners, airportSvc, geoipSvc, startupLogManager, startupCacheHandle, err)
+		dbHandle, startupHTTPServers, startupSwitchers, err = waitForStartupDatabaseRecovery(ctx, cfg, configDir, dataDir, address, portBindings, listeners, airportSvc, geoipSvc, startupLogManager, startupCacheHandle, legacyAppSecrets, err)
 		if err != nil {
 			if startupCacheHandle != nil {
 				_ = startupCacheHandle.Close()
 			}
 			return fmt.Errorf("failed to recover database startup: %w", err)
+		}
+	}
+	if store, ok := dbHandle.(*db.Store); ok && store.LegacyAppSecretsImported() {
+		if removeErr := config.RemoveLegacyAppSecrets(); removeErr != nil {
+			log.Printf("Warning: legacy application secrets were imported, but their configuration source could not be removed: %v", removeErr)
 		}
 	}
 	if startupCacheHandle != nil {
@@ -1521,7 +1527,12 @@ func run(ctx context.Context, options runConfig) error {
 	// "Live Reload". Tor settings restart only the Tor child process.
 	configWatchDone := make(chan struct{})
 	defer close(configWatchDone)
-	go watchConfigFile(configPath, cfg, srv, schedDeps.torMgr, configWatchDone, maintenanceRecovery.updateConfig)
+	go watchConfigFile(configPath, cfg, srv, schedDeps.torMgr, configWatchDone, func(current *config.ApplicationConfig) {
+		if err := refreshDNSCredentialsValidationState(dbHandle, current); err != nil {
+			log.Printf("Warning: failed to refresh DNS credential validation state: %v", err)
+		}
+		maintenanceRecovery.updateConfig(current)
+	})
 
 	// Wait for shutdown, log-reopen, or status-dump signals. Configuration
 	// reloads are owned by the file watcher; SIGHUP is ignored per AI.md PART 8.
@@ -2557,15 +2568,14 @@ func configuredRemoteSecrets(settings config.ServerSettings) []string {
 // on-disk directory the ssl package uses for both the autocert cache and
 // manually-placed certificates (paths.GetSSLDir), never a config value.
 // encryptionKey is server.security.encryption_key, used to decrypt
-// cfg.LetsEncrypt.DNSCredentials (an AES-256-GCM blob) into the plaintext
-// provider credential map the ssl package needs, per AI.md PART 15
-// "Provider Credential Storage". If decryption fails (e.g. dns-01 not
-// configured yet, or the blob is empty), DNSCredentials is left empty and
-// the failure is logged rather than aborting startup.
+// cfg.LetsEncrypt.DNSCredentials (per-value enc:v1 entries) into the
+// plaintext provider credential map the ssl package needs, per AI.md PART 15
+// "Provider Credential Storage". If decryption fails, the failure is logged
+// and DNSCredentials is left empty rather than aborting startup.
 func toSSLConfig(cfg config.SSLConfig, encryptionKey string, certPath string) ssl.SSLManagerConfig {
 	var dnsCreds map[string]string
-	if cfg.LetsEncrypt.DNSCredentials != "" {
-		decrypted, err := ssl.DecryptDNSCredentials(encryptionKey, cfg.LetsEncrypt.DNSCredentials)
+	if len(cfg.LetsEncrypt.DNSCredentials) > 0 {
+		decrypted, err := ssl.DecryptDNSCredentialsMap(encryptionKey, cfg.LetsEncrypt.DNSCredentials)
 		if err != nil {
 			log.Printf("Warning: failed to decrypt dns-01 provider credentials: %v", err)
 		} else {
@@ -2645,6 +2655,9 @@ func buildSchedulerDeps(cfg *config.ApplicationConfig, configDir, dataDir, logsD
 	if deps.logMgr == nil {
 		deps.logMgr = logging.NewLogManager(logsDir, toLoggingConfig(cfg.Server.Logging))
 	}
+	if err := refreshDNSCredentialsValidationState(database, cfg); err != nil {
+		log.Printf("Warning: failed to refresh DNS credential validation state: %v", err)
+	}
 
 	sslCfg := toSSLConfig(cfg.Server.SSL, cfg.Server.Security.EncryptionKey, paths.GetSSLDir(ProjectName))
 	if sslCfg.LetsEncrypt.Challenge == "dns-01" && sslCfg.LetsEncrypt.DNSProvider != "" {
@@ -2659,6 +2672,10 @@ func buildSchedulerDeps(cfg *config.ApplicationConfig, configDir, dataDir, logsD
 	if cfg.Server.SSL.Enabled && cfg.Server.SSL.LetsEncrypt.Enabled && cfg.Server.FQDN != "" {
 		if _, err := sslMgr.GetTLSConfig([]string{cfg.Server.FQDN}); err != nil {
 			log.Printf("Warning: Let's Encrypt initialization failed: %v", err)
+		} else if cfg.Server.SSL.LetsEncrypt.Challenge == "dns-01" {
+			if err := recordDNSCredentialsValidated(database, cfg, time.Now().UTC()); err != nil {
+				log.Printf("Warning: failed to persist DNS credential validation time: %v", err)
+			}
 		}
 	}
 	deps.sslMgr = sslMgr
@@ -2939,6 +2956,11 @@ func registerSchedulerTasks(sched *scheduler.Scheduler, cfg *config.ApplicationC
 			}
 
 			if renewed {
+				if cfg.Server.SSL.LetsEncrypt.Challenge == "dns-01" {
+					if err := recordDNSCredentialsValidated(deps.db, cfg, time.Now().UTC()); err != nil {
+						log.Printf("Warning: failed to persist DNS credential validation time: %v", err)
+					}
+				}
 				if setErr := config.SetSSLLastExpiryWarningDays(0); setErr != nil {
 					log.Printf("Warning: failed to reset ssl expiry warning state: %v", setErr)
 				}
@@ -5266,7 +5288,7 @@ func initializeStartupDatabase(database db.Handle, cfg *config.ApplicationConfig
 
 // waitForStartupDatabaseRecovery keeps only the canonical health page/assets
 // reachable while database open and initialization steps are retried.
-func waitForStartupDatabaseRecovery(ctx context.Context, cfg *config.ApplicationConfig, configDir, dataDir, address string, bindings []portBinding, listeners []net.Listener, airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPService, logManager *logging.LogManager, cacheDatabase db.Handle, initialErr error) (db.Handle, []*http.Server, []*startupRouteSwitcher, error) {
+func waitForStartupDatabaseRecovery(ctx context.Context, cfg *config.ApplicationConfig, configDir, dataDir, address string, bindings []portBinding, listeners []net.Listener, airportSvc *airports.AirportDataService, geoipSvc *geoip.GeoIPService, logManager *logging.LogManager, cacheDatabase db.Handle, legacyAppSecrets map[string]string, initialErr error) (db.Handle, []*http.Server, []*startupRouteSwitcher, error) {
 	interval, err := time.ParseDuration(cfg.Server.Maintenance.SelfHealing.RetryInterval)
 	if err != nil || interval <= 0 {
 		interval = 30 * time.Second
@@ -5350,7 +5372,7 @@ func waitForStartupDatabaseRecovery(ctx context.Context, cfg *config.Application
 			now := time.Now().UTC()
 			next := now.Add(interval)
 			server.SetHealthMaintenance(&server.MaintenanceHealthInfo{Reason: reason, Since: since, SelfHealing: server.SelfHealingHealthStatus{Enabled: true, Attempts: attempts, LastAttempt: &now, NextAttempt: &next}})
-			candidate, openErr := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir)
+			candidate, openErr := db.OpenStoreWithDataDir(cfg.Server.Database, ProjectName, dataDir, legacyAppSecrets)
 			if openErr == nil {
 				openErr = initializeStartupDatabase(candidate, cfg, configDir)
 			}
