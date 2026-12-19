@@ -899,6 +899,37 @@ func TestRuntimeLoggingConfigMapsRemoteSinkSettings(t *testing.T) {
 	}
 }
 
+func TestLoggingConfigUsesGlobalCompressionWithAuditOverride(t *testing.T) {
+	settings := config.DefaultApplicationConfig().Server.Logging
+	settings.Compress = true
+	got := toLoggingConfig(settings)
+	for name, file := range map[string]logging.FileConfig{
+		"access":   got.Access.FileConfig,
+		"server":   got.Server,
+		"error":    got.Error,
+		"app":      got.App,
+		"auth":     got.Auth,
+		"audit":    got.Audit.FileConfig,
+		"security": got.Security,
+		"debug":    got.Debug,
+	} {
+		if !file.Compress {
+			t.Errorf("%s log compression = false, want global true", name)
+		}
+	}
+	compressAudit := false
+	settings.Audit.Compress = &compressAudit
+	got = toLoggingConfig(settings)
+	if !got.Server.Compress || got.Audit.Compress {
+		t.Fatalf("global/audit compression = %t/%t, want true/false", got.Server.Compress, got.Audit.Compress)
+	}
+	settings.Audit.Compress = nil
+	got = toLoggingConfig(settings)
+	if !got.Audit.Compress {
+		t.Fatal("unset audit compression did not inherit the global setting")
+	}
+}
+
 func TestPruneProjectTempFiles(t *testing.T) {
 	tempRoot := filepath.Join(newMainTestDir(t), "os-temp")
 	orgRoot := filepath.Join(tempRoot, paths.OrgName)

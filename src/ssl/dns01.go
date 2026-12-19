@@ -127,10 +127,19 @@ func (p *contextBoundDNSProvider) Present(domain, token, keyAuth string) error {
 	if err := p.ctx.Err(); err != nil {
 		return err
 	}
+	if provider, ok := p.provider.(contextDNSProvider); ok {
+		return provider.PresentContext(p.ctx, domain, token, keyAuth)
+	}
 	return p.provider.Present(domain, token, keyAuth)
 }
 
 func (p *contextBoundDNSProvider) CleanUp(domain, token, keyAuth string) error {
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
+	if provider, ok := p.provider.(contextDNSProvider); ok {
+		return provider.CleanUpContext(p.ctx, domain, token, keyAuth)
+	}
 	return p.provider.CleanUp(domain, token, keyAuth)
 }
 

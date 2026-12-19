@@ -956,11 +956,14 @@ type MetricsLokiTokenConfig struct {
 
 // LoggingConfig contains logging settings
 type LoggingConfig struct {
-	Level  string          `yaml:"level"` // Global minimum log level: debug, info, warn, error
-	Syslog LogSyslogConfig `yaml:"syslog"`
-	Access LogAccessConfig `yaml:"access"` // access.log
-	Server LogFileConfig   `yaml:"server"` // server.log
-	Error  LogFileConfig   `yaml:"error"`  // error.log
+	// Level is the global minimum log level: debug, info, warn or error.
+	Level string `yaml:"level"`
+	// Compress enables gzip compression for rotated files of every log kind.
+	Compress bool            `yaml:"compress"`
+	Syslog   LogSyslogConfig `yaml:"syslog"`
+	Access   LogAccessConfig `yaml:"access"` // access.log
+	Server   LogFileConfig   `yaml:"server"` // server.log
+	Error    LogFileConfig   `yaml:"error"`  // error.log
 	// App is app.log (or "{project_name}.log") — general application
 	// events (info/warn). Per AI.md's "Log Files" table; the table is
 	// the more complete source than the main config block example, which
@@ -995,11 +998,33 @@ type LogAccessConfig struct {
 // toggles.
 type LogAuditConfig struct {
 	LogFileConfig `yaml:",inline"`
-	Enabled       bool `yaml:"enabled"`  // Whether the audit log is written at all
-	Compress      bool `yaml:"compress"` // Gzip-compress rotated backups before retention
+	// Enabled controls whether the audit log is written.
+	Enabled bool `yaml:"enabled"`
+	// Compress optionally overrides the global log compression setting.
+	Compress *bool `yaml:"compress,omitempty"`
 
 	// Events toggles which audit event categories are logged.
 	Events LogAuditEventsConfig `yaml:"events"`
+}
+
+func (config *LogAuditConfig) UnmarshalYAML(node *yaml.Node) error {
+	normalized := cloneYAMLNode(node)
+	if normalized != nil && normalized.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(normalized.Content); i += 2 {
+			key, value := normalized.Content[i], normalized.Content[i+1]
+			if key.Value == "compress" && value.Kind == yaml.ScalarNode && value.Tag == "!!str" && value.Value == "" {
+				value.Tag = "!!null"
+				value.Value = ""
+			}
+		}
+	}
+	type logAuditConfig LogAuditConfig
+	var decoded logAuditConfig
+	if err := normalized.Decode(&decoded); err != nil {
+		return err
+	}
+	*config = LogAuditConfig(decoded)
+	return nil
 }
 
 // LogAuditEventsConfig toggles which audit event categories are written,
@@ -2377,6 +2402,7 @@ func migrateLegacyConfigPaths(root *yaml.Node) {
 	moveLegacyYAMLPath(root, []string{"description"}, []string{"branding", "description"})
 	migrateLegacyLogging(root)
 	migrateLegacyDatabase(root)
+	migrateLegacyLogRotationCompress(root)
 	migrateLegacySchedule(root)
 	migrateLegacySEO(root)
 	migrateLegacySecurityHeaders(root)
@@ -2385,6 +2411,39 @@ func migrateLegacyConfigPaths(root *yaml.Node) {
 	migrateLegacyHTTPSPort(root)
 	migrateLegacyMetrics(root)
 	migrateLegacyRemovedKeys(root)
+}
+
+func migrateLegacyLogRotationCompress(root *yaml.Node) {
+	legacyPath := []string{"scheduler", "log_rotation", "compress"}
+	legacy := yamlNodeAtPath(root, legacyPath)
+	if legacy == nil {
+		return
+	}
+	logNode := mappingValue(root, "log")
+	if logNode != nil && logNode.Kind != yaml.MappingNode {
+		return
+	}
+	auditOverride := yamlNodeAtPath(root, []string{"log", "audit", "compress"})
+	auditOverrideIsSet := isUsableBoolConfigNode(auditOverride)
+	globalCompress := yamlNodeAtPath(root, []string{"log", "compress"})
+	if !isUsableBoolConfigNode(globalCompress) && !auditOverrideIsSet {
+		setYAMLPath(root, []string{"log", "compress"}, cloneYAMLNode(legacy))
+	}
+	removeYAMLPath(root, legacyPath)
+	if task := yamlNodeAtPath(root, []string{"scheduler", "log_rotation"}); task != nil && task.Kind == yaml.MappingNode && len(task.Content) == 0 {
+		removeYAMLPath(root, []string{"scheduler", "log_rotation"})
+	}
+	if schedulerConfig := mappingValue(root, "scheduler"); schedulerConfig != nil && schedulerConfig.Kind == yaml.MappingNode && len(schedulerConfig.Content) == 0 {
+		removeMappingValue(root, "scheduler")
+	}
+}
+
+func isUsableBoolConfigNode(node *yaml.Node) bool {
+	if node == nil || node.Kind != yaml.ScalarNode || node.Tag == "!!null" || strings.TrimSpace(node.Value) == "" {
+		return false
+	}
+	_, err := ParseBool(node.Value, false)
+	return err == nil
 }
 
 func migrateLegacyDNSCredentialAliases(root *yaml.Node) {
@@ -5747,6 +5806,8 @@ server:
   logs:
     # Global log level: debug, info, warn, error
     level: "%s"
+    # Compress rotated files of every log kind with gzip
+    compress: %t
 
     access:
       filename: "%s"
@@ -5781,7 +5842,6 @@ server:
       format: "%s"
       rotate: "%s"
       keep: "%s"
-      compress: %t
 
     security:
       filename: "%s"
@@ -6173,6 +6233,7 @@ data:
 		formatFloatSlice(cfg.Server.Metrics.DurationBuckets),
 		formatFloatSlice(cfg.Server.Metrics.SizeBuckets),
 		cfg.Server.Logging.Level,
+		cfg.Server.Logging.Compress,
 		cfg.Server.Logging.Access.Filename,
 		cfg.Server.Logging.Access.Format,
 		cfg.Server.Logging.Access.Custom,
@@ -6194,7 +6255,6 @@ data:
 		cfg.Server.Logging.Audit.Format,
 		cfg.Server.Logging.Audit.Rotate,
 		cfg.Server.Logging.Audit.Keep,
-		cfg.Server.Logging.Audit.Compress,
 		cfg.Server.Logging.Security.Filename,
 		cfg.Server.Logging.Security.Format,
 		cfg.Server.Logging.Security.Custom,
@@ -6404,6 +6464,7 @@ func normalizeSchedulerNodeToRuntime(root *yaml.Node) {
 }
 
 func canonicalizeSchedulerNode(root *yaml.Node, sources ...string) {
+	migrateLegacyLogRotationCompress(root)
 	schedulerNode := mappingValue(root, "scheduler")
 	if schedulerNode == nil || schedulerNode.Kind != yaml.MappingNode {
 		return
@@ -6429,11 +6490,18 @@ func canonicalizeSchedulerNode(root *yaml.Node, sources ...string) {
 		if !knownTasks[key.Value] || task.Kind != yaml.MappingNode {
 			continue
 		}
+		logNode := mappingValue(root, "log")
+		preserveLegacyCompression := key.Value == "log_rotation" && logNode != nil && logNode.Kind != yaml.MappingNode
 		defaultTask := defaultTasks[key.Value]
 		isDefault := true
 		for fieldIndex := 0; fieldIndex+1 < len(task.Content); {
 			field, value := task.Content[fieldIndex], task.Content[fieldIndex+1]
 			if !schedulerTaskConfigKeys[field.Value] {
+				if preserveLegacyCompression && field.Value == "compress" {
+					isDefault = false
+					fieldIndex += 2
+					continue
+				}
 				log.Printf("Warning: unknown scheduler task key %q in %s at line %d ignored", key.Value+"."+field.Value, source, field.Line)
 				task.Content = append(task.Content[:fieldIndex], task.Content[fieldIndex+2:]...)
 				continue

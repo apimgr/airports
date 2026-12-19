@@ -2414,6 +2414,10 @@ type schedulerDeps struct {
 // toggle in server.yml (matching PART 11 — every other log type is always
 // on), so Access/Server/Error/Security are always mapped Enabled: true.
 func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
+	auditCompress := lc.Compress
+	if lc.Audit.Compress != nil {
+		auditCompress = *lc.Audit.Compress
+	}
 	result := logging.LogManagerConfig{
 		Level: lc.Level,
 		Access: logging.AccessFileConfig{
@@ -2424,6 +2428,7 @@ func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
 				Custom:   lc.Access.Custom,
 				Rotate:   lc.Access.Rotate,
 				Keep:     lc.Access.Keep,
+				Compress: lc.Compress,
 			},
 			LogHealthChecks: lc.Access.LogHealthChecks,
 		},
@@ -2434,6 +2439,25 @@ func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
 			Custom:   lc.Server.Custom,
 			Rotate:   lc.Server.Rotate,
 			Keep:     lc.Server.Keep,
+			Compress: lc.Compress,
+		},
+		App: logging.FileConfig{
+			Enabled:  true,
+			Filename: lc.App.Filename,
+			Format:   lc.App.Format,
+			Custom:   lc.App.Custom,
+			Rotate:   lc.App.Rotate,
+			Keep:     lc.App.Keep,
+			Compress: lc.Compress,
+		},
+		Auth: logging.FileConfig{
+			Enabled:  true,
+			Filename: lc.Auth.Filename,
+			Format:   lc.Auth.Format,
+			Custom:   lc.Auth.Custom,
+			Rotate:   lc.Auth.Rotate,
+			Keep:     lc.Auth.Keep,
+			Compress: lc.Compress,
 		},
 		Error: logging.FileConfig{
 			Enabled:  true,
@@ -2442,6 +2466,7 @@ func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
 			Custom:   lc.Error.Custom,
 			Rotate:   lc.Error.Rotate,
 			Keep:     lc.Error.Keep,
+			Compress: lc.Compress,
 		},
 		Audit: logging.AuditFileConfig{
 			FileConfig: logging.FileConfig{
@@ -2451,7 +2476,7 @@ func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
 				Custom:   lc.Audit.Custom,
 				Rotate:   lc.Audit.Rotate,
 				Keep:     lc.Audit.Keep,
-				Compress: lc.Audit.Compress,
+				Compress: auditCompress,
 			},
 		},
 		Security: logging.FileConfig{
@@ -2461,6 +2486,7 @@ func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
 			Custom:   lc.Security.Custom,
 			Rotate:   lc.Security.Rotate,
 			Keep:     lc.Security.Keep,
+			Compress: lc.Compress,
 		},
 		Debug: logging.FileConfig{
 			Enabled:  lc.Debug.Enabled,
@@ -2469,6 +2495,7 @@ func toLoggingConfig(lc config.LoggingConfig) logging.LogManagerConfig {
 			Custom:   lc.Debug.Custom,
 			Rotate:   lc.Debug.Rotate,
 			Keep:     lc.Debug.Keep,
+			Compress: lc.Compress,
 		},
 	}
 	return result

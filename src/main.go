@@ -10,9 +10,16 @@ import (
 
 	"github.com/apimgr/airports/src/app"
 	"github.com/apimgr/airports/src/config"
+	"github.com/apimgr/airports/src/ssl"
 )
 
 func main() {
+	if ssl.DNSProviderWorkerRequested() {
+		if err := ssl.RunDNSProviderWorker(os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	cfg, err := config.Load(os.Args[1:])
 	if err != nil {
 		binaryName := filepath.Base(os.Args[0])

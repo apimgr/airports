@@ -1,15 +1,18 @@
 package ssl
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -19,6 +22,74 @@ import (
 
 	"github.com/miekg/dns"
 )
+
+func TestDNSProviderWorkerProcessHelper(t *testing.T) {
+	if !DNSProviderWorkerRequested() {
+		return
+	}
+	if marker := os.Getenv("AIRPORTS_TEST_DNS_WORKER_STALL_MARKER"); marker != "" {
+		if err := os.WriteFile(marker, []byte("started"), 0o600); err != nil {
+			os.Exit(1)
+		}
+		select {}
+	}
+	if err := RunDNSProviderWorker(os.Stdin, os.Stdout); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func TestIsolatedDNSProviderHonorsContextDeadline(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "worker-started")
+	provider := &isolatedDNSProvider{
+		providerName: "cloudflare",
+		credentials:  map[string]string{"CLOUDFLARE_DNS_API_TOKEN": "worker-test-secret"},
+		command: func(ctx context.Context) (*exec.Cmd, error) {
+			cmd, err := newDNSProviderWorkerCommand(ctx)
+			if err == nil {
+				cmd.Env = append(cmd.Env, "AIRPORTS_TEST_DNS_WORKER_STALL_MARKER="+marker)
+			}
+			return cmd, err
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	started := time.Now()
+	err := provider.PresentContext(ctx, "example.test", "token", "key-authorization")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PresentContext() error = %v, want context deadline exceeded", err)
+	}
+	if time.Since(started) > 3*time.Second {
+		t.Fatalf("deadline cancellation took %s, want worker stopped promptly", time.Since(started))
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("worker did not start before cancellation: %v", err)
+	}
+}
+
+func TestRunDNSProviderWorkerRejectsOversizedInput(t *testing.T) {
+	var output bytes.Buffer
+	err := RunDNSProviderWorker(strings.NewReader(strings.Repeat("x", dnsProviderWorkerMaxInput+1)), &output)
+	if err != nil {
+		t.Fatalf("RunDNSProviderWorker() error = %v", err)
+	}
+	var response dnsProviderWorkerResponse
+	if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+		t.Fatalf("decode worker response: %v", err)
+	}
+	if response.Error != "invalid DNS provider worker request" {
+		t.Fatalf("worker error = %q, want invalid request", response.Error)
+	}
+}
+
+func TestSanitizeDNSProviderWorkerErrorRedactsCredentials(t *testing.T) {
+	got := sanitizeDNSProviderWorkerError(errors.New("provider rejected worker-test-secret"), map[string]string{
+		"CLOUDFLARE_DNS_API_TOKEN": "worker-test-secret",
+	})
+	if strings.Contains(got, "worker-test-secret") || !strings.Contains(got, "[REDACTED]") {
+		t.Fatalf("sanitized provider error = %q, want credential redacted", got)
+	}
+}
 
 // Covers BuildDNSProvider's empty-provider-name error path, per PART 15
 // "server.tls.dns_provider is not configured".
@@ -173,7 +244,11 @@ func TestRFC2136DynamicUpdates(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildDNSProvider: %v", err)
 			}
-			challengeProvider := provider
+			challengeProvider := &isolatedDNSProvider{
+				providerName: "rfc2136",
+				credentials:  cloneDNSCredentials(creds),
+				provider:     provider,
+			}
 			err = challengeProvider.Present("example.test", "token", "key-authorization")
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(strings.ToUpper(err.Error()), tc.wantError) {

@@ -1277,6 +1277,192 @@ func TestLegacyConfigMigrationRewritesSourceAndCreatesExactBackup(t *testing.T) 
 	}
 }
 
+func TestLegacyMigrationRowsPreserveUnrelatedSourceBytes(t *testing.T) {
+	tests := []struct {
+		name       string
+		legacy     string
+		legacyPath []string
+		wantPath   []string
+		wantValue  string
+	}{
+		{
+			name:       "metrics tokens",
+			legacy:     "server:\n  metrics:\n    auth:\n      tokens:\n        prometheus: legacy-token # legacy row\n",
+			legacyPath: []string{"server", "metrics", "auth", "tokens", "prometheus"},
+			wantPath:   []string{"metrics", "prometheus", "token"},
+			wantValue:  "legacy-token",
+		},
+		{
+			name:       "security headers",
+			legacy:     "server:\n  security_headers:\n    hsts: true # legacy row\n    hsts_max_age: 31536000\n",
+			legacyPath: []string{"server", "security_headers", "hsts"},
+			wantPath:   []string{"web", "hsts", "enabled"},
+			wantValue:  "true",
+		},
+		{
+			name:       "branding",
+			legacy:     "server:\n  branding:\n    primary_color: '#123abc' # legacy row\n",
+			legacyPath: []string{"server", "branding", "primary_color"},
+			wantPath:   []string{"web", "ui", "accent"},
+			wantValue:  "#123abc",
+		},
+		{
+			name:       "pages",
+			legacy:     "server:\n  pages:\n    about:\n      content: 'About text' # legacy row\n",
+			legacyPath: []string{"server", "pages", "about", "content"},
+			wantPath:   []string{"branding", "content", "about", "body"},
+			wantValue:  "About text",
+		},
+		{
+			name:       "SEO",
+			legacy:     "server:\n  seo:\n    default_title: 'Legacy title' # legacy row\n",
+			legacyPath: []string{"server", "seo", "default_title"},
+			wantPath:   []string{"branding", "title"},
+			wantValue:  "Legacy title",
+		},
+		{
+			name:       "HTTPS port",
+			legacy:     "server:\n  port: 8080 # legacy row\n  https_port: 8443\n",
+			legacyPath: []string{"server", "https_port"},
+			wantPath:   []string{"server", "port"},
+			wantValue:  "8080,8443",
+		},
+		{
+			name:       "scalar scheduler task",
+			legacy:     "server:\n  schedule:\n    backup_daily: '@daily' # legacy row\n",
+			legacyPath: []string{"server", "schedule", "backup_daily"},
+			wantPath:   []string{"scheduler", "backup_daily", "schedule"},
+			wantValue:  "@daily",
+		},
+		{
+			name:       "removed scheduler key",
+			legacy:     "scheduler:\n  enabled: false # legacy row\n",
+			legacyPath: []string{"scheduler", "enabled"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resetGlobalState(t)
+			dir := newTestDir(t)
+			path := filepath.Join(dir, "server.yml")
+			original := []byte("# keep file header exactly\n" + test.legacy + "web:\n  ui:\n    theme: 'dark'  # keep unrelated setting exactly\nsource_marker: 'untouched'  # keep trailing bytes exactly\n")
+			if err := os.WriteFile(path, original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			migrated := migrateLegacyConfigYAML(path, original)
+			backup, err := os.ReadFile(path + ".bak")
+			if err != nil {
+				t.Fatalf("read migration backup: %v", err)
+			}
+			if !bytes.Equal(backup, original) {
+				t.Fatalf("migration backup differs from original bytes:\n%s", backup)
+			}
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(saved, migrated) {
+				t.Fatalf("saved migration differs from returned source:\n%s\nwant:\n%s", saved, migrated)
+			}
+			for _, preserved := range []string{
+				"# keep file header exactly\n",
+				"theme: 'dark'  # keep unrelated setting exactly\n",
+				"source_marker: 'untouched'  # keep trailing bytes exactly\n",
+			} {
+				if !bytes.Contains(saved, []byte(preserved)) {
+					t.Errorf("unrelated source bytes %q changed:\n%s", preserved, saved)
+				}
+			}
+			root := rootBeforeMigration(saved)
+			if legacy := yamlNodeAtPath(root, test.legacyPath); legacy != nil {
+				t.Errorf("legacy path %s remains:\n%s", strings.Join(test.legacyPath, "."), saved)
+			}
+			if len(test.wantPath) > 0 {
+				value := yamlNodeAtPath(root, test.wantPath)
+				if value == nil || value.Value != test.wantValue {
+					t.Errorf("canonical path %s = %v, want %q", strings.Join(test.wantPath, "."), value, test.wantValue)
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyApplicationSecretsRemainUntilImportAndAreRemovedAfterward(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("server:\n  security:\n    installation_secret: legacy-installation\n    installation_secret_previous: legacy-previous\n    installation_secret_previous_expires: '2026-12-20T00:00:00Z'\n    encryption_key_previous: legacy-encryption-key\n    encryption_key_previous_expires: '2026-12-21T00:00:00Z'\n# preserve this comment exactly\nweb:\n  ui:\n    theme: 'dark'  # preserve this unrelated setting exactly\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrated := migrateLegacyConfigYAML(path, original)
+	initialBackup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read legacy source backup: %v", err)
+	}
+	if !bytes.Equal(initialBackup, original) {
+		t.Fatalf("legacy source backup differs from original bytes:\n%s", initialBackup)
+	}
+	want := map[string]string{
+		"installation_secret":                "legacy-installation",
+		"installation_secret_previous":       "legacy-previous",
+		"installation_secret_previous_until": "2026-12-20T00:00:00Z",
+		"encryption_key_previous":            "legacy-encryption-key",
+		"encryption_key_previous_until":      "2026-12-21T00:00:00Z",
+	}
+	values, sources := LegacyAppSecretsForImport()
+	if len(values) != len(want) {
+		t.Fatalf("captured %d legacy secrets, want %d: %v", len(values), len(want), values)
+	}
+	for name, value := range want {
+		if values[name] != value {
+			t.Errorf("legacy app secret %q = %q, want %q", name, values[name], value)
+		}
+	}
+	if len(sources[path]) == 0 {
+		t.Fatal("legacy app secret source paths were not captured")
+	}
+	beforeImport, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforeImport, migrated) {
+		t.Fatalf("source changed before the database import completed:\n%s", beforeImport)
+	}
+	for _, value := range want {
+		if !bytes.Contains(beforeImport, []byte(value)) {
+			t.Errorf("source secret %q was removed before import", value)
+		}
+	}
+	if err := RemoveLegacyAppSecrets(); err != nil {
+		t.Fatalf("remove imported legacy secrets: %v", err)
+	}
+	removed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range want {
+		if bytes.Contains(removed, []byte(value)) {
+			t.Errorf("imported app secret %q remains in the source", value)
+		}
+	}
+	for _, preserved := range []string{
+		"# preserve this comment exactly\n",
+		"theme: 'dark'  # preserve this unrelated setting exactly\n",
+	} {
+		if !bytes.Contains(removed, []byte(preserved)) {
+			t.Errorf("unrelated source bytes %q changed:\n%s", preserved, removed)
+		}
+	}
+	removalBackup, err := os.ReadFile(path + ".bak")
+	if err != nil {
+		t.Fatalf("read app secret removal backup: %v", err)
+	}
+	if !bytes.Equal(removalBackup, beforeImport) {
+		t.Fatalf("app secret removal backup differs from pre-removal source:\n%s", removalBackup)
+	}
+}
+
 func TestMalformedLegacyHTTPSPortIsRemovedAfterExactBackup(t *testing.T) {
 	dir := newTestDir(t)
 	path := filepath.Join(dir, "server.yml")
@@ -3161,6 +3347,208 @@ func TestOutputConfigLoadsAndPersists(t *testing.T) {
 	generated := generateConfigYAML(&cfg)
 	if !strings.Contains(generated, "output:") || !strings.Contains(generated, "color: false") || !strings.Contains(generated, "emoji: true") {
 		t.Fatal("generated server.yml omitted output settings")
+	}
+}
+
+func TestLegacyLogRotationCompressionMigratesToGlobalLogSetting(t *testing.T) {
+	tests := []struct {
+		name           string
+		input          string
+		wantGlobal     string
+		wantAudit      string
+		wantAuditEmpty bool
+		wantNoGlobal   bool
+	}{
+		{
+			name:       "legacy value becomes global default",
+			input:      "scheduler:\n  log_rotation:\n    compress: true\n",
+			wantGlobal: "true",
+		},
+		{
+			name:       "canonical global value wins",
+			input:      "log:\n  compress: false\nscheduler:\n  log_rotation:\n    compress: true\n",
+			wantGlobal: "false",
+		},
+		{
+			name:       "null global value inherits legacy value",
+			input:      "log:\n  compress: null\nscheduler:\n  log_rotation:\n    compress: true\n",
+			wantGlobal: "true",
+		},
+		{
+			name:       "empty global value inherits legacy value",
+			input:      "log:\n  compress: \"\"\nscheduler:\n  log_rotation:\n    compress: true\n",
+			wantGlobal: "true",
+		},
+		{
+			name:         "canonical audit override wins",
+			input:        "log:\n  audit:\n    compress: true\nscheduler:\n  log_rotation:\n    compress: false\n",
+			wantAudit:    "true",
+			wantNoGlobal: true,
+		},
+		{
+			name:           "empty audit override inherits legacy global value",
+			input:          "log:\n  audit:\n    compress: \"\"\nscheduler:\n  log_rotation:\n    compress: true\n",
+			wantGlobal:     "true",
+			wantAuditEmpty: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resetGlobalState(t)
+			dir := newTestDir(t)
+			path := filepath.Join(dir, "server.yml")
+			original := []byte("# preserve this comment exactly\n" + test.input)
+			if err := os.WriteFile(path, original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			migrated := migrateLegacyConfigYAML(path, original)
+			backup, err := os.ReadFile(path + ".bak")
+			if err != nil {
+				t.Fatalf("read migration backup: %v", err)
+			}
+			if !bytes.Equal(backup, original) {
+				t.Fatalf("migration backup differs from original bytes:\n%s", backup)
+			}
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read migrated source: %v", err)
+			}
+			if !bytes.Equal(saved, migrated) || !bytes.Contains(saved, []byte("# preserve this comment exactly\n")) {
+				t.Fatalf("migration did not preserve the source comment or returned bytes:\n%s", saved)
+			}
+			root := rootBeforeMigration(saved)
+			legacy := yamlNodeAtPath(root, []string{"scheduler", "log_rotation", "compress"})
+			if legacy != nil {
+				t.Fatalf("legacy scheduler.log_rotation.compress remains: %s", saved)
+			}
+			global := yamlNodeAtPath(root, []string{"log", "compress"})
+			if test.wantNoGlobal {
+				if global != nil {
+					t.Fatalf("log.compress = %q, want unset because audit override is canonical", global.Value)
+				}
+			} else if global == nil || global.Value != test.wantGlobal {
+				t.Fatalf("log.compress = %v, want %q", global, test.wantGlobal)
+			}
+			if test.wantAudit != "" {
+				audit := yamlNodeAtPath(root, []string{"log", "audit", "compress"})
+				if audit == nil || audit.Value != test.wantAudit {
+					t.Fatalf("log.audit.compress = %v, want %q", audit, test.wantAudit)
+				}
+			}
+			if test.wantAuditEmpty {
+				audit := yamlNodeAtPath(root, []string{"log", "audit", "compress"})
+				if audit == nil || audit.Tag != "!!str" || audit.Value != "" {
+					t.Fatalf("log.audit.compress = %v, want an empty string override", audit)
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyLogRotationCompressionPreservesInvalidLogSection(t *testing.T) {
+	resetGlobalState(t)
+	dir := newTestDir(t)
+	path := filepath.Join(dir, "server.yml")
+	original := []byte("# preserve invalid config exactly\nlog: invalid # original invalid value\nscheduler:\n  log_rotation:\n    compress: true\n")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrated := migrateLegacyConfigYAML(path, original)
+	if !bytes.Equal(migrated, original) {
+		t.Fatalf("invalid log section changed during migration:\n%s", migrated)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(saved, original) {
+		t.Fatalf("invalid log section was not preserved on disk:\n%s", saved)
+	}
+	if _, err := os.Stat(path + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("unchanged invalid source unexpectedly created a backup: %v", err)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(saved, &document); err != nil {
+		t.Fatalf("preserved source is invalid YAML: %v", err)
+	}
+	root := document.Content[0]
+	logKeys := 0
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		if root.Content[index].Value == "log" {
+			logKeys++
+		}
+	}
+	if logKeys != 1 {
+		t.Fatalf("migration created duplicate log keys:\n%s", saved)
+	}
+}
+
+func TestInvalidLogSectionDoesNotBlockSchedulerCanonicalization(t *testing.T) {
+	content := "log: invalid\nscheduler:\n  enabled: false\n  tasks:\n    geoip_update:\n      enabled: true\n      schedule: '15 4 * * 1'\n"
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(content), &document); err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	canonicalizeSchedulerNode(document.Content[0])
+	scheduler := mappingValue(document.Content[0], "scheduler")
+	if mappingValue(scheduler, "enabled") != nil {
+		t.Fatal("legacy scheduler.enabled was retained")
+	}
+	if mappingValue(scheduler, "tasks") != nil {
+		t.Fatal("nested scheduler.tasks was retained")
+	}
+	geoIP := mappingValue(scheduler, "geoip_update")
+	if geoIP == nil || mappingValue(geoIP, "schedule") == nil || mappingValue(geoIP, "schedule").Value != "15 4 * * 1" {
+		t.Fatalf("scheduler.geoip_update was not canonicalized: %#v", geoIP)
+	}
+	logNode := mappingValue(document.Content[0], "log")
+	if logNode == nil || logNode.Kind != yaml.ScalarNode || logNode.Value != "invalid" {
+		t.Fatalf("invalid log section changed: %#v", logNode)
+	}
+}
+
+func TestLoggingCompressionConfigDefaultsAndGeneratedYAML(t *testing.T) {
+	cfg := DefaultApplicationConfig()
+	if cfg.Server.Logging.Compress || cfg.Server.Logging.Audit.Compress != nil {
+		t.Fatalf("logging compression defaults = global %t, audit %v; want false and unset", cfg.Server.Logging.Compress, cfg.Server.Logging.Audit.Compress)
+	}
+	generated := generateConfigYAML(cfg)
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(generated), &root); err != nil {
+		t.Fatalf("parse generated config: %v", err)
+	}
+	logs := yamlNodeAtPath(root.Content[0], []string{"log"})
+	global := mappingValue(logs, "compress")
+	if global == nil || global.Value != "false" {
+		t.Fatalf("generated logs.compress = %v, want false", global)
+	}
+	audit := yamlNodeAtPath(logs, []string{"audit", "compress"})
+	if audit != nil {
+		t.Fatalf("generated logs.audit.compress = %v, want omitted to inherit global", audit)
+	}
+	compressAudit := false
+	cfg.Server.Logging.Audit.Compress = &compressAudit
+	generated = generateConfigYAML(cfg)
+	if err := yaml.Unmarshal([]byte(generated), &root); err != nil {
+		t.Fatalf("parse generated config with audit override: %v", err)
+	}
+	logs = yamlNodeAtPath(root.Content[0], []string{"log"})
+	audit = yamlNodeAtPath(logs, []string{"audit", "compress"})
+	if audit == nil || audit.Value != "false" {
+		t.Fatalf("generated logs.audit.compress = %v, want explicit false", audit)
+	}
+	var loaded ApplicationConfig
+	if err := yaml.Unmarshal([]byte("server:\n  logs:\n    compress: true\n    audit:\n      compress: false\n"), &loaded); err != nil {
+		t.Fatalf("load global and audit compression settings: %v", err)
+	}
+	if !loaded.Server.Logging.Compress || loaded.Server.Logging.Audit.Compress == nil || *loaded.Server.Logging.Audit.Compress {
+		t.Fatalf("loaded compression settings = global %t, audit %v; want true and explicit false", loaded.Server.Logging.Compress, loaded.Server.Logging.Audit.Compress)
+	}
+	if err := yaml.Unmarshal([]byte("server:\n  logs:\n    compress: true\n    audit:\n      compress: \"\"\n"), &loaded); err != nil {
+		t.Fatalf("load empty audit compression override: %v", err)
+	}
+	if !loaded.Server.Logging.Compress || loaded.Server.Logging.Audit.Compress != nil {
+		t.Fatalf("empty audit compression override = global %t, audit %v; want true and unset", loaded.Server.Logging.Compress, loaded.Server.Logging.Audit.Compress)
 	}
 }
 

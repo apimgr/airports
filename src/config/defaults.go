@@ -179,8 +179,9 @@ func DefaultApplicationConfig() *ApplicationConfig {
 				SizeBuckets:     []float64{100, 1000, 10000, 100000, 1000000, 10000000},
 			},
 			Logging: LoggingConfig{
-				Level:  "warn",
-				Syslog: LogSyslogConfig{Transport: "udp", AppName: "airports", Facility: 1, TLSVerifyPeer: true},
+				Level:    "warn",
+				Compress: false,
+				Syslog:   LogSyslogConfig{Transport: "udp", AppName: "airports", Facility: 1, TLSVerifyPeer: true},
 				Access: LogAccessConfig{
 					LogFileConfig: LogFileConfig{
 						Filename: "access.log",
@@ -227,8 +228,7 @@ func DefaultApplicationConfig() *ApplicationConfig {
 						Rotate:   "daily",
 						Keep:     "none",
 					},
-					Enabled:  true,
-					Compress: false,
+					Enabled: true,
 					Events: LogAuditEventsConfig{
 						Configuration: true,
 						Security:      true,

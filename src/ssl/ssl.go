@@ -201,6 +201,11 @@ func (m *SSLManager) obtainDNS01CertificateContext(ctx context.Context, domains 
 	if err != nil {
 		return nil, err
 	}
+	provider = &isolatedDNSProvider{
+		providerName: le.DNSProvider,
+		credentials:  cloneDNSCredentials(le.DNSCredentials),
+		provider:     provider,
+	}
 
 	accountDir := filepath.Join(m.config.CertPath, "letsencrypt", "dns01-accounts")
 	certPEM, keyPEM, err := ObtainCertificateDNS01Context(ctx, accountDir, le.Email, le.Staging, provider, domains)
